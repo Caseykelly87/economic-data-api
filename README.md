@@ -2,30 +2,35 @@
 
 [![Tests](https://github.com/Caseykelly87/economic-data-api/actions/workflows/test.yml/badge.svg)](https://github.com/Caseykelly87/economic-data-api/actions/workflows/test.yml)
 
-A read-only REST API that exposes economic time-series data and grocery analytics. Built with FastAPI and SQLAlchemy. The macro side reads from Postgres (the upstream `economic-data-etl` repo's load target); the grocery side reads from parquet files (also produced by `economic-data-etl`). The service is one of four repositories in the Knot Shore Grocery analytics platform — it sits between the ETL pipeline and the consumer-facing portal.
+A read-only HTTP API with two independent halves:
 
-## Where this fits in the platform
+- **Grocery side.** Serves the Knot Shore grocery data (store-day metrics, store-day-department metrics, anomaly flags, the store dimension and the detection-quality report) from files produced by [`economic-data-etl`](https://github.com/Caseykelly87/economic-data-etl). Each file is read from a configured live path, or from a copy bundled in `app/fixtures/` when no live path is set. This is the side the portal uses.
+- **Macro side.** Serves FRED and BLS economic series from the ETL's Postgres tables. It is optional: without database settings the macro endpoints answer 503 and everything else works.
+
+Built with FastAPI, SQLAlchemy 2.0, Pydantic v2 and pandas.
+
+## Where this fits
 
 ```
-knot-shore-grocery-simulation-engine    →    economic-data-etl    →    economic-data-api    →    knot-shore-portal
-sim data generator                           ingestion + detection      this repo                  dashboards
-                                                                       (service layer)             + docs hub
+knot-shore-grocery-simulation-engine -> economic-data-etl -> economic-data-api -> knot-shore-portal
+sim data generator                      ingestion, detection  this repo            dashboards
 ```
 
-Reader-grade documentation for this API — endpoint contracts, dual-mode operation, observability stack — lives at the portal's [`/about/api`](https://github.com/Caseykelly87/knot-shore-portal) page. The platform-wide architectural narrative is at [`/about/architecture`](https://github.com/Caseykelly87/knot-shore-portal); decision records (including the `resolved_*_path` pattern, the 200-row pagination cap, the schema discipline) are at [`/about/decisions`](https://github.com/Caseykelly87/knot-shore-portal).
+The client contract, with example payloads for every endpoint, is in [FRONTEND_INTEGRATION.md](FRONTEND_INTEGRATION.md). Test conventions are in [__TESTING_NOTES.md](__TESTING_NOTES.md). The small-data design choices and where they stop holding are in [docs/scale_and_performance.md](docs/scale_and_performance.md).
 
 ## Stack
 
 | Layer | Technology |
 |---|---|
-| Runtime | Python 3.12+ |
-| Web framework | FastAPI |
-| ORM | SQLAlchemy 2.0 (read-only) |
-| Validation | Pydantic v2 |
-| Database | PostgreSQL (macro side) |
-| Parquet IO | pandas + pyarrow (grocery side) |
+| Runtime | Python 3.12 (CI and Dockerfile) |
+| Web framework | FastAPI 0.115 on Starlette 0.41, served by uvicorn |
+| Database access | SQLAlchemy 2.0 ORM, psycopg2 (read-only) |
+| Validation | Pydantic v2, pydantic-settings |
+| Data files | pandas + pyarrow |
 | Observability | structlog, prometheus-fastapi-instrumentator |
-| Testing | pytest + httpx |
+| Testing | pytest, pytest-cov, httpx (TestClient), ruff |
+
+Every direct dependency is pinned in `requirements.txt` and `requirements-dev.txt`.
 
 ---
 
@@ -35,196 +40,97 @@ Reader-grade documentation for this API — endpoint contracts, dual-mode operat
 python -m venv venv
 source venv/bin/activate          # Windows: venv\Scripts\activate
 pip install -r requirements.txt -r requirements-dev.txt
-
-cp .env.example .env
-# Fill in your database credentials (see Environment Variables below)
-```
-
-### Environment Variables
-
-| Variable | Required | Default | Description |
-|---|---|---|---|
-| `DB_HOST` | Yes | — | PostgreSQL host (macro side only) |
-| `DB_PORT` | No | `5432` | PostgreSQL port |
-| `DB_NAME` | Yes | — | Database name |
-| `DB_USER` | Yes | — | Database user |
-| `DB_PASSWORD` | Yes | — | Database password |
-| `API_ENV` | No | `development` | Environment label |
-| `API_TITLE` | No | `Economic Data API` | Title shown in docs |
-| `API_VERSION` | No | `1.0.0` | Version shown in docs |
-| `LOG_LEVEL` | No | `INFO` | Logging verbosity (`DEBUG`, `INFO`, `WARNING`, `ERROR`, `CRITICAL`) |
-| `LOG_FORMAT` | No | auto | `console` (colored text) or `json`. Auto-detects: console when stdout is a tty, json when piped or redirected. |
-| `STORE_METRICS_PATH` | No | — | Path to live `store_daily_metrics.parquet` from the upstream ETL. Falls back to bundled fixture if unset or unreadable. |
-| `ANOMALY_FLAGS_PATH` | No | — | Path to live `anomaly_flags.parquet` from the upstream ETL. Falls back to bundled fixture if unset or unreadable. |
-| `DEPARTMENT_METRICS_PATH` | No | — | Path to live `department_daily_metrics.parquet` from the upstream ETL. Falls back to bundled fixture if unset or unreadable. |
-| `DIM_STORES_PATH` | No | — | Path to live `dim_stores.parquet` from the upstream ETL. Falls back to bundled fixture if unset or unreadable. |
-| `DETECTION_QUALITY_PATH` | No | — | Path to live `detection_quality.json` from the upstream ETL. Falls back to bundled fixture if unset or unreadable. Consumed by `/insights/detection-quality`. |
-| `GROCERY_FIXTURES_DIR` | No | `app/fixtures` | Directory where bundled fixtures live. Used as the fallback source. |
-
-The four `*_PATH` env vars are independent — each path resolves to live or fixture per request via a property on the settings object. Mode detection (live vs fixture) reported by `/health` is `live` only when **all four** paths point at readable files; otherwise `fixtures`.
-
----
-
-## Running
-
-```bash
 uvicorn app.main:app --reload
 ```
 
+With no configuration at all, the API starts, serves the bundled grocery fixtures, and reports the macro pipeline as `not_configured`. Copy `.env.example` to `.env` to set anything below.
+
 - API: `http://localhost:8000`
-- Interactive docs (Swagger UI): `http://localhost:8000/docs`
-- Alternative docs (ReDoc): `http://localhost:8000/redoc`
+- Swagger UI: `http://localhost:8000/docs`
+- ReDoc: `http://localhost:8000/redoc`
+- OpenAPI schema: `http://localhost:8000/openapi.json`
 
----
+## Configuration
 
-## Logging
+Settings are read from environment variables, or from a `.env` file in the working directory (`app/core/config.py`). Unknown keys in `.env` are ignored.
 
-The API emits structured logs via [structlog](https://www.structlog.org/). Output is human-readable colored text when stdout is a tty, single-line JSON otherwise. Format and verbosity are controlled by environment variables:
-
-| Variable | Values | Default |
+| Variable | Default | Description |
 |---|---|---|
-| `LOG_LEVEL` | `debug`, `info`, `warning`, `error`, `critical` | `info` |
-| `LOG_FORMAT` | `console`, `json` | auto (console if tty, else json) |
+| `DB_HOST` | unset | Postgres host for the macro side. |
+| `DB_PORT` | `5432` | Postgres port. |
+| `DB_NAME` | unset | Database name. |
+| `DB_USER` | unset | Database user. |
+| `DB_PASSWORD` | unset | Database password. Optional, for servers that authenticate without one. |
+| `DB_CONNECT_TIMEOUT` | `3` | Seconds to wait for a database connection before failing. |
+| `API_TITLE` | `Economic Data API` | Title in the OpenAPI docs. |
+| `API_VERSION` | `1.0.0` | Version in the OpenAPI docs and in `/health`. |
+| `LOG_LEVEL` | `INFO` | `DEBUG`, `INFO`, `WARNING`, `ERROR` or `CRITICAL` (case-insensitive). Anything else means `INFO`. |
+| `LOG_FORMAT` | auto | `json` or `console`. Unset or any other value: console when stdout is a terminal, JSON otherwise. |
+| `CORS_ORIGINS` | `*` | Comma-separated allowed origins, or `*` for any. |
+| `STORE_METRICS_PATH` | unset | Live `store_daily_metrics.parquet`. |
+| `DEPARTMENT_METRICS_PATH` | unset | Live `department_daily_metrics.parquet`. |
+| `ANOMALY_FLAGS_PATH` | unset | Live `anomaly_flags.parquet`. |
+| `DIM_STORES_PATH` | unset | Live `dim_stores.parquet`. |
+| `DETECTION_QUALITY_PATH` | unset | Live `detection_quality.json`. |
+| `GROCERY_FIXTURES_DIR` | `app/fixtures` | Directory of the bundled copies, relative to the working directory. |
+| `PORT` | `8000` | Port uvicorn binds to. Read by the Dockerfile command only. |
+| `WORKERS` | `1` | uvicorn worker processes. Read by the Dockerfile command only. |
 
-The structlog configurator (`app/core/logging_config.py`) chains processors that add a timestamp, the request-bound correlation ID, the log level, and the calling logger's name. The chain includes `structlog.stdlib.ExtraAdder()` so calls like `logging.info("foo", extra={"k": "v"})` propagate the structured fields through to the rendered output.
+The macro database counts as configured when `DB_HOST`, `DB_NAME` and `DB_USER` are all set.
 
-### Request correlation
+### Grocery data sources
 
-Every inbound HTTP request is tagged with a UUID. The middleware:
+Each of the five grocery files resolves on its own, on every request:
 
-- Generates a UUID per request, OR uses the value of the incoming `X-Request-ID` header if the caller provides one.
-- Binds the ID to structlog's contextvars so every log line emitted during the request lifetime includes a `request_id` field.
-- Echoes the ID on the response's `X-Request-ID` header so callers can correlate from their side.
+1. If its `*_PATH` variable is set and points at an existing file, that file is used (source `live`).
+2. Otherwise the bundled copy in `GROCERY_FIXTURES_DIR` is used (source `fixture`).
 
-Example: when the portal calls `/store-metrics`, it can pass `X-Request-ID: <its-own-id>` and the API's logs for that request will show the same `request_id`, making it possible to trace one user's flow across portal logs and API logs by grepping for one UUID.
+So a deployment that sets only some of the paths serves those files live and the rest from fixtures. `/health` reports each file's actual source and an overall `mode`: `live` (all five live), `fixture` (all five bundled) or `mixed`. The startup log line `grocery_data_source` carries the same information and is a warning whenever the mode is not `live`.
 
-### Output examples
-
-Console mode (default in a terminal):
-
-```
-2025-12-31T17:34:42.118Z [info     ] request_handled                request_id=8c3f... method=GET path=/store-metrics status_code=200 duration_ms=12.4
-```
-
-JSON mode (default when piped, or when `LOG_FORMAT=json`):
-
-```json
-{"event": "request_handled", "request_id": "8c3f...", "method": "GET", "path": "/store-metrics", "status_code": 200, "duration_ms": 12.4, "level": "info", "timestamp": "2025-12-31T17:34:42.118Z"}
-```
-
-To run with debug-level logs:
-
-```bash
-LOG_LEVEL=debug uvicorn app.main:app --port 8000
-```
-
-To capture structured logs for offline analysis:
-
-```bash
-LOG_FORMAT=json uvicorn app.main:app --port 8000 > api.log 2>&1
-```
-
----
-
-## Metrics
-
-The API exposes a `/metrics` endpoint in Prometheus text format. Any Prometheus-compatible scraper can poll this endpoint to collect time-series data on request rates, latencies, and custom counters.
-
-```bash
-curl http://localhost:8000/metrics
-```
-
-### Auto-instrumented HTTP metrics
-
-The [prometheus-fastapi-instrumentator](https://github.com/trallnag/prometheus-fastapi-instrumentator) library produces three standard metrics for every route:
-
-| Metric | Type | Labels |
-|---|---|---|
-| `http_requests_total` | Counter | `method`, `handler`, `status` |
-| `http_request_duration_seconds` | Histogram | `method`, `handler` |
-| `http_requests_inprogress` | Gauge | `method`, `handler` |
-
-### Custom counters
-
-Two custom counters track operational facts specific to the grocery endpoints:
-
-| Metric | Type | Labels | Description |
-|---|---|---|---|
-| `grocery_data_source_total` | Counter | `source` | Increments per grocery request. `source` is `fixtures` or `live` based on the four `*_PATH` env var configuration. |
-| `service_call_total` | Counter | `service` | Increments per grocery service-layer call. `service` is the function name (e.g. `get_store_metrics`, `get_anomalies`, `get_dashboard_summary`, `get_department_metrics`, `get_dim_stores`). |
-
-Both counters increment at the same call sites as the corresponding structured log events (`service_call_started` and `service_call_completed`). Logs give per-call detail with the request_id; metrics give aggregate rates that scrapers can plot over time.
-
-### Example output
-
-```
-# HELP http_requests_total Total number of requests by method, status and handler.
-# TYPE http_requests_total counter
-http_requests_total{handler="/store-metrics",method="GET",status="2xx"} 5.0
-
-# HELP grocery_data_source_total Number of grocery requests served, labeled by data source.
-# TYPE grocery_data_source_total counter
-grocery_data_source_total{source="fixtures"} 5.0
-
-# HELP service_call_total Number of grocery service function calls, labeled by service name.
-# TYPE service_call_total counter
-service_call_total{service="get_store_metrics"} 3.0
-service_call_total{service="get_anomalies"} 1.0
-service_call_total{service="get_dashboard_summary"} 1.0
-```
-
-### Authentication
-
-The `/metrics` endpoint is unauthenticated. Production deployments should restrict access via firewall rules, an authenticating reverse proxy, or a service mesh — Prometheus convention is metrics endpoints sit inside trusted networks.
-
----
-
-## Testing
-
-```bash
-pytest                  # full suite
-pytest -v               # verbose
-pytest tests/test_metrics.py   # single file
-pytest --cov=app        # with coverage
-```
-
-The test suite makes no live database connections and no network calls. Service-layer functions are patched via `unittest.mock.patch` so endpoint tests assert on response shapes without touching parquet files or the database. Service-layer tests use synthetic DataFrames built in-memory.
-
-The test files:
-
-| File | Coverage |
-|---|---|
-| `test_config.py` | Lazy Settings lifecycle and import shim |
-| `test_health.py` | `/health` endpoint, component-level pipeline status |
-| `test_series.py` | `/series` and `/series/{series_id}` |
-| `test_metrics.py` | `/metrics/inflation`, `/metrics/unemployment`, `/metrics/gdp` |
-| `test_insights.py` | `/insights/summary` and `/insights/detection-quality` |
-| `test_grocery_service.py` | Service layer — parquet IO, filtering, pagination, read caching |
-| `test_store_metrics.py` | `/store-metrics` endpoint and pagination envelope |
-| `test_anomalies.py` | `/anomalies` endpoint, all filter parameters |
-| `test_dashboard.py` | `/dashboard-summary` envelope and aggregation |
-| `test_department_metrics.py` | `/department-metrics` endpoint and filters |
-| `test_dim_stores.py` | `/dim-stores` endpoint, ZIP/FIPS string coercion |
-| `test_etl_contract.py` | Byte-identical fixture contract: SHA-256 pinning and ETL canonical parquet → API served values |
-| `test_observability.py` | structlog configurator, ExtraAdder bridge |
-| `test_prometheus_metrics.py` | `/metrics` endpoint, custom counter wiring |
-| `test_request_correlation.py` | X-Request-ID middleware, contextvars binding, header validation |
-| `test_performance.py` | Concurrent-throughput, largest-payload, and cache-effectiveness guards on the read path |
-| `test_resilience.py` | Fault injection: mid-request loader failure, concurrent cached-frame access, boundary pagination under load |
-
-The Pydantic schemas are themselves a form of test: any service function that returns data not matching its declared schema fails serialization, surfacing the contract violation immediately.
+Files are cached in memory, keyed on path, modification time and size. When the ETL rewrites a live file at the same path, the next request reads the new contents; no restart is needed.
 
 ---
 
 ## Endpoints
 
-### Health
+All endpoints are `GET`. Paginated endpoints take `limit` (1 to 200, default 50) and `offset` (0 to 100000, default 0) and return `{total, limit, offset, items}`, where `total` is the row count after filters. Dates are `YYYY-MM-DD`. Field-level detail and examples are in [FRONTEND_INTEGRATION.md](FRONTEND_INTEGRATION.md).
 
-#### `GET /health`
+| Path | Source | Filters | Response |
+|---|---|---|---|
+| `/health` | all | none | Component health, see below |
+| `/store-metrics` | `store_daily_metrics` | `start_date`, `end_date`, `store_id` (1-8) | Paginated, sorted by `date`, `store_id` |
+| `/department-metrics` | `department_daily_metrics` | `start_date`, `end_date`, `store_id` (1-8), `department_id` (1-10) | Paginated, sorted by `date`, `store_id`, `department_id` |
+| `/anomalies` | `anomaly_flags` | `start_date`, `end_date`, `store_id` (1-8), `severity_level`, `rule_id` | Paginated, sorted by `date`, `store_id`, `rule_id` |
+| `/dashboard-summary` | store metrics + anomaly flags | `start_date`, `end_date` (both required) | Totals, top 5 stores, counts for all three severity levels, daily trend |
+| `/dim-stores` | `dim_stores` | none | Array of all stores, sorted by `store_id` |
+| `/insights/detection-quality` | `detection_quality.json` | none | Detection recall and false-positive rate, plus a pass/fail verdict |
+| `/insights/summary` | `public_analytics.mart_economic_summary` | none | Latest value of every tracked series, sorted by `series_id` |
+| `/series` | `raw.dim_series` | none | Paginated, sorted by `series_id` |
+| `/series/{series_id}` | `raw.dim_series` + `raw.fact_economic_observations` | `start_date`, `end_date` | One series with all its observations; 404 if unknown |
+| `/metrics/inflation` | `public_analytics.mart_inflation` | `start_date`, `end_date`, `series_id` | Array of series with observations and latest value |
+| `/metrics/unemployment` | `public_analytics.mart_labor_market` | same | same |
+| `/metrics/gdp` | `public_analytics.mart_gdp` | same | same |
+| `/metrics` | process | none | Prometheus text format, see [Metrics](#metrics) |
+| `/docs`, `/redoc`, `/openapi.json` | FastAPI | none | Interactive and machine-readable docs |
 
-Component-level liveness and readiness check. Reports the grocery and macro pipelines independently — the grocery pipeline serves canonical parquet data and is the platform-critical path; the macro pipeline serves economic series from Postgres. Overall `status` and the HTTP code track the grocery pipeline: `200` whenever it can serve data, `degraded` when the macro database is unreachable but grocery is fine, `503` only when the grocery pipeline itself cannot serve data.
+`severity_level` accepts `info`, `warning`, `critical`. `rule_id` accepts the nine rule ids the ETL defines: `revenue_band`, `labor_pct_band`, `avg_ticket_band`, `transactions_band`, `yoy_comp`, `revenue_zscore_28d`, `department_coverage`, `gross_margin_band`, `department_reconciliation`. Some of them may never fire in a given dataset; filtering on one of those returns `total: 0`.
 
-**Response** `200` — both pipelines healthy
+`/insights/detection-quality` computes `contract.passes` from the report: recall must be at least 0.35 and the false-positive rate at most 0.10. Both thresholds are copied from the ETL's `scripts/evaluate_detection.py`.
+
+### Status codes
+
+| Code | When |
+|---|---|
+| `200` | Success. A filter that matches nothing returns `total: 0`. |
+| `400` | `start_date` is after `end_date`, on any endpoint that takes both. |
+| `404` | `/series/{series_id}` for an unknown series. |
+| `422` | A query parameter fails validation (bad date, out-of-range id, unknown `rule_id`). |
+| `500` | Unhandled error. Body is always `{"detail": "An internal server error occurred."}`; details go to the log. |
+| `503` | A dependency is missing: a macro endpoint with no database configured, or a grocery file that does not exist. `detail` says which. Also `/health` when any grocery file cannot be read. |
+
+Every response, including 500s, carries an `X-Request-ID` header, and the CORS headers when the request sends an `Origin` header.
+
+### `/health`
 
 ```json
 {
@@ -232,482 +138,164 @@ Component-level liveness and readiness check. Reports the grocery and macro pipe
   "version": "1.0.0",
   "grocery_pipeline": {
     "status": "healthy",
-    "mode": "offline",
-    "canonical_path": "app/fixtures"
-  },
-  "macro_pipeline": {
-    "status": "healthy"
-  }
-}
-```
-
-**Response** `200` — grocery healthy, macro database unreachable
-
-```json
-{
-  "status": "degraded",
-  "version": "1.0.0",
-  "grocery_pipeline": {
-    "status": "healthy",
-    "mode": "online",
-    "canonical_path": "/data/canonical"
-  },
-  "macro_pipeline": {
-    "status": "unavailable",
-    "reason": "database unreachable"
-  }
-}
-```
-
-**Response** `503` — grocery pipeline unavailable
-
-```json
-{
-  "status": "unhealthy",
-  "version": "1.0.0",
-  "grocery_pipeline": {
-    "status": "unavailable",
-    "mode": "offline",
-    "canonical_path": "app/fixtures"
-  },
-  "macro_pipeline": {
-    "status": "healthy"
-  }
-}
-```
-
-`grocery_pipeline.mode` is `online` when all four `*_PATH` env vars resolve to readable parquet files and `offline` when the API serves bundled fixtures. A macro database outage is reported as `degraded` rather than failing the whole instance, so a load balancer keeps routing grocery traffic to a node whose database is down.
-
-### Series
-
-#### `GET /series`
-
-Paginated list of available series with metadata (id, name, source).
-
-#### `GET /series/{series_id}`
-
-Metadata and full observation history for a single series, optionally filtered by date range.
-
-**Path parameters**
-
-| Param | Description |
-|---|---|
-| `series_id` | Series identifier, e.g. `CPIAUCSL` |
-
-**Query parameters**
-
-| Param | Type | Description |
-|---|---|---|
-| `start_date` | `YYYY-MM-DD` | Return observations on or after this date |
-| `end_date` | `YYYY-MM-DD` | Return observations on or before this date |
-
-**Responses**
-
-| Status | Condition |
-|---|---|
-| `200` | Series found |
-| `404` | No series with that `series_id` |
-| `422` | Invalid date format |
-
-**Response** `200`
-
-```json
-{
-  "series_id": "CPIAUCSL",
-  "series_name": "CPI_URBAN",
-  "source": "BLS",
-  "observations": [
-    { "observation_date": "2024-01-01", "value": 310.326 }
-  ]
-}
-```
-
----
-
-### Metrics (macro)
-
-All metric endpoints share the same query parameters and response structure.
-
-**Shared query parameters**
-
-| Param | Type | Description |
-|---|---|---|
-| `start_date` | `YYYY-MM-DD` | Filter observations on or after this date |
-| `end_date` | `YYYY-MM-DD` | Filter observations on or before this date |
-| `series_id` | string | Return only the specified series |
-
-**Shared response shape** (list of series objects)
-
-```json
-[
-  {
-    "series_id": "CPIAUCSL",
-    "series_name": "CPI_URBAN",
-    "source": "BLS",
-    "latest_date": "2026-02-01",
-    "latest_value": 315.58,
-    "observations": [
-      { "observation_date": "2024-01-01", "value": 310.326 }
-    ]
-  }
-]
-```
-
-#### `GET /metrics/inflation`
-
-Inflation-related series (e.g. CPI, gas prices) from `public_analytics.mart_inflation`.
-
-#### `GET /metrics/unemployment`
-
-Labor market series (e.g. unemployment rate, average wages) from `public_analytics.mart_labor_market`.
-
-#### `GET /metrics/gdp`
-
-GDP-related series (e.g. real GDP) from `public_analytics.mart_gdp`.
-
----
-
-### Insights
-
-#### `GET /insights/summary`
-
-Pre-aggregated snapshot of all key indicators from `public_analytics.mart_economic_summary`. Returns the latest value and date for every tracked series — useful for dashboards.
-
-**Response** `200`
-
-```json
-{
-  "indicators": [
-    {
-      "series_id": "CES0500000003",
-      "series_name": "AVG_WAGES",
-      "source": "BLS",
-      "latest_date": "2026-02-01",
-      "latest_value": 37.32
+    "mode": "fixture",
+    "files": {
+      "store_daily_metrics": {"source": "fixture", "readable": true},
+      "department_daily_metrics": {"source": "fixture", "readable": true},
+      "anomaly_flags": {"source": "fixture", "readable": true},
+      "dim_stores": {"source": "fixture", "readable": true},
+      "detection_quality": {"source": "fixture", "readable": true}
     }
-  ]
-}
-```
-
-#### `GET /insights/detection-quality`
-
-Detection-quality measurement against the sim engine's ground-truth `anomaly_log.csv`. Reads the upstream ETL's `detection_quality.json` artifact (bundled in `app/fixtures/`, overridable via `DETECTION_QUALITY_PATH`), passes through global recall, false-positive rate, per-anomaly-type recall, and the count fields verbatim, then adds a computed `contract` block with the phase 2 verdict (`recall ≥ 0.35` AND `fpr ≤ 0.10`) so the portal can render pass/fail without re-knowing the thresholds.
-
-**Response** `200`
-
-```json
-{
-  "global": {"injected_pairs": 272, "matched_pairs": 272, "recall": 1.0},
-  "by_anomaly_type": {
-    "missing_department": {"injected": 83, "matched": 83, "recall": 1.0}
   },
-  "false_positive_rate": 0.006,
-  "false_positives": 35,
-  "negative_universe": 5576,
-  "flag_rate": 0.059,
-  "total_flags": 343,
-  "total_metric_rows": 5848,
-  "contract": {
-    "global_recall_threshold": 0.35,
-    "fpr_threshold": 0.10,
-    "passes": true,
-    "reasons": []
+  "macro_pipeline": {
+    "status": "not_configured",
+    "reason": "Macro database is not configured: set DB_HOST, DB_NAME, DB_USER."
   }
 }
 ```
 
+- `grocery_pipeline.files.*.readable` is a real read: the parquet footer is parsed, the JSON document is parsed. A missing or truncated file is `false`.
+- `grocery_pipeline.status` is `healthy` when all five files are readable, `unavailable` otherwise.
+- `macro_pipeline.status` is `healthy` (a `SELECT 1` succeeded), `unavailable` (database configured but the query failed; `reason` is `database unreachable`) or `not_configured`.
+- Top-level `status`: `unhealthy` with HTTP 503 when the grocery pipeline is unavailable; otherwise `degraded` when the macro pipeline is `unavailable`; otherwise `healthy`. A database that is not configured does not degrade the status.
+- The payload contains no filesystem paths.
+
 ---
 
-### Grocery data endpoints
+## Logging
 
-Five endpoints expose the upstream ETL's parquet outputs as JSON. They power the Knot Shore portal's dashboard, store drilldown, and exception triage views.
+Logs are structured with [structlog](https://www.structlog.org/) and written to stdout: colored text in a terminal, one JSON object per line otherwise (`LOG_FORMAT` overrides). Every line carries `level` and `timestamp`; lines emitted during a request also carry `request_id`. Lines from stdlib loggers (uvicorn, sqlalchemy, httpx) carry `logger` with the logger's name. SQLAlchemy is quieted to warnings and uvicorn's access log is silenced, because the middleware writes its own line per request:
 
-#### `GET /store-metrics`
+```json
+{"method": "GET", "path": "/store-metrics", "status_code": 200, "duration_ms": 13.8, "event": "request_handled", "request_id": "2793173a-9cb9-41ec-8bae-eb9cd6140dec", "level": "info", "timestamp": "2026-11-28T23:03:35.646929Z"}
+```
 
-Paginated store-day metric rows. Filterable by `start_date`, `end_date`, `store_id`. Pagination via `limit` (1–200, default 50) and `offset`. Standard envelope (`total`, `limit`, `offset`, `items`).
+### Request correlation
 
-#### `GET /anomalies`
+The middleware accepts an incoming `X-Request-ID` only if it is a lowercase canonical UUID (36 characters); anything else is replaced with a new UUID and not logged. The id is bound to every log line of the request and echoed on the response. A request that fails with an unhandled exception logs `unhandled_exception` with the traceback and the same `request_id`, then `request_handled` with `status_code: 500`.
 
-Paginated detection flags. Filterable by `start_date`, `end_date`, `store_id`, `severity_level` (`info` / `warning` / `critical`), and `rule_id` (`revenue_band` / `labor_pct_band` / `avg_ticket_band` / `transactions_band` / `yoy_comp` / `revenue_zscore_28d` / `department_coverage` / `gross_margin_band` / `department_reconciliation`). Standard envelope.
+## Metrics
 
-#### `GET /dashboard-summary`
+`/metrics` serves Prometheus text format.
 
-Single-shot KPI overview over a required `start_date` / `end_date` window: total sales, total transactions, average labor pct, top-5 stores by revenue, exception counts by severity (always all three levels reported, including zero counts), and a daily sales trend series.
-
-#### `GET /department-metrics`
-
-Paginated department-grain rows at the store-day-department grain. Filterable by `start_date`, `end_date`, `store_id` (1–8), and `department_id` (1–10). Standard envelope.
-
-Query parameters:
-
-| Parameter | Type | Default | Description |
+| Metric | Type | Labels | Meaning |
 |---|---|---|---|
-| `start_date` | date (YYYY-MM-DD) | none | Filter rows on or after this date |
-| `end_date` | date (YYYY-MM-DD) | none | Filter rows on or before this date |
-| `store_id` | int (1–8) | none | Filter to a single store |
-| `department_id` | int (1–10) | none | Filter to a single department |
-| `limit` | int (1–200) | 50 | Number of rows to return |
-| `offset` | int (≥0) | 0 | Number of rows to skip |
+| `http_requests_total` | Counter | `method`, `handler`, `status` | From prometheus-fastapi-instrumentator |
+| `http_request_duration_seconds` | Histogram | `method`, `handler` | From the instrumentator |
+| `http_requests_inprogress` | Gauge | `method`, `handler` | From the instrumentator |
+| `grocery_data_source_total` | Counter | `source` | One per grocery request; `source` is the overall grocery mode (`live`, `fixture` or `mixed`) |
+| `service_call_total` | Counter | `service` | One per grocery service call (`get_store_metrics`, `get_anomalies`, `get_dashboard_summary`, `get_department_metrics`, `get_dim_stores`, `get_detection_quality`) |
 
-Example:
+The counters live in the default `prometheus_client` registry, which is per process. With `WORKERS` above 1 each scrape sees one worker's numbers; multiprocess mode is not set up.
 
-```bash
-# All departments at store 3 for July 2025
-curl -s "http://localhost:8000/department-metrics?store_id=3&start_date=2025-07-01&end_date=2025-07-31"
-```
+## Security and limits
 
-Response:
+This is a read-only demo service over synthetic data. There is no authentication and no rate limiting; `CORS_ORIGINS` defaults to `*`; `/metrics` and `/docs` are public. The abuse controls are the page cap (200 rows), the offset cap (100000) and the request-id validation. The macro side uses SQLAlchemy bound parameters throughout. A deployment exposed to the internet should restrict `CORS_ORIGINS` and keep `/metrics` behind a proxy or private network.
 
-```json
-{
-  "total": 310,
-  "limit": 50,
-  "offset": 0,
-  "items": [
-    {
-      "date": "2025-07-01",
-      "store_id": 3,
-      "department_id": 1,
-      "net_sales": 9847.22,
-      "transactions": 252,
-      "units_sold": 814,
-      "gross_margin_pct": 0.46
-    }
-  ]
-}
-```
-
-#### `GET /dim-stores`
-
-Reference data for the 8 stores in the grocery dataset. Returns a flat array (no pagination — the dataset is tiny). Rows are sorted by `store_id`. No query parameters.
-
-Example:
-
-```bash
-curl -s "http://localhost:8000/dim-stores"
-```
-
-Response:
-
-```json
-[
-  {
-    "store_id": 1,
-    "store_name": "Knot Shore — Kirkwood",
-    "address": "10250 Manchester Rd",
-    "city": "Kirkwood",
-    "zip": "63122",
-    "county_fips": "29189",
-    "trade_area_profile": "suburban-family",
-    "sqft": 45000,
-    "open_date": "2009-04-15",
-    "base_daily_revenue": 95000.0
-  }
-]
-```
-
-Field notes:
-
-- `zip` and `county_fips` are 5-character zero-padded strings, not integers. They are identifiers; arithmetic on them is meaningless. Storing as strings preserves leading zeros for entries outside the current St. Louis dataset.
-- `trade_area_profile` is one of `suburban-family`, `urban-dense`, or `value-market`.
-- `open_date` is ISO format (YYYY-MM-DD).
-
-#### Live mode vs fixture mode
-
-The API runs in one of two modes for the grocery endpoints, automatically detected at request time:
-
-- **Live** — all four of `STORE_METRICS_PATH`, `ANOMALY_FLAGS_PATH`, `DEPARTMENT_METRICS_PATH`, and `DIM_STORES_PATH` env vars point at readable parquet files (typically the ETL's `data/processed/canonical/` output, or a mounted volume in a container deployment). `/health` reports `grocery_pipeline.mode: "online"`.
-- **Fixture** — one or more of those env vars are unset or point at unreadable paths. The API serves the bundled fixture parquets at `app/fixtures/`. The startup log prints a WARNING and `/health` reports `grocery_pipeline.mode: "offline"`.
-
-Fixture mode is the default for fresh clones — the API works out of the box without any configuration.
-
-The four paths resolve independently per request via `Settings.resolved_*_path` properties. A misconfiguration where one path is set and three are missing will fall back to fixtures globally; the live-vs-fixtures binary applies to the whole grocery surface.
-
-#### Refreshing bundled demo fixtures
-
-The fixtures in `app/fixtures/` (`store_daily_metrics.parquet`, `anomaly_flags.parquet`, `department_daily_metrics.parquet`, `dim_stores.parquet`) are byte-identical copies of the canonical pipeline output committed at `data/processed/canonical/` in the upstream `economic-data-etl` repository. They are produced by running the actual sim engine and ETL pipeline end-to-end against the canonical two-year window — they are not separately generated synthetic data.
-
-Current canonical contents:
-
-| File | Rows × Cols | Notes |
-|---|---:|---|
-| `store_daily_metrics.parquet` | 5,848 × 6 | 8 stores × 731 days (two full calendar years) |
-| `department_daily_metrics.parquet` | 58,424 × 7 | Same window across 10 departments per store-day |
-| `anomaly_flags.parquet` | 343 × 9 | One row per fired detection rule per store-day |
-| `dim_stores.parquet` | 8 × 10 | One row per store |
-
-The canonical covers the two full calendar years 2024-01-01 through 2025-12-31 (731 days; 2024 is a leap year). Filtering `store_daily_metrics.parquet` to 2025 alone yields 2,920 rows. The full 2024 year enables year-over-year comparison views in the portal's store drilldown via the existing `start_date` / `end_date` filters; no new endpoints were needed.
-
-To refresh: regenerate the canonical parquets in the upstream ETL repo (`scripts/build_canonical_fixtures.py` there), then copy the resulting files into this repo's `app/fixtures/` and commit. The upstream pipeline is byte-deterministic, so successive regenerations against the same window produce identical bytes.
-
-#### Planned: `GET /contextual-insights`
-
-Originally scoped for this MVP and deferred pending portal-side requirement clarification. Will join macroeconomic context (CPI, unemployment) onto Knot Shore performance to surface "exceptions during economic stress" narratives.
+Known ceilings: `/series/{series_id}` and `/metrics/*` return the full history in one response, and `/series/{series_id}` filters dates in Python because `raw.fact_economic_observations.date` is stored as text upstream. Clients that need a whole grocery dataset have to page through it 200 rows at a time.
 
 ---
 
-## Architecture
+## Testing
 
-```
-app/
-├── main.py                     # App factory, middleware, health route, error handler
-├── core/
-│   ├── config.py               # Settings loaded from environment / .env; resolved_*_path properties
-│   ├── logging_config.py       # Structlog configurator (called once at startup)
-│   └── metrics.py              # Custom Prometheus counters on the prometheus_client default registry
-├── api/routes/
-│   ├── series.py               # /series endpoints
-│   ├── metrics.py              # /metrics/* endpoints (macro)
-│   ├── insights.py             # /insights endpoints
-│   ├── store_metrics.py        # /store-metrics endpoint
-│   ├── anomalies.py            # /anomalies endpoint
-│   ├── dashboard.py            # /dashboard-summary endpoint
-│   ├── department_metrics.py   # /department-metrics endpoint
-│   └── dim_stores.py           # /dim-stores endpoint
-├── db/
-│   └── session.py              # SQLAlchemy engine factory and session dependency
-├── fixtures/                   # Bundled demo parquets (copies of upstream ETL canonical output)
-├── models/
-│   └── economic.py             # SQLAlchemy ORM models (read-only, no migrations)
-├── schemas/
-│   ├── economic.py             # Pydantic schemas for series/metrics/insights
-│   └── grocery.py              # Pydantic schemas for grocery endpoints
-└── services/
-    ├── economic.py             # Query logic for postgres-backed endpoints
-    └── grocery.py              # Parquet IO + aggregation for grocery endpoints
-
-scripts/
-└── inspect_schema.py           # Ad-hoc DB schema inspection helper
-
-tests/
-├── conftest.py                 # Client fixture with mocked DB session
-├── test_health.py              # /health endpoint, four-path live-mode contract
-├── test_series.py              # /series and /series/{series_id}
-├── test_metrics.py             # /metrics/inflation, /metrics/unemployment, /metrics/gdp
-├── test_insights.py            # /insights/summary
-├── test_grocery_service.py     # Service layer — parquet io, filtering, pagination
-├── test_store_metrics.py       # /store-metrics endpoint and pagination envelope
-├── test_anomalies.py           # /anomalies endpoint, all filter parameters
-├── test_dashboard.py           # /dashboard-summary envelope and aggregation
-├── test_department_metrics.py  # /department-metrics endpoint and filters
-├── test_dim_stores.py          # /dim-stores endpoint, ZIP/FIPS string coercion
-├── test_etl_contract.py        # ETL canonical parquet → API served values contract
-├── test_observability.py       # Structlog configurator, ExtraAdder bridge
-├── test_prometheus_metrics.py  # /metrics endpoint, custom counter wiring
-└── test_request_correlation.py # X-Request-ID middleware, contextvars binding
+```bash
+ruff check app scripts tests
+python -m pytest -q --cov=app --cov-report=term-missing --cov-fail-under=90
 ```
 
-### Database schemas
+These are the two checks CI runs (`.github/workflows/test.yml`, Python 3.12). The suite needs no database and no network:
 
-| Schema | Purpose |
-|---|---|
-| `raw` | Source-of-truth tables populated by the ETL pipeline |
-| `public_analytics` | Pre-aggregated mart tables optimised for API reads |
+- Route tests override the database dependency with a mock and, for the macro routes, patch the service.
+- `tests/test_economic_service.py` runs the real macro queries against an in-memory SQLite database with the `raw` and `public_analytics` schemas attached.
+- The grocery tests run against the bundled fixtures, or against files written to a temporary directory.
+- `tests/test_etl_contract.py` pins the bundled fixtures by SHA-256 and asserts values read off them.
+- `tests/test_etl_constants_contract.py` checks the rule ids, severity levels, response columns and detection thresholds against `tests/contracts/etl_contract.json`.
 
-This API reads from both schemas but never writes. Adding a new data source means updating the ETL pipeline; the API automatically surfaces the new data through the existing endpoints.
+### Checking the ETL contract
 
----
+`tests/contracts/etl_contract.json` records every constant the API copies from the ETL, with the ETL file and commit it came from. With an ETL checkout next to this repo:
 
-## Adjacent repositories
+```bash
+python scripts/check_etl_contract.py ../economic-data-etl
+```
 
-- [`knot-shore-grocery-simulation-engine`](https://github.com/Caseykelly87/Knot-shore-grocery-simulation-engine) — generates the synthetic CSV data the ETL ingests; produces the data this API ultimately serves through its grocery endpoints.
-- [`economic-data-etl`](https://github.com/Caseykelly87/economic-data-etl) — produces the canonical parquet artifacts this API serves. The bundled fixtures at `app/fixtures/` are byte-identical copies of the ETL's `data/processed/canonical/` directory.
-- [`knot-shore-portal`](https://github.com/Caseykelly87/knot-shore-portal) — primary client of this API; Next.js 14 application with three primary dashboards and the platform's `/about/*` documentation hub. The reader-grade narrative for this API repo lives at [`/about/api`](https://github.com/Caseykelly87/knot-shore-portal/blob/main/app/about/api/page.tsx).
+It prints one line per constant and exits 1 if any differ.
+
+### Refreshing the bundled fixtures
+
+The files in `app/fixtures/` are copies of `data/processed/canonical/` in `economic-data-etl`. To refresh them, copy the five files over and update `EXPECTED_FIXTURE_SHA256` in `tests/test_etl_contract.py` with the values from:
+
+```bash
+python -c "import hashlib,pathlib; [print(p.name, hashlib.sha256(p.read_bytes()).hexdigest()) for p in sorted(pathlib.Path('app/fixtures').iterdir())]"
+```
+
+Row and column counts of the current fixtures:
+
+```bash
+python -c "import pandas as pd,pathlib; [print(p.name, pd.read_parquet(p).shape) for p in sorted(pathlib.Path('app/fixtures').glob('*.parquet'))]"
+```
 
 ---
 
 ## Deployment
 
-The repository ships a `Dockerfile` that produces a self-contained image of the API. The image bundles the grocery parquet fixtures from `app/fixtures/`, so the grocery routes (`/store-metrics`, `/anomalies`, `/dashboard-summary`, `/department-metrics`, `/dim-stores`) work as soon as the container starts. The macro routes (`/series`, `/metrics/*`, `/insights/*`) require a reachable PostgreSQL — connection details are read from the `DB_*` environment variables at runtime, never baked into the image.
-
-The Dockerfile is target-agnostic: it runs on plain Docker hosts, Railway, Render, Fly.io, AWS ECS, Google Cloud Run, or Kubernetes. Port and worker count are configurable via `PORT` and `WORKERS` env vars so platform-as-a-service injection patterns work without modification.
-
-### Building the image
+The `Dockerfile` builds a two-stage image on `python:3.12-slim`: dependencies are installed into a virtual environment in a builder stage and copied into a runtime stage that runs as a non-root user (uid 1000), with a `HEALTHCHECK` that calls `/health`. The image includes `app/fixtures/`, so the grocery endpoints work as soon as the container starts.
 
 ```bash
 docker build -t economic-data-api .
-```
-
-On Apple Silicon hosts deploying to amd64 targets, use buildx:
-
-```bash
-docker buildx build --platform linux/amd64 -t economic-data-api .
-```
-
-The production image installs from `requirements.txt` only; test dependencies in `requirements-dev.txt` are not bundled.
-
-### Running with a local PostgreSQL via docker-compose
-
-`docker-compose.smoke.yml` brings the API up alongside a throwaway `postgres:16-alpine` seeded with empty mart schemas. It is the simplest local-dev path and is also what the smoke test uses.
-
-```bash
-docker compose -f docker-compose.smoke.yml up -d
-curl http://localhost:8000/health
-docker compose -f docker-compose.smoke.yml down -v
-```
-
-The compose stack creates empty `raw` and `public_analytics` schemas so macro routes return 200 with an empty list rather than 500 from missing tables. For a populated database, use the `economic-data-etl` upstream pipeline.
-
-### Running against an external PostgreSQL
-
-```bash
+docker run -p 8000:8000 economic-data-api                      # grocery only, bundled fixtures
 docker run -p 8000:8000 \
-    -e DB_HOST=<host> \
-    -e DB_PORT=5432 \
-    -e DB_NAME=<db> \
-    -e DB_USER=<user> \
-    -e DB_PASSWORD=<password> \
-    economic-data-api
+    -v /path/to/canonical:/data/canonical:ro \
+    -e STORE_METRICS_PATH=/data/canonical/store_daily_metrics.parquet \
+    -e DEPARTMENT_METRICS_PATH=/data/canonical/department_daily_metrics.parquet \
+    -e ANOMALY_FLAGS_PATH=/data/canonical/anomaly_flags.parquet \
+    -e DIM_STORES_PATH=/data/canonical/dim_stores.parquet \
+    -e DETECTION_QUALITY_PATH=/data/canonical/detection_quality.json \
+    -e DB_HOST=<host> -e DB_NAME=<db> -e DB_USER=<user> -e DB_PASSWORD=<password> \
+    economic-data-api                                          # live files and macro database
 ```
 
-The four grocery `*_PATH` env vars are optional. When unset, the container serves the bundled `app/fixtures/` parquets. Point them at mounted live parquet paths to serve the upstream ETL's canonical output instead.
+`PORT` and `WORKERS` set the uvicorn port and worker count inside the container.
 
-### Running the smoke test
+### Smoke test
 
-```bash
-./scripts/smoke_test_container.sh
-```
-
-Builds the image, brings the compose stack up, polls `/health`, exercises the macro and grocery routes against the running container, and tears the stack down. Setting `API_URL=http://host:port` skips the build/up/down and runs only the endpoint checks against an existing URL.
-
-### Environment variables
-
-The five `DB_*` variables are required for the container to start (the Settings model in `app/core/config.py` has no defaults for them, so constructing settings fails without them). The rest are optional with the defaults shown.
-
-| Variable | Required | Default | Description |
-|---|---|---|---|
-| `DB_HOST` | Yes | — | PostgreSQL host |
-| `DB_PORT` | No | `5432` | PostgreSQL port |
-| `DB_NAME` | Yes | — | Database name |
-| `DB_USER` | Yes | — | Database user |
-| `DB_PASSWORD` | Yes | — | Database password |
-| `API_ENV` | No | `development` | Environment label exposed via `/health` |
-| `API_TITLE` | No | `Economic Data API` | Title shown in Swagger and ReDoc |
-| `API_VERSION` | No | `1.0.0` | Version shown in docs and `/health` |
-| `LOG_LEVEL` | No | `INFO` | Verbosity: `DEBUG`, `INFO`, `WARNING`, `ERROR`, `CRITICAL` |
-| `LOG_FORMAT` | No | auto | `console` (colored) or `json`. Auto-detects: console when stdout is a tty, json when piped. |
-| `CORS_ORIGINS` | No | `*` | Comma-separated allowed origins, or `*` for any |
-| `STORE_METRICS_PATH` | No | bundled fixture | Path to live `store_daily_metrics.parquet` |
-| `ANOMALY_FLAGS_PATH` | No | bundled fixture | Path to live `anomaly_flags.parquet` |
-| `DEPARTMENT_METRICS_PATH` | No | bundled fixture | Path to live `department_daily_metrics.parquet` |
-| `DIM_STORES_PATH` | No | bundled fixture | Path to live `dim_stores.parquet` |
-| `GROCERY_FIXTURES_DIR` | No | `app/fixtures` | Directory bundled fixtures are read from |
-| `PORT` | No | `8000` | Port uvicorn binds to inside the container |
-| `WORKERS` | No | `1` | Number of uvicorn worker processes |
-
-### Deployment-target notes
-
-- **Railway** — Set the five `DB_*` variables in the project's environment. Railway injects `PORT`; the container uses it automatically. Point a Railway-managed Postgres add-on at `DB_HOST` etc., or supply credentials for an external database.
-- **Render** — Set `PORT=10000` (Render's expected internal port) or accept the value Render injects. Configure `DB_*` from a Render Postgres or external service via the dashboard's environment-variables panel.
-- **Fly.io** — In `fly.toml` set `internal_port = 8000` (or whatever `PORT` is set to). Fly Postgres or Supabase makes a reasonable backing store; provide credentials via `fly secrets set`.
-- **AWS ECS** — Define `DB_*` as task-definition environment variables (or pull from Secrets Manager via `secrets:`). Set the task's healthcheck path to `/health`. The container binds 0.0.0.0:8000 by default, so the task definition's `containerPort` is `8000` unless `PORT` is overridden.
-- **Google Cloud Run** — Set `PORT=8080` (Cloud Run's required port). Provide `DB_*` via Cloud Run environment variables or Secret Manager. For Cloud SQL, use the Cloud SQL Auth Proxy sidecar or the `--add-cloudsql-instances` flag and set `DB_HOST` to the proxy's socket path or IP.
+`docker-compose.smoke.yml` starts the image next to a throwaway `postgres:16-alpine` seeded by `scripts/smoke_init.sql` with empty `raw` and `public_analytics` tables. `scripts/smoke_test_container.sh` builds the image, brings the stack up, polls `/health`, checks `/health`, `/metrics/inflation` and `/anomalies?limit=1`, and tears the stack down. With `API_URL=http://host:port` set it only runs the checks against that URL. The smoke test is not part of CI.
 
 ---
 
-## Notes
+## Layout
 
-- All database credentials are injected via environment variables — no secrets in code.
-- The API is stateless and read-only; horizontal scaling is safe.
-- Database schema and data loading are managed by the upstream ETL service.
-- Logging is structured to stdout so it integrates naturally with CloudWatch, Datadog, or any log aggregator.
+```
+app/
+  main.py                   app, request middleware, CORS, /metrics, /health, error handlers
+  core/
+    config.py               settings, per-file grocery path resolution
+    errors.py               ServiceUnavailableError (rendered as 503)
+    logging_config.py       structlog setup and stdlib bridge
+    metrics.py              custom Prometheus counters
+  api/
+    dates.py                shared start/end date check
+    routes/                 one module per router: anomalies, dashboard, department_metrics,
+                            dim_stores, insights, metrics, series, store_metrics
+  db/session.py             lazy engine, get_db and get_optional_db dependencies
+  models/economic.py        ORM models for raw.* and public_analytics.* (read-only)
+  schemas/                  Pydantic response models: economic, grocery, insights
+  services/
+    economic.py             macro queries
+    grocery.py              file loading and caching, filters, pagination, dashboard, /health probe
+    insights.py             detection-quality report and verdict
+  fixtures/                 bundled copies of the ETL canonical files
+scripts/
+  check_etl_contract.py     compare the pinned ETL constants with an ETL checkout
+  inspect_schema.py         print the schemas and macro table columns of the configured database
+  smoke_init.sql            empty macro tables for the smoke stack
+  smoke_test_container.sh   container smoke test
+tests/                      pytest suite; contracts/etl_contract.json holds the pinned ETL constants
+docs/scale_and_performance.md
+```
+
+## Related repositories
+
+- [`Knot-shore-grocery-simulation-engine`](https://github.com/Caseykelly87/Knot-shore-grocery-simulation-engine) generates the daily store data the ETL ingests.
+- [`economic-data-etl`](https://github.com/Caseykelly87/economic-data-etl) produces the canonical files this API serves and loads the macro tables.
+- [`knot-shore-portal`](https://github.com/Caseykelly87/knot-shore-portal) is the Next.js portal that calls this API.
