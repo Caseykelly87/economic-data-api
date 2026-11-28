@@ -1,8 +1,28 @@
 from functools import lru_cache
 from pathlib import Path
+from typing import NamedTuple
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from sqlalchemy.engine import URL
+
+
+class GroceryFile(NamedTuple):
+    setting: str
+    filename: str
+
+
+# The grocery files the API serves, keyed by the name /health reports.
+# ``setting`` is the env var holding the live path; ``filename`` is the
+# bundled copy under GROCERY_FIXTURES_DIR.
+GROCERY_FILES: dict[str, GroceryFile] = {
+    "store_daily_metrics": GroceryFile("STORE_METRICS_PATH", "store_daily_metrics.parquet"),
+    "department_daily_metrics": GroceryFile(
+        "DEPARTMENT_METRICS_PATH", "department_daily_metrics.parquet"
+    ),
+    "anomaly_flags": GroceryFile("ANOMALY_FLAGS_PATH", "anomaly_flags.parquet"),
+    "dim_stores": GroceryFile("DIM_STORES_PATH", "dim_stores.parquet"),
+    "detection_quality": GroceryFile("DETECTION_QUALITY_PATH", "detection_quality.json"),
+}
 
 
 class Settings(BaseSettings):
@@ -71,90 +91,43 @@ class Settings(BaseSettings):
             database=self.DB_NAME,
         )
 
+    def grocery_file(self, name: str) -> tuple[str, str]:
+        """(path, source) for one grocery file. Each file resolves on its
+        own: the configured live path if it points at an existing file
+        (source "live"), otherwise the bundled fixture (source "fixture")."""
+        spec = GROCERY_FILES[name]
+        live = getattr(self, spec.setting)
+        if live and Path(live).is_file():
+            return live, "live"
+        return f"{self.GROCERY_FIXTURES_DIR}/{spec.filename}", "fixture"
+
     @property
     def resolved_store_metrics_path(self) -> str:
-        """Live STORE_METRICS_PATH if it points at a readable file, else
-        the bundled fixture. Used by services and the /health probe."""
-        if self.STORE_METRICS_PATH and Path(self.STORE_METRICS_PATH).is_file():
-            return self.STORE_METRICS_PATH
-        return f"{self.GROCERY_FIXTURES_DIR}/store_daily_metrics.parquet"
+        return self.grocery_file("store_daily_metrics")[0]
 
     @property
     def resolved_anomaly_flags_path(self) -> str:
-        """Live ANOMALY_FLAGS_PATH if it points at a readable file, else
-        the bundled fixture."""
-        if self.ANOMALY_FLAGS_PATH and Path(self.ANOMALY_FLAGS_PATH).is_file():
-            return self.ANOMALY_FLAGS_PATH
-        return f"{self.GROCERY_FIXTURES_DIR}/anomaly_flags.parquet"
+        return self.grocery_file("anomaly_flags")[0]
 
     @property
     def resolved_department_metrics_path(self) -> str:
-        """Live DEPARTMENT_METRICS_PATH if it points at a readable file, else
-        the bundled fixture."""
-        if self.DEPARTMENT_METRICS_PATH and Path(self.DEPARTMENT_METRICS_PATH).is_file():
-            return self.DEPARTMENT_METRICS_PATH
-        return f"{self.GROCERY_FIXTURES_DIR}/department_daily_metrics.parquet"
+        return self.grocery_file("department_daily_metrics")[0]
 
     @property
     def resolved_dim_stores_path(self) -> str:
-        """Live DIM_STORES_PATH if it points at a readable file, else
-        the bundled fixture."""
-        if self.DIM_STORES_PATH and Path(self.DIM_STORES_PATH).is_file():
-            return self.DIM_STORES_PATH
-        return f"{self.GROCERY_FIXTURES_DIR}/dim_stores.parquet"
+        return self.grocery_file("dim_stores")[0]
 
     @property
     def resolved_detection_quality_path(self) -> str:
-        """Live DETECTION_QUALITY_PATH if it points at a readable file,
-        else the bundled fixture. The artifact is a JSON document
-        produced by the ETL's evaluate_detection.py and read as-is."""
-        if self.DETECTION_QUALITY_PATH and Path(self.DETECTION_QUALITY_PATH).is_file():
-            return self.DETECTION_QUALITY_PATH
-        return f"{self.GROCERY_FIXTURES_DIR}/detection_quality.json"
+        return self.grocery_file("detection_quality")[0]
 
     @property
     def grocery_data_source(self) -> str:
-        """'live' if all four configured paths exist, 'fixtures' otherwise.
-        Reported by /health and logged at startup."""
-        live_metrics = bool(self.STORE_METRICS_PATH) and Path(self.STORE_METRICS_PATH).is_file()
-        live_flags = bool(self.ANOMALY_FLAGS_PATH) and Path(self.ANOMALY_FLAGS_PATH).is_file()
-        live_departments = bool(self.DEPARTMENT_METRICS_PATH) and Path(
-            self.DEPARTMENT_METRICS_PATH
-        ).is_file()
-        live_dim_stores = bool(self.DIM_STORES_PATH) and Path(self.DIM_STORES_PATH).is_file()
-        all_live = live_metrics and live_flags and live_departments and live_dim_stores
-        return "live" if all_live else "fixtures"
-
-    def _resolved_paths_exist(self) -> tuple[bool, bool, bool, bool]:
-        """Whether each of (store_metrics, anomaly_flags,
-        department_metrics, dim_stores) resolved paths point at a
-        readable file. Centralized so /health's grocery_data_available
-        check is a single pass over the four resolved paths rather than
-        four scattered ``Path(...).is_file()`` calls. Note that
-        ``grocery_data_source`` checks the configured live paths, not the
-        resolved paths, so it does not share this helper — the semantics
-        intentionally differ."""
-        return (
-            Path(self.resolved_store_metrics_path).is_file(),
-            Path(self.resolved_anomaly_flags_path).is_file(),
-            Path(self.resolved_department_metrics_path).is_file(),
-            Path(self.resolved_dim_stores_path).is_file(),
-        )
-
-    @property
-    def grocery_data_available(self) -> bool:
-        """True when all four grocery parquet files resolve to readable
-        files — configured live paths where set, bundled fixtures
-        otherwise. The grocery pipeline can serve data whenever this holds.
-        Reported by /health."""
-        return all(self._resolved_paths_exist())
-
-    @property
-    def canonical_path(self) -> str:
-        """Directory the grocery parquet files are served from: the live
-        canonical directory in online mode, the bundled fixtures directory
-        otherwise. Reported by /health."""
-        return str(Path(self.resolved_store_metrics_path).parent)
+        """Overall grocery mode across all five files: "live" when every
+        file comes from its live path, "fixture" when every file is the
+        bundled copy, "mixed" otherwise."""
+        sources = {self.grocery_file(name)[1] for name in GROCERY_FILES}
+        return sources.pop() if len(sources) == 1 else "mixed"
 
 
 @lru_cache(maxsize=1)

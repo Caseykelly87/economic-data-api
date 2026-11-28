@@ -9,6 +9,7 @@ from unittest.mock import patch
 import pandas as pd
 import pytest
 
+from app.core.errors import ServiceUnavailableError
 from app.schemas.grocery import (
     AnomalyFlagOut,
     DashboardSummaryOut,
@@ -85,7 +86,7 @@ def test_load_store_metrics_raises_when_path_missing(monkeypatch):
         svc.settings, "GROCERY_FIXTURES_DIR", "does/not/exist", raising=False
     )
     monkeypatch.setattr(svc.settings, "STORE_METRICS_PATH", None, raising=False)
-    with pytest.raises(FileNotFoundError):
+    with pytest.raises(ServiceUnavailableError):
         svc.load_store_metrics_df()
 
 
@@ -94,7 +95,7 @@ def test_load_anomaly_flags_raises_when_path_missing(monkeypatch):
         svc.settings, "GROCERY_FIXTURES_DIR", "does/not/exist", raising=False
     )
     monkeypatch.setattr(svc.settings, "ANOMALY_FLAGS_PATH", None, raising=False)
-    with pytest.raises(FileNotFoundError):
+    with pytest.raises(ServiceUnavailableError):
         svc.load_anomaly_flags_df()
 
 
@@ -373,7 +374,7 @@ def test_load_dim_stores_df_caches_across_calls():
 def test_clear_grocery_caches_forces_reload():
     """Business-correctness: after _clear_grocery_caches() the next
     loader call must re-read from disk. Without this guarantee the
-    offline-vs-online mode-flip tests would silently serve stale cached
+    fixture-vs-live mode-flip tests would silently serve stale cached
     DataFrames when the resolved path stays the same string."""
     with patch("app.services.grocery.pd.read_parquet", wraps=pd.read_parquet) as mock_read:
         svc.load_store_metrics_df()
@@ -385,7 +386,7 @@ def test_clear_grocery_caches_forces_reload():
 
 def test_load_caches_keyed_on_resolved_path(monkeypatch, tmp_path):
     """Business-correctness: when the resolved path changes (the
-    offline/online mode-flip case), the cache key changes and the next
+    fixture/live mode-flip case), the cache key changes and the next
     read serves the new file. Without re-keying on the path string, a
     test that flips STORE_METRICS_PATH would keep getting the prior
     DataFrame even though the underlying file is different."""
@@ -463,3 +464,10 @@ def test_unchanged_live_file_is_read_once(monkeypatch, tmp_path):
         svc.get_store_metrics()
         svc.get_store_metrics()
     assert mock_read.call_count == 1
+
+
+def test_missing_grocery_file_returns_503_without_revealing_the_path(client, tmp_path):
+    with patch.object(svc.settings, "GROCERY_FIXTURES_DIR", str(tmp_path / "gone")):
+        resp = client.get("/store-metrics")
+    assert resp.status_code == 503
+    assert resp.json() == {"detail": "Grocery data file store_daily_metrics is not available."}

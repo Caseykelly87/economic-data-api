@@ -26,14 +26,14 @@ from unittest.mock import patch
 import pandas as pd
 import pytest
 
-from app.core.config import settings
+from app.core.config import GROCERY_FILES, settings
 from app.services import grocery as svc
 
 
 @pytest.fixture(autouse=True)
 def _isolate_grocery_caches():
     """Clear the parquet read caches around every contract test. The
-    offline/online mode-flip test relies on the cache being keyed by
+    fixture/live mode-flip test relies on the cache being keyed by
     resolved path so a path change forces a fresh read; the other tests
     are insensitive to cache state but get isolation for free."""
     svc._clear_grocery_caches()
@@ -47,13 +47,8 @@ KNOWN_TOTAL_SALES = 86429.35
 KNOWN_TRANSACTION_COUNT = 2318
 DEPARTMENTS_PER_STORE = 10
 
-# Maps each live-path setting to its canonical parquet filename.
-CANONICAL_FILES = {
-    "STORE_METRICS_PATH": "store_daily_metrics.parquet",
-    "ANOMALY_FLAGS_PATH": "anomaly_flags.parquet",
-    "DEPARTMENT_METRICS_PATH": "department_daily_metrics.parquet",
-    "DIM_STORES_PATH": "dim_stores.parquet",
-}
+# Maps each live-path setting to its canonical filename.
+CANONICAL_FILES = {spec.setting: spec.filename for spec in GROCERY_FILES.values()}
 
 # SHA-256 of each bundled fixture, copied verbatim from the upstream ETL's
 # data/processed/canonical/ output after the two-year canonical refresh
@@ -257,15 +252,14 @@ def test_api_dim_stores_enforces_string_identifier_schema(client):
         assert isinstance(row["county_fips"], str) and len(row["county_fips"]) == 5
 
 
-def test_offline_and_online_modes_serve_identical_output(client, tmp_path):
-    """Both data-source modes return identical responses for identical input.
+def test_fixture_and_live_modes_serve_identical_output(client, tmp_path):
+    """Fixture and live modes return identical responses for identical input.
 
-    Offline mode serves the bundled app/fixtures parquets. Online mode is
-    simulated by copying those same parquets to a separate location and
-    pointing the four ``*_PATH`` settings at the copies, which flips the
-    four-path resolution onto its live branch. Same bytes underneath, so
-    every endpoint must serve identical responses and /health must report
-    the mode it is actually operating in.
+    Fixture mode serves the bundled app/fixtures files. Live mode is
+    simulated by copying the same files to a separate location and
+    pointing the five ``*_PATH`` settings at the copies. Same bytes
+    underneath, so every endpoint must serve identical responses and
+    /health must report the mode it is actually operating in.
     """
     fixtures_dir = Path(settings.GROCERY_FIXTURES_DIR)
     requests = [
@@ -274,14 +268,15 @@ def test_offline_and_online_modes_serve_identical_output(client, tmp_path):
         ("/anomalies", {"limit": 50}),
         ("/dim-stores", {}),
         ("/dashboard-summary", {"start_date": "2024-07-01", "end_date": "2025-12-31"}),
+        ("/insights/detection-quality", {}),
     ]
 
-    # Offline mode: no *_PATH set, bundled fixtures served.
-    assert settings.grocery_data_source == "fixtures"
-    assert client.get("/health").json()["grocery_pipeline"]["mode"] == "offline"
-    offline = {path: client.get(path, params=p).json() for path, p in requests}
+    # Fixture mode: no *_PATH set, bundled fixtures served.
+    assert settings.grocery_data_source == "fixture"
+    assert client.get("/health").json()["grocery_pipeline"]["mode"] == "fixture"
+    fixture = {path: client.get(path, params=p).json() for path, p in requests}
 
-    # Online mode: copy the canonical parquets out and resolve to the copies.
+    # Live mode: copy the canonical files out and resolve to the copies.
     overrides = {}
     for setting_name, filename in CANONICAL_FILES.items():
         dest = tmp_path / filename
@@ -290,7 +285,7 @@ def test_offline_and_online_modes_serve_identical_output(client, tmp_path):
 
     with _patched_settings(overrides):
         assert settings.grocery_data_source == "live"
-        assert client.get("/health").json()["grocery_pipeline"]["mode"] == "online"
-        online = {path: client.get(path, params=p).json() for path, p in requests}
+        assert client.get("/health").json()["grocery_pipeline"]["mode"] == "live"
+        live = {path: client.get(path, params=p).json() for path, p in requests}
 
-    assert online == offline
+    assert live == fixture

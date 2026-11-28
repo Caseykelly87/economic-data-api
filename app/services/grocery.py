@@ -1,15 +1,18 @@
 """Service layer for grocery endpoints. Reads from parquet files
 configured via app.core.config.settings.resolved_*_path properties.
 """
+import json
 import os
 from datetime import date
 from functools import lru_cache
 from pathlib import Path
 
 import pandas as pd
+import pyarrow.parquet as pq
 import structlog
 
-from app.core.config import settings
+from app.core.config import GROCERY_FILES, settings
+from app.core.errors import ServiceUnavailableError
 from app.core.metrics import grocery_data_source_total, service_call_total
 from app.schemas.grocery import (
     AnomalyFlagOut,
@@ -79,39 +82,69 @@ def _clear_grocery_caches() -> None:
     _clear_detection_quality_cache()
 
 
-def _load(source: str, path: str, cached_reader) -> pd.DataFrame:
+def require_file(name: str) -> str:
+    """Resolved path of grocery file ``name``. Raises
+    ServiceUnavailableError (HTTP 503) when it does not exist; the message
+    names the file but not its location."""
+    path, _source = settings.grocery_file(name)
     if not Path(path).is_file():
-        raise FileNotFoundError(f"{source} file not found at '{path}'.")
-    logger.debug("loading_dataframe", source=source, path=str(path))
+        logger.error("grocery_file_missing", file=name, path=path)
+        raise ServiceUnavailableError(f"Grocery data file {name} is not available.")
+    return path
+
+
+def _load(name: str, cached_reader) -> pd.DataFrame:
+    path = require_file(name)
+    logger.debug("loading_dataframe", file=name, path=path)
     return cached_reader(*_file_key(path))
 
 
 def load_store_metrics_df() -> pd.DataFrame:
     """Read the resolved store_daily_metrics parquet into a DataFrame."""
-    return _load(
-        "store_metrics", settings.resolved_store_metrics_path, _load_store_metrics_df_cached
-    )
+    return _load("store_daily_metrics", _load_store_metrics_df_cached)
 
 
 def load_anomaly_flags_df() -> pd.DataFrame:
     """Read the resolved anomaly_flags parquet into a DataFrame."""
-    return _load(
-        "anomaly_flags", settings.resolved_anomaly_flags_path, _load_anomaly_flags_df_cached
-    )
+    return _load("anomaly_flags", _load_anomaly_flags_df_cached)
 
 
 def load_department_metrics_df() -> pd.DataFrame:
     """Read the resolved department_daily_metrics parquet into a DataFrame."""
-    return _load(
-        "department_metrics",
-        settings.resolved_department_metrics_path,
-        _load_department_metrics_df_cached,
-    )
+    return _load("department_daily_metrics", _load_department_metrics_df_cached)
 
 
 def load_dim_stores_df() -> pd.DataFrame:
     """Read the resolved dim_stores parquet into a DataFrame."""
-    return _load("dim_stores", settings.resolved_dim_stores_path, _load_dim_stores_df_cached)
+    return _load("dim_stores", _load_dim_stores_df_cached)
+
+
+def _is_readable(path: str) -> bool:
+    """Cheap readability probe: parse the parquet footer, or the JSON
+    document, without loading row data."""
+    try:
+        if path.endswith(".parquet"):
+            pq.read_metadata(path)
+        else:
+            if not isinstance(json.loads(Path(path).read_text(encoding="utf-8")), dict):
+                return False
+    except Exception as exc:
+        logger.warning(
+            "grocery_file_unreadable", path=path, error=str(exc), error_type=type(exc).__name__
+        )
+        return False
+    return True
+
+
+def probe_files() -> dict[str, dict[str, object]]:
+    """For /health: each grocery file's actual source and whether it can
+    be read. Paths are deliberately left out of the result."""
+    report: dict[str, dict[str, object]] = {}
+    for name in GROCERY_FILES:
+        path, source = settings.grocery_file(name)
+        readable = Path(path).is_file() and _is_readable(path)
+        report[name] = {"source": source, "readable": readable}
+    return report
 
 
 def _filter_dates(
