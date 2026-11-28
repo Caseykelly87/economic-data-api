@@ -2,6 +2,7 @@
 
 Use the bundled demo fixtures as input; no live data path is required.
 """
+import os
 from datetime import date
 from unittest.mock import patch
 
@@ -403,3 +404,62 @@ def test_load_caches_keyed_on_resolved_path(monkeypatch, tmp_path):
 
         svc.load_store_metrics_df()
         assert mock_read.call_count == 2
+
+
+def _write_store_metrics(path, total_sales: float, rows: int = 1) -> None:
+    pd.DataFrame(
+        {
+            "date": [date(2024, 1, 1 + i) for i in range(rows)],
+            "store_id": [1] * rows,
+            "total_sales": [total_sales] * rows,
+            "transaction_count": [100] * rows,
+            "avg_basket_size": [10.0] * rows,
+            "labor_cost_pct": [0.1] * rows,
+        }
+    ).to_parquet(path)
+
+
+def test_live_file_rewritten_in_place_is_served_without_restart(monkeypatch, tmp_path):
+    """The ETL rewrites its canonical files at the same path. The next
+    request after a rewrite must serve the new contents."""
+    live = tmp_path / "store_daily_metrics.parquet"
+    _write_store_metrics(live, total_sales=1.0)
+    monkeypatch.setattr(svc.settings, "STORE_METRICS_PATH", str(live), raising=False)
+
+    _, before = svc.get_store_metrics()
+    assert [item.total_sales for item in before] == [1.0]
+
+    _write_store_metrics(live, total_sales=2.0, rows=2)
+
+    total, after = svc.get_store_metrics()
+    assert total == 2
+    assert [item.total_sales for item in after] == [2.0, 2.0]
+
+
+def test_same_size_rewrite_is_detected_by_mtime(monkeypatch, tmp_path):
+    """A rewrite that keeps the byte size identical is still picked up,
+    because the cache key includes the modification time."""
+    live = tmp_path / "store_daily_metrics.parquet"
+    _write_store_metrics(live, total_sales=1.0)
+    monkeypatch.setattr(svc.settings, "STORE_METRICS_PATH", str(live), raising=False)
+    first_size = live.stat().st_size
+    assert svc.get_store_metrics()[1][0].total_sales == 1.0
+
+    _write_store_metrics(live, total_sales=3.0)
+    assert live.stat().st_size == first_size
+    # Filesystem timestamps can be coarse; move the mtime forward the way
+    # a later nightly run would.
+    stat = live.stat()
+    os.utime(live, ns=(stat.st_atime_ns, stat.st_mtime_ns + 1_000_000_000))
+
+    assert svc.get_store_metrics()[1][0].total_sales == 3.0
+
+
+def test_unchanged_live_file_is_read_once(monkeypatch, tmp_path):
+    live = tmp_path / "store_daily_metrics.parquet"
+    _write_store_metrics(live, total_sales=1.0)
+    monkeypatch.setattr(svc.settings, "STORE_METRICS_PATH", str(live), raising=False)
+    with patch("app.services.grocery.pd.read_parquet", wraps=pd.read_parquet) as mock_read:
+        svc.get_store_metrics()
+        svc.get_store_metrics()
+    assert mock_read.call_count == 1

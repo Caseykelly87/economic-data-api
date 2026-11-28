@@ -1,6 +1,7 @@
 """Service layer for grocery endpoints. Reads from parquet files
 configured via app.core.config.settings.resolved_*_path properties.
 """
+import os
 from datetime import date
 from functools import lru_cache
 from pathlib import Path
@@ -30,111 +31,87 @@ logger = structlog.get_logger(__name__)
 # Parquet loaders
 # ---------------------------------------------------------------------------
 #
-# Each public loader resolves its path through settings (so the four-path
-# offline/online fallback applies), guards against a missing file, and
-# delegates the read to a per-path lru_cache-wrapped private loader. The
-# cache key is the resolved-path string: when a test or a redeploy flips
-# the env var, the resolved path changes and the cache naturally serves
-# the new file without a manual clear. The cached DataFrames must not be
-# mutated by callers; consumers that filter take an explicit .copy()
-# before any in-place operation. _clear_grocery_caches() is exposed for
-# tests that need to assert disk reads happened.
+# Each public loader resolves its path through settings (live path or
+# bundled fixture), then reads through a one-entry lru_cache keyed on the
+# path plus the file's modification time and size. A new path, or a new
+# file written at the same path, changes the key, so the next request
+# reads the new contents without a restart and the old frame is evicted.
+# Cached frames are shared across requests and must not be mutated in
+# place. _clear_grocery_caches() is for tests that count disk reads.
+
+
+def _file_key(path: str) -> tuple[str, int, int]:
+    """(path, mtime_ns, size) for the cache key."""
+    stat = os.stat(path)
+    return path, stat.st_mtime_ns, stat.st_size
 
 
 @lru_cache(maxsize=1)
-def _load_store_metrics_df_cached(path: str) -> pd.DataFrame:
+def _load_store_metrics_df_cached(path: str, mtime_ns: int, size: int) -> pd.DataFrame:
     return pd.read_parquet(path)
 
 
 @lru_cache(maxsize=1)
-def _load_anomaly_flags_df_cached(path: str) -> pd.DataFrame:
+def _load_anomaly_flags_df_cached(path: str, mtime_ns: int, size: int) -> pd.DataFrame:
     return pd.read_parquet(path)
 
 
 @lru_cache(maxsize=1)
-def _load_department_metrics_df_cached(path: str) -> pd.DataFrame:
+def _load_department_metrics_df_cached(path: str, mtime_ns: int, size: int) -> pd.DataFrame:
     return pd.read_parquet(path)
 
 
 @lru_cache(maxsize=1)
-def _load_dim_stores_df_cached(path: str) -> pd.DataFrame:
+def _load_dim_stores_df_cached(path: str, mtime_ns: int, size: int) -> pd.DataFrame:
     return pd.read_parquet(path)
 
 
 def _clear_grocery_caches() -> None:
-    """Clear the four parquet read caches plus the detection-quality
-    JSON cache. For tests that flip the resolved path settings and
-    need the next read to hit disk fresh. The detection-quality cache
-    lives in services.insights but shares the same flip-path-and-read
-    pattern, so it's cleared from one call site rather than two."""
+    """Clear the four parquet read caches and the detection-quality JSON
+    cache, so the next read hits disk."""
     _load_store_metrics_df_cached.cache_clear()
     _load_anomaly_flags_df_cached.cache_clear()
     _load_department_metrics_df_cached.cache_clear()
     _load_dim_stores_df_cached.cache_clear()
-    # Imported inline to avoid a circular import at module load time -
-    # services.insights only needs this clear hook indirectly via tests.
+    # Imported here because services.insights imports nothing from this
+    # module and only tests need the combined clear.
     from app.services.insights import _clear_detection_quality_cache
     _clear_detection_quality_cache()
 
 
+def _load(source: str, path: str, cached_reader) -> pd.DataFrame:
+    if not Path(path).is_file():
+        raise FileNotFoundError(f"{source} file not found at '{path}'.")
+    logger.debug("loading_dataframe", source=source, path=str(path))
+    return cached_reader(*_file_key(path))
+
+
 def load_store_metrics_df() -> pd.DataFrame:
     """Read the resolved store_daily_metrics parquet into a DataFrame."""
-    path = settings.resolved_store_metrics_path
-    if not Path(path).is_file():
-        raise FileNotFoundError(
-            f"store_daily_metrics parquet not found at '{path}'."
-        )
-    logger.debug(
-        "loading_dataframe",
-        source="store_metrics",
-        path=str(path),
+    return _load(
+        "store_metrics", settings.resolved_store_metrics_path, _load_store_metrics_df_cached
     )
-    return _load_store_metrics_df_cached(path)
 
 
 def load_anomaly_flags_df() -> pd.DataFrame:
     """Read the resolved anomaly_flags parquet into a DataFrame."""
-    path = settings.resolved_anomaly_flags_path
-    if not Path(path).is_file():
-        raise FileNotFoundError(
-            f"anomaly_flags parquet not found at '{path}'."
-        )
-    logger.debug(
-        "loading_dataframe",
-        source="anomaly_flags",
-        path=str(path),
+    return _load(
+        "anomaly_flags", settings.resolved_anomaly_flags_path, _load_anomaly_flags_df_cached
     )
-    return _load_anomaly_flags_df_cached(path)
 
 
 def load_department_metrics_df() -> pd.DataFrame:
     """Read the resolved department_daily_metrics parquet into a DataFrame."""
-    path = settings.resolved_department_metrics_path
-    if not Path(path).is_file():
-        raise FileNotFoundError(
-            f"department_daily_metrics parquet not found at '{path}'."
-        )
-    logger.debug(
-        "loading_dataframe",
-        source="department_metrics",
-        path=str(path),
+    return _load(
+        "department_metrics",
+        settings.resolved_department_metrics_path,
+        _load_department_metrics_df_cached,
     )
-    return _load_department_metrics_df_cached(path)
 
 
 def load_dim_stores_df() -> pd.DataFrame:
     """Read the resolved dim_stores parquet into a DataFrame."""
-    path = settings.resolved_dim_stores_path
-    if not Path(path).is_file():
-        raise FileNotFoundError(
-            f"dim_stores parquet not found at '{path}'."
-        )
-    logger.debug(
-        "loading_dataframe",
-        source="dim_stores",
-        path=str(path),
-    )
-    return _load_dim_stores_df_cached(path)
+    return _load("dim_stores", settings.resolved_dim_stores_path, _load_dim_stores_df_cached)
 
 
 def _filter_dates(

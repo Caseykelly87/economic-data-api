@@ -36,9 +36,9 @@ logger = structlog.get_logger(__name__)
 
 
 @lru_cache(maxsize=1)
-def _load_detection_quality_cached(path: str) -> dict:
-    """Read and parse the JSON artifact, keyed by resolved path so an
-    env-var flip during tests naturally serves the new file."""
+def _load_detection_quality_cached(path: str, mtime_ns: int, size: int) -> dict:
+    """Read and parse the JSON artifact. Keyed on path, mtime and size so
+    a rewrite at the same path is picked up on the next request."""
     return json.loads(Path(path).read_text(encoding="utf-8"))
 
 
@@ -78,7 +78,8 @@ def get_detection_quality() -> DetectionQualityOut:
     logger.info("service_call_started", service="get_detection_quality")
     service_call_total.labels(service="get_detection_quality").inc()
 
-    raw = _load_detection_quality_cached(path)
+    stat = Path(path).stat()
+    raw = _load_detection_quality_cached(path, stat.st_mtime_ns, stat.st_size)
 
     global_block = raw["global"]
     contract = _evaluate_contract(

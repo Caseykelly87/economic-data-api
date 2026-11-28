@@ -204,3 +204,21 @@ def test_detection_quality_cache_avoids_repeated_disk_reads(client):
         f"expected the cached loader to read the fixture once, "
         f"got {call_count['n']} reads"
     )
+
+
+def test_detection_quality_rewrite_in_place_is_served(client, tmp_path, monkeypatch):
+    """A new detection_quality.json written at the same live path is
+    served on the next request."""
+    insights_svc._clear_detection_quality_cache()
+    fixture = json.loads(
+        Path(settings.resolved_detection_quality_path).read_text(encoding="utf-8")
+    )
+    live = tmp_path / "detection_quality.json"
+    live.write_text(json.dumps({**fixture, "total_flags": 1}), encoding="utf-8")
+    monkeypatch.setattr(settings, "DETECTION_QUALITY_PATH", str(live))
+
+    assert client.get("/insights/detection-quality").json()["total_flags"] == 1
+
+    live.write_text(json.dumps({**fixture, "total_flags": 22}), encoding="utf-8")
+    assert client.get("/insights/detection-quality").json()["total_flags"] == 22
+    insights_svc._clear_detection_quality_cache()
