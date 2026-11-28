@@ -206,7 +206,9 @@ def test_api_cross_grain_reconciliation(client):
             "limit": 200,
         },
     ).json()
-    # The grain is store-day-department: ten departments per store-day.
+    # KNOWN_DATE is a store-day with all ten departments and no injected
+    # duplicate, so a plain sum is the right comparison. Days with
+    # duplicated rows are covered in test_department_duplicates.py.
     assert dept["total"] == DEPARTMENTS_PER_STORE
     dept_sum = round(sum(d["net_sales"] for d in dept["items"]), 2)
 
