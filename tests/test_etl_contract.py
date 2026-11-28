@@ -238,6 +238,8 @@ def test_api_dim_stores_enforces_string_identifier_schema(client):
     by_id = {r["store_id"]: r for r in rows}
 
     store1 = by_id[1]
+    assert store1["store_name"] == "Knot Shore - Kirkwood"
+    assert all(r["store_name"].isascii() for r in rows)
     assert isinstance(store1["zip"], str)
     assert store1["zip"] == "63122"
     assert isinstance(store1["county_fips"], str)

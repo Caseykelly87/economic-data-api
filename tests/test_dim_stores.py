@@ -19,7 +19,7 @@ REQUIRED_ITEM_FIELDS = (
 def _row(**kwargs) -> StoreDimensionOut:
     defaults = dict(
         store_id=1,
-        store_name="Knot Shore Kirkwood",
+        store_name="Knot Shore - Kirkwood",
         address="123 Main St",
         city="Kirkwood",
         zip="63122",
