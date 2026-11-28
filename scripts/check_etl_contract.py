@@ -37,7 +37,12 @@ def _module_constants(path: Path) -> dict[str, object]:
 
 
 def _normalize(value: object) -> object:
-    return list(value) if isinstance(value, (tuple, list)) else value
+    """Tuples become lists and dict values are normalized, to match JSON."""
+    if isinstance(value, (tuple, list)):
+        return [_normalize(v) for v in value]
+    if isinstance(value, dict):
+        return {k: _normalize(v) for k, v in value.items()}
+    return value
 
 
 def main(argv: list[str]) -> int:

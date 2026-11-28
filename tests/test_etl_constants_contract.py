@@ -42,6 +42,17 @@ def test_severity_filter_and_dashboard_levels_match_the_etl():
     assert list(grocery.SEVERITY_LEVELS) == CONTRACT["SEVERITY_LEVELS"]
 
 
+def test_served_report_scores_the_rules_the_etl_scores():
+    """The docs and the verdict name the scored rules; the bundled report
+    and the ETL constant must agree on which they are."""
+    report = json.loads(
+        (REPO_ROOT / "app" / "fixtures" / "detection_quality.json").read_text(encoding="utf-8")
+    )
+    assert report["scope"]["scored_rule_ids"] == list(CONTRACT["SCORED_RULES"])
+    for rule, targets in CONTRACT["SCORED_RULES"].items():
+        assert report["scored_rules"][rule]["target_anomaly_types"] == targets
+
+
 def test_detection_thresholds_match_the_etl():
     assert insights.CONTRACT_GLOBAL_RECALL == CONTRACT["CONTRACT_GLOBAL_RECALL"]
     assert insights.CONTRACT_FPR == CONTRACT["CONTRACT_FPR"]
@@ -66,8 +77,14 @@ def _fake_etl(root: Path, contract: dict) -> Path:
     """Write a minimal ETL tree holding the contract's constants."""
     by_file: dict[str, list[str]] = {}
     for name, value in contract.items():
-        file = "scripts/evaluate_detection.py" if name.startswith("CONTRACT_") else "src/schemas.py"
-        rendered = repr(tuple(value)) if isinstance(value, list) else repr(value)
+        in_evaluate = name.startswith("CONTRACT_") or name == "SCORED_RULES"
+        file = "scripts/evaluate_detection.py" if in_evaluate else "src/schemas.py"
+        if isinstance(value, dict):
+            rendered = repr({k: tuple(v) for k, v in value.items()})
+        elif isinstance(value, list):
+            rendered = repr(tuple(value))
+        else:
+            rendered = repr(value)
         by_file.setdefault(file, []).append(f"{name} = {rendered}\n")
     for file, lines in by_file.items():
         path = root / file

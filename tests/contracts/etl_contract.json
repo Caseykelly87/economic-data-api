@@ -1,6 +1,6 @@
 {
-  "description": "Values this API copies from economic-data-etl. Each entry names the ETL file and constant it was copied from. tests/test_etl_constants_contract.py checks the API against this file; scripts/check_etl_contract.py checks this file against an ETL checkout.",
-  "etl_commit": "77d521d6ccc8b9866ba6b7164cc4ff3d2ea24460",
+  "description": "Values this API copies from economic-data-etl. Each entry names the ETL file and constant it was copied from. tests/test_etl_constants_contract.py checks the API against this file; scripts/check_etl_contract.py checks this file against an ETL checkout. Band thresholds are not copied: the API serves expected_low and expected_high from the flag rows.",
+  "etl_commit": "3d672a6a3c1a1b79a84a920ed442ab81c1657a9a",
   "constants": {
     "RULE_IDS": {
       "file": "src/schemas.py",
@@ -18,7 +18,11 @@
     },
     "SEVERITY_LEVELS": {
       "file": "src/schemas.py",
-      "value": ["info", "warning", "critical"]
+      "value": [
+        "info",
+        "warning",
+        "critical"
+      ]
     },
     "STORE_DAILY_METRICS_COLUMNS": {
       "file": "src/schemas.py",
@@ -78,7 +82,22 @@
     },
     "CONTRACT_FPR": {
       "file": "scripts/evaluate_detection.py",
-      "value": 0.10
+      "value": 0.1
+    },
+    "SCORED_RULES": {
+      "file": "scripts/evaluate_detection.py",
+      "value": {
+        "department_coverage": [
+          "missing_department",
+          "duplicate_row"
+        ],
+        "department_reconciliation": [
+          "integrity_breach"
+        ],
+        "gross_margin_band": [
+          "margin_outlier"
+        ]
+      }
     }
   }
 }
