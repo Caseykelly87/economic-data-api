@@ -139,11 +139,9 @@ def get_settings() -> Settings:
 
 
 def __getattr__(name: str):
-    """Module-level shim so ``from app.core.config import settings``
-    continues to work after the move to lazy instantiation. Python invokes
-    this when a module attribute is not found by normal lookup; here it
-    resolves ``settings`` to the cached Settings instance on first
-    access."""
+    """Resolve ``from app.core.config import settings`` to the cached
+    Settings instance. Python calls a module's __getattr__ for names that
+    normal lookup does not find (PEP 562)."""
     if name == "settings":
         return get_settings()
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

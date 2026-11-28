@@ -51,8 +51,8 @@ def test_load_store_metrics_df_returns_dataframe():
     # The bundled fixture is the ETL canonical store_daily_metrics parquet:
     # 8 stores across 2024-01-01..2025-12-31 (731 days) = 5848 store-days.
     assert len(df) == 5848
-    # The read pipeline must preserve the canonical date dtype — rows carry
-    # datetime.date objects, not strings — so date-range filters compare
+    # The read pipeline must preserve the canonical date dtype, rows carry
+    # datetime.date objects, not strings, so date-range filters compare
     # correctly against the typed query parameters.
     assert isinstance(df["date"].iloc[0], date)
     # A known store-day value read directly off the canonical parquet.
@@ -239,7 +239,7 @@ def test_get_anomalies_pagination_honored():
     assert len(page_b) == 2
     # Rows sort by (date, store_id, rule_id); offset=2 advances exactly two
     # rows into that ordering. The 2024-01-08 store-7 anomaly carries both a
-    # coverage and a reconciliation flag, so the boundary falls mid-store-day —
+    # coverage and a reconciliation flag, so the boundary falls mid-store-day ,
     # a sharper offset check than one flag per row would give.
     assert [(f.date, f.store_id, f.rule_id) for f in page_a] == [
         (date(2024, 1, 3), 6, "gross_margin_band"),
@@ -339,10 +339,10 @@ def test_dashboard_summary_empty_range_zero_totals():
 # ---------------------------------------------------------------------------
 
 def test_load_store_metrics_df_caches_across_calls():
-    """Business-correctness: a second call to load_store_metrics_df with
+    """A second call to load_store_metrics_df with
     the same resolved path must hit the lru_cache, not re-read the
     parquet from disk. The assertion is on the underlying pd.read_parquet
-    call count — that the public loader's signature still returns a
+    call count, that the public loader's signature still returns a
     DataFrame is covered elsewhere."""
     with patch("app.services.grocery.pd.read_parquet", wraps=pd.read_parquet) as mock_read:
         svc.load_store_metrics_df()
@@ -372,7 +372,7 @@ def test_load_dim_stores_df_caches_across_calls():
 
 
 def test_clear_grocery_caches_forces_reload():
-    """Business-correctness: after _clear_grocery_caches() the next
+    """After _clear_grocery_caches() the next
     loader call must re-read from disk. Without this guarantee the
     fixture-vs-live mode-flip tests would silently serve stale cached
     DataFrames when the resolved path stays the same string."""
@@ -385,7 +385,7 @@ def test_clear_grocery_caches_forces_reload():
 
 
 def test_load_caches_keyed_on_resolved_path(monkeypatch, tmp_path):
-    """Business-correctness: when the resolved path changes (the
+    """When the resolved path changes (the
     fixture/live mode-flip case), the cache key changes and the next
     read serves the new file. Without re-keying on the path string, a
     test that flips STORE_METRICS_PATH would keep getting the prior

@@ -38,7 +38,7 @@ class TestRequestCorrelation:
 
 
 class TestRequestIdValidation:
-    """Business-correctness: the middleware must reject attacker-controlled
+    """The middleware must reject attacker-controlled
     X-Request-ID inputs (oversized or malformed) and replace them with a
     freshly generated UUID, without echoing the rejected input. The four
     tests below pin the four input shapes the validator must distinguish.

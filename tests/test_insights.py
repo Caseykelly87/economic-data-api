@@ -125,7 +125,7 @@ def test_detection_quality_has_per_anomaly_type_block(client):
 
 
 def test_detection_quality_returns_global_recall_from_fixture(client):
-    """Business-correctness: the endpoint's recall equals the raw
+    """The endpoint's recall equals the raw
     value read independently from the bundled JSON. Catches silent
     transforms in the load/serve path."""
     fixture_path = Path(settings.resolved_detection_quality_path)
@@ -140,9 +140,8 @@ def test_detection_quality_returns_global_recall_from_fixture(client):
 
 
 def test_detection_quality_passes_contract_when_metrics_above_thresholds(client):
-    """Business-correctness: recall=0.45, fpr=0.05 satisfies the
-    phase 2 contract (recall>=0.35, fpr<=0.10) - passes=True and no
-    reasons."""
+    """recall=0.45 and fpr=0.05 meet the thresholds (recall >= 0.35,
+    fpr <= 0.10): passes is True and there are no reasons."""
     with patch(
         f"{DQ_SVC}._load_detection_quality_cached",
         return_value=_fake_raw(recall=0.45, fpr=0.05),
@@ -155,8 +154,8 @@ def test_detection_quality_passes_contract_when_metrics_above_thresholds(client)
 
 
 def test_detection_quality_fails_contract_when_recall_below_threshold(client):
-    """Business-correctness: recall=0.30 trips the recall reason and
-    only that reason. The portal renders these strings verbatim."""
+    """recall=0.30 produces the recall reason and only that reason. The
+    portal renders these strings verbatim."""
     with patch(
         f"{DQ_SVC}._load_detection_quality_cached",
         return_value=_fake_raw(recall=0.30, fpr=0.05),
@@ -168,9 +167,7 @@ def test_detection_quality_fails_contract_when_recall_below_threshold(client):
 
 
 def test_detection_quality_fails_contract_when_fpr_above_threshold(client):
-    """Business-correctness: matches the current canonical state -
-    recall passes, FPR fails - so the portal-side failure path is
-    exercised against the actual production scenario."""
+    """Recall passes and FPR fails: the FPR reason is reported."""
     with patch(
         f"{DQ_SVC}._load_detection_quality_cached",
         return_value=_fake_raw(recall=0.48, fpr=0.19),

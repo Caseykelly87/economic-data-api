@@ -1,7 +1,7 @@
 """Contract tests pinning the ETL -> API boundary.
 
 The bundled parquets at ``app/fixtures/`` are byte-identical (verified by
-SHA-256) with the ETL's canonical output at ``data/processed/canonical/`` —
+SHA-256) with the ETL's canonical output at ``data/processed/canonical/`` ,
 the same artifacts the ETL's own ``test_sim_engine_contract.py`` exercises.
 This file treats them as a fixed upstream contract and asserts that the
 API's read/serve pipeline returns specific, independently-known values for
@@ -53,7 +53,7 @@ CANONICAL_FILES = {spec.setting: spec.filename for spec in GROCERY_FILES.values(
 # SHA-256 of each bundled fixture, copied verbatim from the upstream ETL's
 # data/processed/canonical/ output after the two-year canonical refresh
 # (full 2024 + 2025 window, regenerated 2026-08). These are the
-# authoritative hashes for the contract — independently computed at the
+# authoritative hashes for the contract, independently computed at the
 # ETL boundary, pinned here so the test catches drift instead of
 # co-computing both sides. dim_stores is unchanged from the prior
 # canonical: the refresh touched the daily data, not the store dimension.
@@ -111,11 +111,11 @@ def _patched_settings(overrides):
 def test_bundled_fixture_matches_canonical_sha256(filename, expected_sha256):
     """Each bundled fixture's SHA-256 matches the ETL canonical reference.
 
-    Business-correctness: the assertion compares a freshly computed SHA-256
+    The assertion compares a freshly computed SHA-256
     of the bundled file against a hash captured independently at the ETL
     boundary, not against a re-hash of the same bytes. Drift in any
-    direction — a stale fixture, a corrupted copy, an inadvertent
-    re-encode — fails the test with the offending filename in the
+    direction, a stale fixture, a corrupted copy, an inadvertent
+    re-encode, fails the test with the offending filename in the
     parametrize ID.
 
     Text fixtures (.json) are hashed after LF-normalization so the test
@@ -136,10 +136,10 @@ def test_bundled_fixture_matches_canonical_sha256(filename, expected_sha256):
 def test_store_1_2025_revenue_matches_canary():
     """Pins Store 1's 2025 revenue at the documented canary value.
 
-    Business-correctness: the portal's /about/architecture page cites
+    The portal's /about/architecture page cites
     Store 1's 2025 revenue (the value to the cent is $35,882,160.74 on
     the two-year canonical). This test pins that claim mechanically so
-    the prose can't drift from the data — a canonical regeneration that
+    the prose can't drift from the data, a canonical regeneration that
     moves the value fails CI here, prompting a documentation update
     (or an investigation into why the value changed).
 
@@ -230,7 +230,7 @@ def test_api_dim_stores_enforces_string_identifier_schema(client):
     The parquet stores both columns as int64; the service coerces them to
     5-character strings so identifiers with leading zeros round-trip and
     consumers treat them as identifiers, not numbers. This exercises that
-    coercion against the real parquet — the route tests mock the service
+    coercion against the real parquet, the route tests mock the service
     and so never run it.
     """
     rows = client.get("/dim-stores").json()

@@ -28,7 +28,7 @@ class AnomalyTypeStatsOut(BaseModel):
 
 
 class ContractOut(BaseModel):
-    """The phase 2 detection contract verdict computed by the service
+    """The detection pass/fail verdict computed by the service
     from the raw JSON's recall and FPR against the platform's
     thresholds. Lifted out of the JSON so the portal can render
     pass/fail without re-knowing the thresholds."""

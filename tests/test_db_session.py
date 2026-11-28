@@ -1,4 +1,4 @@
-"""Tests for app.db.session — the lazy engine/session lifecycle.
+"""Tests for app.db.session: the lazy engine/session lifecycle.
 
 The SQLAlchemy engine is constructed lazily via ``get_engine()`` and
 memoized, mirroring the lazy ``get_settings()`` convention in
@@ -30,13 +30,9 @@ def configured_db():
 
 
 def test_import_does_not_construct_engine():
-    """Business-correctness: reloading the module with create_engine
-    patched proves no engine is built at import time. Against the prior
-    eager code (a module-level ``engine = create_engine(...)``), the patch
-    would fire during import and this assertion would fail; with lazy
-    construction create_engine is never called until get_engine() runs.
-    The finally-clause reload restores the module's real create_engine
-    binding for any later test."""
+    """Reloading the module with create_engine patched proves no engine
+    is built at import time. The finally-clause reload restores the real
+    create_engine binding for later tests."""
     try:
         with patch("sqlalchemy.create_engine") as mock_create_engine:
             importlib.reload(session_module)
@@ -46,7 +42,7 @@ def test_import_does_not_construct_engine():
 
 
 def test_get_engine_is_memoized(configured_db):
-    """Business-correctness: the lru_cache wrapper must return the same
+    """The lru_cache wrapper must return the same
     Engine instance on subsequent calls, mirroring test_get_settings_is_cached.
     create_engine builds the Engine object without opening a connection,
     so calling it is safe against the dummy test DB config."""
@@ -54,7 +50,7 @@ def test_get_engine_is_memoized(configured_db):
 
 
 def test_get_db_yields_and_closes_session(configured_db):
-    """Business-correctness: get_db yields the session produced by the lazy
+    """get_db yields the session produced by the lazy
     sessionmaker and closes it in the finally block. The sessionmaker is
     patched so no real connection is attempted; the test pins the exact
     yield-then-close contract that the FastAPI dependency relies on."""

@@ -28,7 +28,7 @@ def _detail(**kwargs) -> SeriesDetailOut:
 
 
 # ---------------------------------------------------------------------------
-# GET /series — list with pagination
+# GET /series: list with pagination
 # ---------------------------------------------------------------------------
 
 def test_list_series_returns_200(client):

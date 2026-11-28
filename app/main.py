@@ -65,7 +65,7 @@ _REQUEST_ID_MAX_LEN = 36
 
 
 def _validate_request_id(value: str | None) -> str:
-    """Return a valid request ID — the incoming value if it is a well-formed
+    """Return a valid request ID: the incoming value if it is a well-formed
     canonical UUID, a freshly generated UUID otherwise."""
     if value is not None and len(value) <= _REQUEST_ID_MAX_LEN and _REQUEST_ID_RE.match(value):
         return value
@@ -134,7 +134,7 @@ class RequestLoggingMiddleware(BaseHTTPMiddleware):
 app.add_middleware(RequestLoggingMiddleware)
 
 # CORSMiddleware must be added after other middleware so it runs outermost.
-# Controlled by CORS_ORIGINS in .env — use "*" for local dev, explicit
+# Controlled by CORS_ORIGINS in .env: use "*" for local dev, explicit
 # origins in staging/production.
 app.add_middleware(
     CORSMiddleware,

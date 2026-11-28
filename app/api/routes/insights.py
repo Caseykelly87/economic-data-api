@@ -20,5 +20,5 @@ def get_detection_quality():
     """Detection-quality measurement against the sim engine's
     ground-truth anomaly log. Returns global recall, false-positive
     rate, per-anomaly-type recall, and a pass/fail verdict against
-    the phase 2 contract."""
+    the detection thresholds."""
     return insights_svc.get_detection_quality()
