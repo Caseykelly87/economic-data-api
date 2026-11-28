@@ -70,20 +70,36 @@ def _validate_request_id(value: str | None) -> str:
     return str(uuid.uuid4())
 
 
+_INTERNAL_ERROR_BODY = {"detail": "An internal server error occurred."}
+
+
+def _log_unhandled(request: Request, exc: Exception) -> None:
+    logger.error(
+        "unhandled_exception",
+        method=request.method,
+        path=str(request.url.path),
+        error=str(exc),
+        error_type=type(exc).__name__,
+        exc_info=exc,
+    )
+
+
 class RequestLoggingMiddleware(BaseHTTPMiddleware):
     """
     Per-request boundary logging with request correlation IDs.
 
-    On entry: validate the incoming X-Request-ID header against the
-    canonical UUID format; accept it when well-formed, otherwise generate
-    a fresh UUID. Bind the id to structlog contextvars so every log line
-    emitted during the request lifetime automatically includes
-    request_id=<uuid>.
+    On entry: accept the incoming X-Request-ID header if it is a canonical
+    UUID, otherwise generate a fresh one, and bind it to structlog
+    contextvars so every log line of the request carries request_id.
 
-    On exit: log method, path, status code, and elapsed time as a
-    structured event. Echo the request ID on the response's own
-    X-Request-ID header. Clear contextvars so the next request starts
-    fresh.
+    An exception that escapes the route is logged here and turned into
+    the fixed 500 body. Handling it inside this middleware, rather than
+    leaving it to Starlette's outermost error handler, means the 500 still
+    gets the X-Request-ID header, the request log line and, because
+    CORSMiddleware wraps this one, the CORS headers.
+
+    On exit: log method, path, status code and elapsed time, echo the
+    request ID on the response, and clear the contextvars.
     """
 
     async def dispatch(self, request: Request, call_next):
@@ -95,8 +111,10 @@ class RequestLoggingMiddleware(BaseHTTPMiddleware):
         start = time.perf_counter()
         try:
             response = await call_next(request)
-        finally:
-            duration_ms = (time.perf_counter() - start) * 1000
+        except Exception as exc:
+            _log_unhandled(request, exc)
+            response = JSONResponse(status_code=500, content=_INTERNAL_ERROR_BODY)
+        duration_ms = (time.perf_counter() - start) * 1000
 
         request_logger.info(
             "request_handled",
@@ -227,15 +245,7 @@ def health_check(db: Session = Depends(get_db)):
 
 @app.exception_handler(Exception)
 async def global_exception_handler(request: Request, exc: Exception) -> JSONResponse:
-    logger.error(
-        "unhandled_exception",
-        method=request.method,
-        path=str(request.url.path),
-        error=str(exc),
-        error_type=type(exc).__name__,
-        exc_info=True,
-    )
-    return JSONResponse(
-        status_code=500,
-        content={"detail": "An internal server error occurred."},
-    )
+    """Backstop for exceptions raised outside RequestLoggingMiddleware,
+    for example in middleware that wraps it."""
+    _log_unhandled(request, exc)
+    return JSONResponse(status_code=500, content=_INTERNAL_ERROR_BODY)
