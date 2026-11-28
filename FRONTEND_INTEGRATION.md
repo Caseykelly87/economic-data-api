@@ -119,10 +119,10 @@ Store-day rows from `store_daily_metrics`, sorted by `date`, then `store_id`.
     {
       "date": "2025-07-01",
       "store_id": 1,
-      "total_sales": 90303.01,
-      "transaction_count": 2435,
-      "avg_basket_size": 37.0854250513347,
-      "labor_cost_pct": 0.1197
+      "total_sales": 92857.55,
+      "transaction_count": 2423,
+      "avg_basket_size": 38.32338010730499,
+      "labor_cost_pct": 0.1107
     }
   ]
 }
@@ -143,7 +143,7 @@ Store-day-department rows from `department_daily_metrics`, sorted by `date`, `st
 
 ```json
 {
-  "total": 309,
+  "total": 310,
   "limit": 1,
   "offset": 0,
   "items": [
@@ -151,16 +151,16 @@ Store-day-department rows from `department_daily_metrics`, sorted by `date`, `st
       "date": "2025-07-01",
       "store_id": 3,
       "department_id": 1,
-      "net_sales": 8433.22,
-      "transactions": 223,
-      "units_sold": 783,
+      "net_sales": 11165.44,
+      "transactions": 312,
+      "units_sold": 960,
       "gross_margin_pct": 0.4796
     }
   ]
 }
 ```
 
-The data can hold more or fewer than ten department rows for a store-day: the simulation injects missing and duplicated department rows on purpose, and the anomaly flags report them.
+Rows are **not unique** on (`date`, `store_id`, `department_id`). The simulation injects missing departments and exact duplicate department rows on purpose, and the ETL keeps them so detection can flag them (`department_coverage`, `department_reconciliation`). The API serves the rows exactly as they are in the file: it does not drop, merge or count around duplicates, and `total` includes them. A client that sums `net_sales` over a store-day with a duplicate overstates it: store 7 on 2024-02-03 has eleven rows summing to 76,433.63, while the store-day `total_sales` is 69,673.76, which is what the sum gives after dropping exact duplicate rows. To total a store-day, use `/store-metrics` or drop exact duplicates first. Paging is still complete: walking all pages returns every row, duplicates included, once.
 
 ### 4.4 `GET /anomalies`
 
@@ -174,30 +174,30 @@ Detection flags from `anomaly_flags`, sorted by `date`, `store_id`, `rule_id`.
 | `rule_id` | `revenue_band`, `labor_pct_band`, `avg_ticket_band`, `transactions_band`, `yoy_comp`, `revenue_zscore_28d`, `department_coverage`, `gross_margin_band`, `department_reconciliation` | One rule; any other value is a 422 |
 | `limit`, `offset` | int | Pagination |
 
-`/anomalies?severity_level=critical`:
+`/anomalies?severity_level=critical&limit=1`:
 
 ```json
 {
-  "total": 1,
-  "limit": 50,
+  "total": 69,
+  "limit": 1,
   "offset": 0,
   "items": [
     {
-      "date": "2024-09-24",
-      "store_id": 4,
-      "rule_id": "revenue_zscore_28d",
-      "actual_value": 50215.27,
-      "expected_low": 70707.48392857143,
-      "expected_high": 70707.48392857143,
-      "distance_from_band": 20492.21392857143,
-      "severity_score": 4.0169339054964235,
+      "date": "2024-01-03",
+      "store_id": 7,
+      "rule_id": "labor_pct_band",
+      "actual_value": 0.1678,
+      "expected_low": 0.1152,
+      "expected_high": 0.1368,
+      "distance_from_band": 0.031,
+      "severity_score": 2.8703703703703702,
       "severity_level": "critical"
     }
   ]
 }
 ```
 
-Use `severity_level` for display buckets rather than thresholding `severity_score`; the ETL owns the bucket boundaries. The rule definitions live in the ETL's `src/detect_rules.py`. Not every accepted `rule_id` fires in every dataset.
+Use `severity_level` for display buckets rather than thresholding `severity_score`; the ETL owns the bucket boundaries. The rule definitions and band thresholds live in the ETL (`src/detect_rules.py`, `config/detection_rules.yaml`). Not every accepted `rule_id` has to fire in a given dataset; filtering on one that does not returns `total: 0`.
 
 ### 4.5 `GET /dashboard-summary`
 
@@ -209,30 +209,31 @@ One request with the totals for a window. `start_date` and `end_date` are both r
 {
   "start_date": "2025-07-01",
   "end_date": "2025-07-31",
-  "total_sales": 19035978.97,
-  "total_transactions": 579446,
-  "average_labor_cost_pct": 0.123885,
+  "total_sales": 19806324.21,
+  "total_transactions": 578515,
+  "average_labor_cost_pct": 0.119931,
   "top_stores_by_revenue": [
-    {"store_id": 2, "total_sales": 3555479.19},
-    {"store_id": 1, "total_sales": 3047186.46},
-    {"store_id": 3, "total_sales": 2726276.78},
-    {"store_id": 4, "total_sales": 2235604.94},
-    {"store_id": 6, "total_sales": 2039302.39}
+    {"store_id": 2, "total_sales": 3676463.0},
+    {"store_id": 1, "total_sales": 3203311.76},
+    {"store_id": 3, "total_sales": 2861502.98},
+    {"store_id": 4, "total_sales": 2314011.62},
+    {"store_id": 6, "total_sales": 2121993.73}
   ],
   "exception_count_by_severity": [
-    {"severity_level": "info", "count": 0},
+    {"severity_level": "info", "count": 1},
     {"severity_level": "warning", "count": 10},
-    {"severity_level": "critical", "count": 0}
+    {"severity_level": "critical", "count": 3}
   ],
   "daily_sales_trend": [
-    {"date": "2025-07-01", "total_sales": 565377.5, "transaction_count": 17331},
-    {"date": "2025-07-02", "total_sales": 584284.83, "transaction_count": 17911}
+    {"date": "2025-07-01", "total_sales": 591852.69, "transaction_count": 17465},
+    {"date": "2025-07-02", "total_sales": 618648.66, "transaction_count": 18058}
   ]
 }
 ```
 
 - `top_stores_by_revenue` has at most five entries, highest first.
 - `exception_count_by_severity` always lists all three levels, in the order `info`, `warning`, `critical`, including zero counts.
+- Totals come from `/store-metrics` rows only, so department duplicates do not affect them. Severity counts count flag rows, one per rule per store-day.
 - A window with no data returns zero totals, empty lists and `average_labor_cost_pct: null`.
 
 ### 4.6 `GET /dim-stores`
@@ -242,7 +243,7 @@ All stores as a flat array, sorted by `store_id`. No parameters, no pagination. 
 ```json
 {
   "store_id": 1,
-  "store_name": "Knot Shore \u2014 Kirkwood",
+  "store_name": "Knot Shore - Kirkwood",
   "address": "10250 Manchester Rd",
   "city": "Kirkwood",
   "zip": "63122",
@@ -258,24 +259,52 @@ All stores as a flat array, sorted by `store_id`. No parameters, no pagination. 
 
 ### 4.7 `GET /insights/detection-quality`
 
-How well the ETL's detection rules found the anomalies the simulation injected. The numbers come from the ETL's `detection_quality.json`; the API adds `contract`, a pass/fail verdict: `global.recall` must be at least `global_recall_threshold` (0.35) and `false_positive_rate` at most `fpr_threshold` (0.10). `reasons` lists each failed condition as a sentence the client can show as is.
+How well the ETL's detection rules found the anomalies the simulation injected. The numbers come from the ETL's `detection_quality.json`, served as written; the API adds `contract`.
+
+Scope matters here. Only three rules have injected anomalies to be scored against: `department_coverage`, `department_reconciliation` and `gross_margin_band` (`scope.scored_rule_ids`). **`global`, `by_anomaly_type`, `false_positive_rate`, `false_positives` and `negative_universe` cover those three rules only** (`scope.global_and_false_positive_rate_cover` is `"scored_rules"`). The other six rules (`scope.unscored_rule_ids`) are value-band rules with nothing injected to compare against; `unscored_rules` counts their flags on clean and injected store-days, and `unlabelled_outlier_store_days` counts clean store-days flagged only by them. No recall or precision exists for those rules, and none is reported.
+
+`contract` is a pass/fail **regression floor for the scored rules**: their recall must be at least `global_recall_threshold` (0.35) and their false-positive rate at most `fpr_threshold` (0.10). It is not a measure of overall detection accuracy. `covers` is always `"scored_rules"`, `rule_ids` lists the rules it covers, and `description` states the scope in a sentence the client can show next to the verdict. `reasons` lists each failed condition, each starting with `scored rules:`. The API refuses to serve a report whose `scope` says the global rates cover anything other than the scored rules.
 
 ```json
 {
-  "global": {"injected_pairs": 272, "matched_pairs": 272, "recall": 1.0},
+  "global": {"injected_pairs": 297, "matched_pairs": 295, "recall": 0.9932659932659933},
   "by_anomaly_type": {
-    "duplicate_row": {"injected": 27, "matched": 27, "recall": 1.0},
-    "integrity_breach": {"injected": 114, "matched": 114, "recall": 1.0},
-    "margin_outlier": {"injected": 48, "matched": 48, "recall": 1.0},
-    "missing_department": {"injected": 83, "matched": 83, "recall": 1.0}
+    "duplicate_row": {"injected": 29, "matched": 29, "recall": 1.0},
+    "integrity_breach": {"injected": 111, "matched": 111, "recall": 1.0},
+    "margin_outlier": {"injected": 69, "matched": 67, "recall": 0.9710144927536232},
+    "missing_department": {"injected": 88, "matched": 88, "recall": 1.0}
   },
-  "false_positive_rate": 0.006276901004304161,
-  "false_positives": 35,
-  "negative_universe": 5576,
-  "flag_rate": 0.05865253077975376,
-  "total_flags": 343,
+  "false_positive_rate": 0.0,
+  "false_positives": 0,
+  "negative_universe": 5551,
+  "flag_rate": 0.07643638850889192,
+  "total_flags": 447,
   "total_metric_rows": 5848,
+  "scored_rules": {
+    "department_coverage": {"target_anomaly_types": ["missing_department", "duplicate_row"], "target_store_days": 117, "flagged_store_days": 117, "true_positives": 117, "recall": 1.0, "false_positives": 0, "other_injected_store_days": 0},
+    "department_reconciliation": {"target_anomaly_types": ["integrity_breach"], "target_store_days": 111, "flagged_store_days": 140, "true_positives": 111, "recall": 1.0, "false_positives": 0, "other_injected_store_days": 29},
+    "gross_margin_band": {"target_anomaly_types": ["margin_outlier"], "target_store_days": 69, "flagged_store_days": 67, "true_positives": 67, "recall": 0.9710144927536232, "false_positives": 0, "other_injected_store_days": 0}
+  },
+  "unscored_rules": {
+    "revenue_band": {"flagged_store_days": 6, "on_clean_store_days": 6, "on_injected_store_days": 0},
+    "labor_pct_band": {"flagged_store_days": 64, "on_clean_store_days": 11, "on_injected_store_days": 53},
+    "avg_ticket_band": {"flagged_store_days": 10, "on_clean_store_days": 10, "on_injected_store_days": 0},
+    "transactions_band": {"flagged_store_days": 6, "on_clean_store_days": 6, "on_injected_store_days": 0},
+    "yoy_comp": {"flagged_store_days": 18, "on_clean_store_days": 12, "on_injected_store_days": 6},
+    "revenue_zscore_28d": {"flagged_store_days": 19, "on_clean_store_days": 11, "on_injected_store_days": 8}
+  },
+  "unlabelled_outlier_store_days": 53,
+  "scope": {
+    "matching": "store_day",
+    "injected_anomaly_types": ["duplicate_row", "integrity_breach", "margin_outlier", "missing_department"],
+    "scored_rule_ids": ["department_coverage", "department_reconciliation", "gross_margin_band"],
+    "unscored_rule_ids": ["revenue_band", "labor_pct_band", "avg_ticket_band", "transactions_band", "yoy_comp", "revenue_zscore_28d"],
+    "global_and_false_positive_rate_cover": "scored_rules"
+  },
   "contract": {
+    "covers": "scored_rules",
+    "rule_ids": ["department_coverage", "department_reconciliation", "gross_margin_band"],
+    "description": "Regression floor for the scored department rules only (rules with injected anomalies to score against). It is not a measure of overall detection accuracy; the other rules are reported under unscored_rules without recall or precision.",
     "global_recall_threshold": 0.35,
     "fpr_threshold": 0.1,
     "passes": true,
@@ -284,7 +313,7 @@ How well the ETL's detection rules found the anomalies the simulation injected. 
 }
 ```
 
-The keys of `by_anomaly_type` come from the data; do not hard-code them.
+`flag_rate` and `total_flags` count flags from all nine rules. The keys of `by_anomaly_type`, `scored_rules` and `unscored_rules` come from the data; do not hard-code them.
 
 ### 4.8 `GET /insights/summary` (macro)
 

@@ -103,7 +103,7 @@ All endpoints are `GET`. Paginated endpoints take `limit` (1 to 200, default 50)
 | `/anomalies` | `anomaly_flags` | `start_date`, `end_date`, `store_id` (1-8), `severity_level`, `rule_id` | Paginated, sorted by `date`, `store_id`, `rule_id` |
 | `/dashboard-summary` | store metrics + anomaly flags | `start_date`, `end_date` (both required) | Totals, top 5 stores, counts for all three severity levels, daily trend |
 | `/dim-stores` | `dim_stores` | none | Array of all stores, sorted by `store_id` |
-| `/insights/detection-quality` | `detection_quality.json` | none | Detection recall and false-positive rate, plus a pass/fail verdict |
+| `/insights/detection-quality` | `detection_quality.json` | none | Detection report (scored and unscored rules) plus a pass/fail verdict for the scored rules |
 | `/insights/summary` | `public_analytics.mart_economic_summary` | none | Latest value of every tracked series, sorted by `series_id` |
 | `/series` | `raw.dim_series` | none | Paginated, sorted by `series_id` |
 | `/series/{series_id}` | `raw.dim_series` + `raw.fact_economic_observations` | `start_date`, `end_date` | One series with all its observations; 404 if unknown |
@@ -115,7 +115,9 @@ All endpoints are `GET`. Paginated endpoints take `limit` (1 to 200, default 50)
 
 `severity_level` accepts `info`, `warning`, `critical`. `rule_id` accepts the nine rule ids the ETL defines: `revenue_band`, `labor_pct_band`, `avg_ticket_band`, `transactions_band`, `yoy_comp`, `revenue_zscore_28d`, `department_coverage`, `gross_margin_band`, `department_reconciliation`. Some of them may never fire in a given dataset; filtering on one of those returns `total: 0`.
 
-`/insights/detection-quality` computes `contract.passes` from the report: recall must be at least 0.35 and the false-positive rate at most 0.10. Both thresholds are copied from the ETL's `scripts/evaluate_detection.py`.
+`/insights/detection-quality` serves the ETL's detection report. Its recall and false-positive figures cover only the three rules that have injected anomalies to score against (`department_coverage`, `department_reconciliation`, `gross_margin_band`); the other six rules are reported as unlabelled flag counts. The API adds `contract`, a pass/fail regression floor for those three rules only: recall at least 0.35 and false-positive rate at most 0.10, thresholds copied from the ETL's `scripts/evaluate_detection.py`. It is not a measure of overall detection accuracy, and the payload says so (`contract.covers`, `contract.description`).
+
+`/department-metrics` rows are not unique on (`date`, `store_id`, `department_id`): the canonical data keeps injected exact duplicate department rows so detection can flag them. The API serves them as they are and computes nothing from department rows; `/dashboard-summary` totals come from the store-day file. Summing department `net_sales` for a store-day with a duplicate overstates it (details in [FRONTEND_INTEGRATION.md](FRONTEND_INTEGRATION.md#43-get-department-metrics)).
 
 ### Status codes
 

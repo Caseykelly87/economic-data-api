@@ -39,12 +39,17 @@ Two techniques recur in the business-correctness tests:
 - Loading, schema and dtypes: `test_grocery_service.py` (row counts, `datetime.date` values in `date`, a known store-day value). A missing file raises `ServiceUnavailableError` and the route answers 503 without naming the path.
 - Cache freshness: `test_live_file_rewritten_in_place_is_served_without_restart` and `test_same_size_rewrite_is_detected_by_mtime` rewrite a live file between two calls and assert the second call serves the new contents. `test_unchanged_live_file_is_read_once` asserts an unchanged file is read once. The same rule for `detection_quality.json` is in `test_insights.py`.
 - Filtering and pagination: `test_grocery_service.py` asserts the filtered totals and the exact rows on each page under the service's sort order. `test_resilience.py` hits the page and offset caps concurrently.
+- Department rows that are not unique: `test_department_duplicates.py` pins that the 29 injected exact duplicate rows are served as they are, that summing a duplicated store-day overstates the store total while dropping exact duplicates recovers it, that detection flags those days, and that paging through a store returns every row once despite ties on the sort key. The cross-grain reconciliation test uses a store-day without duplicates.
 - Identifier coercion: `test_etl_contract.py::test_api_dim_stores_enforces_string_identifier_schema` runs the int-to-string `zip` and `county_fips` coercion against the real parquet.
 
 **Macro read path**
 
 - `test_economic_service.py` runs `app/services/economic.py` against an in-memory SQLite database with `raw` and `public_analytics` attached as schemas and a few seeded rows. It covers inclusive date bounds, skipped unparseable observation dates, the latest observation per series, the `series_id` filter, and `/series` pages that neither overlap nor skip a series. The seed rows are inserted out of `series_id` order, so a query without `ORDER BY` fails the ordering tests.
 - `test_database_optional.py` covers a deployment with no database settings: the app starts, grocery endpoints serve data, macro endpoints return 503 with the missing variable names, `/health` reports `not_configured` and stays `healthy`, and the engine sets a connect timeout.
+
+**Detection quality**
+
+- `test_insights.py` serves the scored and unscored rule blocks and `scope` as the ETL wrote them, pins values read off the bundled report, and checks that the verdict says it covers only the scored rules (`covers`, `rule_ids`, `description`, reasons prefixed `scored rules:`). A report whose `scope` claims the rates cover other rules is rejected with a 500 rather than served with that wording.
 
 **Health**
 
