@@ -61,9 +61,12 @@ def _resolve_format() -> str:
 
 
 def _add_logger_name_safe(logger, method_name, event_dict):
-    """Tolerant of loggers without a .name attribute (e.g. PrintLogger)."""
-    name = getattr(logger, "name", None)
-    if name is not None:
+    """Add a "logger" field for lines from stdlib loggers (uvicorn,
+    sqlalchemy, httpx). Lines from structlog loggers have no name to
+    add, because PrintLogger does not keep one."""
+    record = event_dict.get("_record")
+    name = getattr(record, "name", None) or getattr(logger, "name", None)
+    if name:
         event_dict["logger"] = name
     return event_dict
 

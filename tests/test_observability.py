@@ -80,3 +80,17 @@ class TestConfigureLogging:
             assert payload["duration_ms"] == 12.4
             assert payload["row_count"] == 42
             assert payload["level"] == "info"
+
+    def test_stdlib_log_lines_name_their_logger(self):
+        """Lines from library loggers (uvicorn, sqlalchemy) are only
+        traceable to their source through the logger field."""
+        import logging as stdlib_logging
+
+        with patch.dict(os.environ, {"LOG_FORMAT": "json"}, clear=False):
+            buf = io.StringIO()
+            with redirect_stdout(buf):
+                configure_logging()
+                stdlib_logging.getLogger("uvicorn.error").warning("named_logger_test")
+            payload = json.loads(buf.getvalue().strip().split("\n")[-1])
+            assert payload["event"] == "named_logger_test"
+            assert payload["logger"] == "uvicorn.error"
