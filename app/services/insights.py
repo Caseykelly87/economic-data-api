@@ -3,8 +3,8 @@ rather than relational data.
 
 The detection_quality.json artifact is produced upstream by the ETL's
 evaluate_detection.py and copied byte-identical into app/fixtures/.
-This module loads it, computes the phase 2 contract verdict, and
-returns a DetectionQualityOut. The contract thresholds live here
+This module loads it, computes the pass/fail verdict against the
+detection thresholds, and returns a DetectionQualityOut. The contract thresholds live here
 rather than in the JSON so the artifact stays a pure measurement;
 the verdict is a derived view the API owns.
 """
@@ -23,11 +23,9 @@ from app.schemas.insights import (
 )
 from app.services.grocery import require_file
 
-# Phase 2 detection contract. Matches CONTRACT_GLOBAL_RECALL and
-# CONTRACT_FPR in the ETL's scripts/evaluate_detection.py - the same
-# thresholds that script renders verbally in its stdout. Pinned here so
-# the API can serve a passes/reasons verdict without re-reading the
-# script.
+# Detection pass thresholds, copied from CONTRACT_GLOBAL_RECALL and
+# CONTRACT_FPR in the ETL's scripts/evaluate_detection.py. The copy is
+# checked against tests/contracts/etl_contract.json.
 CONTRACT_GLOBAL_RECALL = 0.35
 CONTRACT_FPR = 0.10
 

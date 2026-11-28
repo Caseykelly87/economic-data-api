@@ -9,6 +9,8 @@ from app.services import grocery as svc
 
 logger = structlog.get_logger(__name__)
 
+# Both lists are copied from SEVERITY_LEVELS and RULE_IDS in the ETL's
+# src/schemas.py and checked against tests/contracts/etl_contract.json.
 SeverityLiteral = Literal["info", "warning", "critical"]
 RuleLiteral = Literal[
     "revenue_band",
