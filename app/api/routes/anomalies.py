@@ -4,6 +4,7 @@ from typing import Literal
 import structlog
 from fastapi import APIRouter, Query
 
+from app.api.dates import check_date_range
 from app.schemas.grocery import PaginatedAnomaliesOut
 from app.services import grocery as svc
 
@@ -56,6 +57,7 @@ def list_anomalies(
 ):
     """List anomaly flag rows, filterable by date, store, severity,
     and rule, with pagination."""
+    check_date_range(start_date, end_date)
     total, items = svc.get_anomalies(
         start_date=start_date,
         end_date=end_date,

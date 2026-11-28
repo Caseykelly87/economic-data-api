@@ -3,6 +3,7 @@ from datetime import date
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
 
+from app.api.dates import check_date_range
 from app.db.session import get_db
 from app.schemas.economic import PaginatedSeriesOut, SeriesDetailOut
 from app.services import economic as svc
@@ -33,6 +34,7 @@ def get_series(
     db: Session = Depends(get_db),
 ):
     """Get metadata and observations for a single series, optionally filtered by date range."""
+    check_date_range(start_date, end_date)
     result = svc.get_series_by_id(db, series_id, start_date=start_date, end_date=end_date)
     if result is None:
         raise HTTPException(status_code=404, detail=f"Series '{series_id}' not found.")

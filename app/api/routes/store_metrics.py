@@ -3,6 +3,7 @@ from datetime import date
 import structlog
 from fastapi import APIRouter, Query
 
+from app.api.dates import check_date_range
 from app.schemas.grocery import PaginatedStoreMetricsOut
 from app.services import grocery as svc
 
@@ -29,6 +30,7 @@ def list_store_metrics(
 ):
     """List store-daily metric rows, filterable by date range and
     store, with pagination."""
+    check_date_range(start_date, end_date)
     total, items = svc.get_store_metrics(
         start_date=start_date,
         end_date=end_date,

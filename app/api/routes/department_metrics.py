@@ -3,6 +3,7 @@ from datetime import date
 import structlog
 from fastapi import APIRouter, Query
 
+from app.api.dates import check_date_range
 from app.schemas.grocery import PaginatedDepartmentMetricsOut
 from app.services import grocery as svc
 
@@ -38,6 +39,7 @@ def list_department_metrics(
     covering 2024-01-01 through 2025-12-31 across 8 stores and 10
     departments.
     """
+    check_date_range(start_date, end_date)
     total, items = svc.get_department_metrics(
         start_date=start_date,
         end_date=end_date,
