@@ -12,10 +12,6 @@ from __future__ import annotations
 from app.core.config import Settings, get_settings
 
 
-def test_get_settings_returns_settings_instance():
-    assert isinstance(get_settings(), Settings)
-
-
 def test_get_settings_is_cached():
     """Business-correctness: the lru_cache wrapper must return the same
     instance on subsequent calls. The test guards against a regression

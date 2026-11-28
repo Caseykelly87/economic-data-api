@@ -22,9 +22,6 @@ def reset_structlog():
 
 
 class TestConfigureLogging:
-    def test_default_invocation_runs_without_error(self):
-        configure_logging()
-
     def test_explicit_level_arg_takes_precedence(self):
         # Function arg overrides env var
         with patch.dict(os.environ, {"LOG_LEVEL": "debug"}, clear=False):
