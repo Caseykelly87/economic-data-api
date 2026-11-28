@@ -25,8 +25,9 @@ from app.core import (
     metrics as _metrics,  # noqa: F401  # register custom counters with the prometheus default registry at startup
 )
 from app.core.config import settings
+from app.core.errors import ServiceUnavailableError
 from app.core.logging_config import configure_logging
-from app.db.session import get_db
+from app.db.session import get_optional_db
 
 # Configure logging before the app object is used by anything else.
 configure_logging(settings.LOG_LEVEL)
@@ -189,7 +190,7 @@ else:
 # ---------------------------------------------------------------------------
 
 @app.get("/health", tags=["health"])
-def health_check(db: Session = Depends(get_db)):
+def health_check(db: Session | None = Depends(get_optional_db)):
     """
     Component-level liveness and readiness check.
 
@@ -210,20 +211,23 @@ def health_check(db: Session = Depends(get_db)):
         "canonical_path": settings.canonical_path,
     }
 
-    try:
-        db.execute(text("SELECT 1"))
-        macro = {"status": "healthy"}
-    except Exception as exc:
-        logger.warning(
-            "health_macro_db_check_failed",
-            error=str(exc),
-            error_type=type(exc).__name__,
-        )
-        macro = {"status": "unavailable", "reason": "database unreachable"}
+    if db is None:
+        macro = {"status": "not_configured", "reason": settings.database_not_configured_reason}
+    else:
+        try:
+            db.execute(text("SELECT 1"))
+            macro = {"status": "healthy"}
+        except Exception as exc:
+            logger.warning(
+                "health_macro_db_check_failed",
+                error=str(exc),
+                error_type=type(exc).__name__,
+            )
+            macro = {"status": "unavailable", "reason": "database unreachable"}
 
     if not grocery_available:
         overall_status, http_status = "unhealthy", 503
-    elif macro["status"] != "healthy":
+    elif macro["status"] == "unavailable":
         overall_status, http_status = "degraded", 200
     else:
         overall_status, http_status = "healthy", 200
@@ -242,6 +246,19 @@ def health_check(db: Session = Depends(get_db)):
 # ---------------------------------------------------------------------------
 # Global error handler
 # ---------------------------------------------------------------------------
+
+@app.exception_handler(ServiceUnavailableError)
+async def service_unavailable_handler(
+    request: Request, exc: ServiceUnavailableError
+) -> JSONResponse:
+    logger.warning(
+        "service_unavailable",
+        method=request.method,
+        path=str(request.url.path),
+        reason=exc.reason,
+    )
+    return JSONResponse(status_code=503, content={"detail": exc.reason})
+
 
 @app.exception_handler(Exception)
 async def global_exception_handler(request: Request, exc: Exception) -> JSONResponse:

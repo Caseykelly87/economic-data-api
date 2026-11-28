@@ -2,17 +2,23 @@ from functools import lru_cache
 from pathlib import Path
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
+from sqlalchemy.engine import URL
 
 
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8")
 
-    # Database
-    DB_HOST: str
+    # Macro database (optional). The grocery endpoints never touch it, so
+    # a grocery-only deployment leaves these unset; the macro endpoints
+    # then answer 503 and /health reports the macro pipeline as
+    # not_configured.
+    DB_HOST: str | None = None
     DB_PORT: int = 5432
-    DB_NAME: str
-    DB_USER: str
-    DB_PASSWORD: str
+    DB_NAME: str | None = None
+    DB_USER: str | None = None
+    DB_PASSWORD: str | None = None
+    # Seconds to wait for a TCP connection before giving up.
+    DB_CONNECT_TIMEOUT: int = 3
 
     # API
     API_ENV: str = "development"
@@ -36,10 +42,33 @@ class Settings(BaseSettings):
         return [o.strip() for o in self.CORS_ORIGINS.split(",") if o.strip()]
 
     @property
-    def database_url(self) -> str:
-        return (
-            f"postgresql://{self.DB_USER}:{self.DB_PASSWORD}"
-            f"@{self.DB_HOST}:{self.DB_PORT}/{self.DB_NAME}"
+    def missing_database_settings(self) -> list[str]:
+        """Required database variables that are unset or empty."""
+        required = {"DB_HOST": self.DB_HOST, "DB_NAME": self.DB_NAME, "DB_USER": self.DB_USER}
+        return [name for name, value in required.items() if not value]
+
+    @property
+    def database_configured(self) -> bool:
+        """True when DB_HOST, DB_NAME and DB_USER are all set. DB_PASSWORD
+        is optional because some servers authenticate without one."""
+        return not self.missing_database_settings
+
+    @property
+    def database_not_configured_reason(self) -> str:
+        missing = ", ".join(self.missing_database_settings)
+        return f"Macro database is not configured: set {missing}."
+
+    @property
+    def database_url(self) -> URL:
+        """Connection URL. Built with URL.create so special characters in
+        the password are escaped."""
+        return URL.create(
+            "postgresql+psycopg2",
+            username=self.DB_USER,
+            password=self.DB_PASSWORD or None,
+            host=self.DB_HOST,
+            port=self.DB_PORT,
+            database=self.DB_NAME,
         )
 
     @property

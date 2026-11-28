@@ -11,7 +11,22 @@ from __future__ import annotations
 import importlib
 from unittest.mock import MagicMock, patch
 
+import pytest
+
 import app.db.session as session_module
+from app.core.config import settings
+
+
+@pytest.fixture
+def configured_db():
+    """Database settings present; create_engine builds an Engine object
+    without connecting, so no server is needed."""
+    session_module.get_engine.cache_clear()
+    session_module.get_sessionmaker.cache_clear()
+    with patch.multiple(settings, DB_HOST="localhost", DB_NAME="test", DB_USER="test"):
+        yield
+    session_module.get_engine.cache_clear()
+    session_module.get_sessionmaker.cache_clear()
 
 
 def test_import_does_not_construct_engine():
@@ -30,7 +45,7 @@ def test_import_does_not_construct_engine():
         importlib.reload(session_module)
 
 
-def test_get_engine_is_memoized():
+def test_get_engine_is_memoized(configured_db):
     """Business-correctness: the lru_cache wrapper must return the same
     Engine instance on subsequent calls, mirroring test_get_settings_is_cached.
     create_engine builds the Engine object without opening a connection,
@@ -38,7 +53,7 @@ def test_get_engine_is_memoized():
     assert session_module.get_engine() is session_module.get_engine()
 
 
-def test_get_db_yields_and_closes_session():
+def test_get_db_yields_and_closes_session(configured_db):
     """Business-correctness: get_db yields the session produced by the lazy
     sessionmaker and closes it in the finally block. The sessionmaker is
     patched so no real connection is attempted; the test pins the exact
