@@ -34,10 +34,9 @@ def list_department_metrics(
     """List department-daily metric rows, filterable by date range,
     store, and department, with pagination.
 
-    The grain is store-day-department: one row per (date, store_id,
-    department_id) triple. The full canonical dataset has 58,424 rows
-    covering 2024-01-01 through 2025-12-31 across 8 stores and 10
-    departments.
+    The grain is store-day-department: normally one row per (date,
+    store_id, department_id). The simulation injects missing and
+    duplicated department rows, which the anomaly flags report.
     """
     check_date_range(start_date, end_date)
     total, items = svc.get_department_metrics(
