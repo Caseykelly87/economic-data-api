@@ -26,7 +26,9 @@ GROCERY_FILES: dict[str, GroceryFile] = {
 
 
 class Settings(BaseSettings):
-    model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8")
+    # extra="ignore": a .env file may hold variables for other tools
+    # (LOG_FORMAT, PORT, WORKERS) without failing validation.
+    model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
 
     # Macro database (optional). The grocery endpoints never touch it, so
     # a grocery-only deployment leaves these unset; the macro endpoints
@@ -41,7 +43,6 @@ class Settings(BaseSettings):
     DB_CONNECT_TIMEOUT: int = 3
 
     # API
-    API_ENV: str = "development"
     API_TITLE: str = "Economic Data API"
     API_VERSION: str = "1.0.0"
     LOG_LEVEL: str = "INFO"
