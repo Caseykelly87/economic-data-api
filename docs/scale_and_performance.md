@@ -18,12 +18,13 @@ start to hurt, not a tested threshold.
 ## The data, in numbers
 
 The canonical dataset the service reads, measured from the bundled
-fixtures:
+fixtures (`python -c "import pandas as pd; print(len(pd.read_parquet('app/fixtures/department_daily_metrics.parquet')))"`
+and the same for the other files):
 
 | Source                     | Rows   | Grain                                  |
 |----------------------------|--------|----------------------------------------|
 | `store_daily_metrics`      | 5,848  | 8 stores, 731 store-days each (2024-01 to 2025-12) |
-| `department_daily_metrics` | 58,424 | store × department × day               |
+| `department_daily_metrics` | 58,424 | store, department and day              |
 | `anomaly_flags`            | 343    | one row per flagged store-day-rule     |
 | `dim_stores`               | 8      | one row per store                      |
 
@@ -31,16 +32,16 @@ The macro side reads economic time series from Postgres; those fact tables
 are in the low thousands of rows. Every working set here fits in memory many
 times over. That fact is the premise behind each decision below.
 
-## Decision 1 — Synchronous request handlers
+## Decision 1: Synchronous request handlers
 
 **Decision.** The route layer uses synchronous `def` handlers, not
-`async def`. The two `async def` functions in the app (the request-context
-middleware `dispatch` and the global exception handler) are async only
-because Starlette requires those hooks to be coroutines; no route handler is.
+`async def`. The `async def` functions in the app (the request middleware's
+`dispatch` and the two exception handlers) are async only because Starlette
+requires those hooks to be coroutines; no route handler is.
 
 **Why it is right at this scale.** The handlers sit on top of a synchronous
 database driver and synchronous parquet reads. FastAPI runs a `def` handler
-in a threadpool, so a blocking call inside it does not block the event loop —
+in a threadpool, so a blocking call inside it does not block the event loop , 
 other requests keep being served while one handler waits on disk or the DB.
 Writing `async def` over a blocking driver would be actively worse: the
 blocking call would then run on the event loop thread and stall every other
@@ -54,7 +55,7 @@ async object store for the parquet reads, the handlers would migrate to
 threadpool hop. The trigger is the data layer becoming async, not a row
 count.
 
-## Decision 2 — In-memory pandas
+## Decision 2: In-memory pandas
 
 **Decision.** The grocery side loads each parquet file into a pandas
 DataFrame and does its filtering, grouping, and aggregation in pandas.
@@ -67,40 +68,44 @@ framework would add operational surface and a dependency footprint to solve
 a problem this dataset does not have.
 
 **The ceiling.** The constraint is single-machine memory. When a working set
-grows past what fits comfortably in RAM — tens of gigabytes and up — the move
+grows past what fits comfortably in RAM, tens of gigabytes and up, the move
 is a columnar query engine that reads only the columns and row groups a query
 needs (DuckDB over the parquet files is the natural first step, since it
 keeps the single-process model), and only past that, distributed processing.
 None of that is warranted here, and adding it now would be complexity without
 a problem to point it at.
 
-## Decision 3 — Defensive `.copy()` on cached frames
+## Decision 3: Shared cached frames, read through a file-signature key
 
-**Decision.** The parquet loaders return `lru_cache`-wrapped DataFrames
-shared across requests. Every service function that filters or sorts takes an
-explicit `.copy()` of the cached frame before touching it.
+**Decision.** Each parquet file is read once into a DataFrame and kept in a
+one-entry `lru_cache` keyed on the file's path, modification time and size.
+Requests share the cached frame. When the ETL rewrites a file, the key
+changes, the next request reads the new file, and the old frame is evicted.
+Every service function also takes a `.copy()` of the cached frame before
+filtering it.
 
-**Why it is right at this scale.** The copy prevents a request from mutating
-the shared cached object and corrupting it for every later request. At these
-row counts the per-request copy is negligible — copying a few thousand rows
-is far cheaper than the parquet read it avoids re-running, and it buys
-correctness that is otherwise easy to lose to an accidental in-place
-operation. The alternative — trusting every current and future call site to
-never mutate the shared frame — is the kind of invariant that holds until
-the one time it doesn't.
+**Why it is right at this scale.** Reading a parquet file on every request
+would cost more than the request itself; caching it costs one frame of memory
+per file. Keying on modification time and size, rather than on the path
+alone, means a nightly ETL run is picked up without a restart. The `.copy()`
+is insurance, not a current need: the services filter with boolean indexing
+and sort into new frames, so none of them mutates the shared object today.
+The copy keeps a future in-place operation from corrupting the frame for
+every later request, and at these row counts it costs a few milliseconds.
 
-**The ceiling.** At very large frames the per-request copy would itself
-become a cost worth removing. The replacement then is a read-only or
-copy-on-write strategy: hand out a view and rely on pandas' copy-on-write
-semantics, or restructure so consumers never need a mutable frame. That is a
-real trade-off only once the frames are large enough for the copy to show up
-in a request budget, which they are not here.
+**The ceiling.** A rewrite that keeps the same size within one filesystem
+timestamp tick would not be noticed; for a nightly batch writer that is not a
+realistic case, and an atomic rename by the ETL would rule it out. At very
+large frames the per-request copy becomes worth removing: drop it and rely on
+pandas copy-on-write, or hand consumers read-only views. With more than one
+worker process, each worker holds its own cached copy, so memory grows with
+`WORKERS`.
 
 ## Related
 
 The ETL repo carries the same kind of annotation on its upsert path
 (`economic-data-etl`, `src/load.py`), where the cost that scales is the
-full-table read it does to diff against incoming rows. The fix named there —
-a database-side `INSERT … ON CONFLICT … DO UPDATE` — is the load-side analogue
+full-table read it does to diff against incoming rows. The fix named there , 
+a database-side `INSERT ... ON CONFLICT ... DO UPDATE`, is the load-side analogue
 of the ceilings above: keep the simple version while the data is small, and
 know exactly what replaces it when it isn't.
