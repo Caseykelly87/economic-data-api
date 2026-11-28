@@ -294,6 +294,10 @@ tests/                      pytest suite; contracts/etl_contract.json holds the 
 docs/scale_and_performance.md
 ```
 
+## How this was built
+
+I built this project with AI coding assistance. I set the direction, made the design decisions and am responsible for the result.
+
 ## Related repositories
 
 - [`Knot-shore-grocery-simulation-engine`](https://github.com/Caseykelly87/Knot-shore-grocery-simulation-engine) generates the daily store data the ETL ingests.
