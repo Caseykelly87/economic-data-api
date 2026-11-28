@@ -26,6 +26,8 @@ from app.models.economic import (
 from app.schemas.economic import GdpOut, InflationOut, UnemploymentOut
 from app.services import economic as svc
 
+# Inserted out of alphabetical order so a query without ORDER BY returns
+# them in insertion order, not series_id order.
 SERIES = [
     ("UNRATE", "Unemployment Rate", "BLS"),
     ("CPIAUCSL", "Consumer Price Index", "BLS"),
@@ -97,6 +99,25 @@ def db_client(db):
     with TestClient(app) as c:
         yield c
     app.dependency_overrides.clear()
+
+
+# --- /series pagination ----------------------------------------------------
+
+def test_get_all_series_orders_by_series_id(db):
+    total, items = svc.get_all_series(db, limit=50, offset=0)
+    assert total == len(SERIES)
+    assert [s.series_id for s in items] == sorted(s for s, _, _ in SERIES)
+
+
+def test_series_pages_do_not_overlap_and_cover_every_series(db_client):
+    pages = [
+        db_client.get("/series", params={"limit": 2, "offset": offset}).json()
+        for offset in (0, 2, 4)
+    ]
+    ids = [item["series_id"] for page in pages for item in page["items"]]
+    assert all(page["total"] == len(SERIES) for page in pages)
+    assert len(ids) == len(set(ids)), "a series appeared on two pages"
+    assert ids == sorted(s for s, _, _ in SERIES)
 
 
 # --- /series/{id} ------------------------------------------------------------
@@ -178,6 +199,14 @@ def test_gdp_reads_gdp_mart(db):
     assert len(result) == 1 and isinstance(result[0], GdpOut)
     assert result[0].latest_date == date(2024, 1, 1)
     assert result[0].latest_value == 28_269.0
+
+
+# --- /insights/summary ---------------------------------------------------------
+
+def test_summary_returns_every_indicator_sorted_by_series_id(db):
+    summary = svc.get_summary(db)
+    assert [i.series_id for i in summary.indicators] == ["CPIAUCSL", "UNRATE"]
+    assert summary.indicators[0].latest_value == 312.2
 
 
 def test_metrics_route_serves_service_result_end_to_end(db_client):

@@ -87,7 +87,13 @@ def get_all_series(
 ) -> tuple[int, list[SeriesOut]]:
     """Return (total_count, page_of_series) from raw.dim_series."""
     total: int = db.execute(select(func.count()).select_from(DimSeries)).scalar_one()
-    rows = db.execute(select(DimSeries).limit(limit).offset(offset)).scalars().all()
+    # ORDER BY makes offset pagination stable: without it Postgres may
+    # return rows in any order, so consecutive pages could overlap.
+    rows = (
+        db.execute(select(DimSeries).order_by(DimSeries.series_id).limit(limit).offset(offset))
+        .scalars()
+        .all()
+    )
     return total, [SeriesOut.model_validate(r) for r in rows]
 
 
@@ -198,5 +204,9 @@ def get_gdp_series(
 
 def get_summary(db: Session) -> SummaryOut:
     """Return all rows from mart_economic_summary as a summary of key indicators."""
-    rows = db.execute(select(MartEconomicSummary)).scalars().all()
+    rows = (
+        db.execute(select(MartEconomicSummary).order_by(MartEconomicSummary.series_id))
+        .scalars()
+        .all()
+    )
     return SummaryOut(indicators=[KeyIndicator.model_validate(r) for r in rows])
