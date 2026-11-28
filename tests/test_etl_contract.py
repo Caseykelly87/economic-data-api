@@ -43,31 +43,29 @@ def _isolate_grocery_caches():
 # Values below are read directly off the canonical parquets in app/fixtures/.
 KNOWN_STORE_ID = 1
 KNOWN_DATE = "2024-07-01"
-KNOWN_TOTAL_SALES = 86429.35
-KNOWN_TRANSACTION_COUNT = 2318
+KNOWN_TOTAL_SALES = 87629.16
+KNOWN_TRANSACTION_COUNT = 2307
 DEPARTMENTS_PER_STORE = 10
 
 # Maps each live-path setting to its canonical filename.
 CANONICAL_FILES = {spec.setting: spec.filename for spec in GROCERY_FILES.values()}
 
-# SHA-256 of each bundled fixture, copied verbatim from the upstream ETL's
-# data/processed/canonical/ output after the two-year canonical refresh
-# (full 2024 + 2025 window, regenerated 2026-08). These are the
-# authoritative hashes for the contract, independently computed at the
-# ETL boundary, pinned here so the test catches drift instead of
-# co-computing both sides. dim_stores is unchanged from the prior
-# canonical: the refresh touched the daily data, not the store dimension.
+# SHA-256 of each bundled fixture, as reported by the ETL for its
+# data/processed/canonical/ output at commit 3d672a6 (two-year window,
+# 2024-01-01 to 2025-12-31). They are computed on the ETL side and pinned
+# here, so the test compares against an independent value rather than a
+# re-hash of the same bytes.
 EXPECTED_FIXTURE_SHA256 = {
     "store_daily_metrics.parquet":
-        "141c31b4eca52adbab5c8281ecd134c0c22d9e22df4c3de19ed0d6caa781f528",
+        "3b0f6c16796ed3b66f6922b3982c73be8a1a7744a60e36cef8626630daf4e41e",
     "department_daily_metrics.parquet":
-        "cf89acb71ed1e46a9b6d21df61f114a3c60b3cbd9cf8632172219b970e552ca7",
+        "9548c3d3f7cc17774bcf046a6d633b434492e03fd098859e7a37d5c5093b69a5",
     "dim_stores.parquet":
-        "39ecd78ca98a23cafe57c7739755b250ae09ff32529459fae5440d61758e2125",
+        "000c99476fb0e34de1e659b80bf5cd86e992a4f99b6734a5ce8ae5c0c172f1fc",
     "anomaly_flags.parquet":
-        "c9bfd51eba74860ac5ae8142ae735b6162e67318be4a96d7a5cfee93b0383569",
+        "f6ea8b6a78d6604f3ec07de8450058f61f0c834b7f1ba6b9c43fe6cc780feebb",
     "detection_quality.json":
-        "98b3db94554b0f32b4ca511924dab1bf1b6744cd4688aa547d9e9af3555052c3",
+        "e5cd4fc5b1a0312cd51ba2e029cf094f31bef72b571ddf618c7206797bd09a91",
 }
 
 # Extensions Git's autocrlf treats as text and normalizes to LF in the
@@ -137,7 +135,7 @@ def test_store_1_2025_revenue_matches_canary():
     """Pins Store 1's 2025 revenue at the documented canary value.
 
     The portal's /about/architecture page cites
-    Store 1's 2025 revenue (the value to the cent is $35,882,160.74 on
+    Store 1's 2025 revenue (the value to the cent is $37,275,001.50 on
     the two-year canonical). This test pins that claim mechanically so
     the prose can't drift from the data, a canonical regeneration that
     moves the value fails CI here, prompting a documentation update
@@ -161,7 +159,7 @@ def test_store_1_2025_revenue_matches_canary():
         (df["store_id"] == 1) & (df["date"].map(lambda d: d.year) == 2025)
     ]
     actual = round(store_1_2025["total_sales"].sum(), 2)
-    expected = 35_882_160.74
+    expected = 37_275_001.50
     assert actual == expected, (
         f"Store 1 2025 revenue drifted from documented canary. "
         f"Expected ${expected:,.2f}, got ${actual:,.2f}. "
