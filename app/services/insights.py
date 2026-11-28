@@ -3,8 +3,9 @@ rather than relational data.
 
 The detection_quality.json artifact is produced upstream by the ETL's
 evaluate_detection.py and copied byte-identical into app/fixtures/.
-This module loads it, computes the pass/fail verdict against the
-detection thresholds, and returns a DetectionQualityOut. The contract thresholds live here
+This module loads it, computes the pass/fail verdict for the scored
+rules against the detection thresholds, and returns a
+DetectionQualityOut. The contract thresholds live here
 rather than in the JSON so the artifact stays a pure measurement;
 the verdict is a derived view the API owns.
 """
@@ -20,6 +21,9 @@ from app.schemas.insights import (
     ContractOut,
     DetectionQualityOut,
     GlobalMetricsOut,
+    ScopeOut,
+    ScoredRuleOut,
+    UnscoredRuleOut,
 )
 from app.services.grocery import require_file
 
@@ -45,18 +49,31 @@ def _clear_detection_quality_cache() -> None:
     _load_detection_quality_cached.cache_clear()
 
 
-def _evaluate_contract(global_recall: float, fpr: float) -> ContractOut:
+CONTRACT_DESCRIPTION = (
+    "Regression floor for the scored department rules only "
+    "(rules with injected anomalies to score against). It is not a "
+    "measure of overall detection accuracy; the other rules are "
+    "reported under unscored_rules without recall or precision."
+)
+
+
+def _evaluate_contract(
+    global_recall: float, fpr: float, scored_rule_ids: list[str]
+) -> ContractOut:
     reasons: list[str] = []
     if global_recall < CONTRACT_GLOBAL_RECALL:
         reasons.append(
-            f"global recall {global_recall:.3f} below threshold "
+            f"scored rules: recall {global_recall:.3f} below threshold "
             f"{CONTRACT_GLOBAL_RECALL}"
         )
     if fpr > CONTRACT_FPR:
         reasons.append(
-            f"false_positive_rate {fpr:.3f} above threshold {CONTRACT_FPR}"
+            f"scored rules: false_positive_rate {fpr:.3f} above threshold {CONTRACT_FPR}"
         )
     return ContractOut(
+        covers="scored_rules",
+        rule_ids=scored_rule_ids,
+        description=CONTRACT_DESCRIPTION,
         global_recall_threshold=CONTRACT_GLOBAL_RECALL,
         fpr_threshold=CONTRACT_FPR,
         passes=not reasons,
@@ -75,10 +92,14 @@ def get_detection_quality() -> DetectionQualityOut:
     stat = Path(path).stat()
     raw = _load_detection_quality_cached(path, stat.st_mtime_ns, stat.st_size)
 
+    # Validates that the global and false-positive figures cover the
+    # scored rules, which the verdict wording depends on.
+    scope = ScopeOut(**raw["scope"])
     global_block = raw["global"]
     contract = _evaluate_contract(
         global_recall=global_block["recall"],
         fpr=raw["false_positive_rate"],
+        scored_rule_ids=scope.scored_rule_ids,
     )
 
     payload = DetectionQualityOut(
@@ -92,6 +113,10 @@ def get_detection_quality() -> DetectionQualityOut:
         flag_rate=raw["flag_rate"],
         total_flags=raw["total_flags"],
         total_metric_rows=raw["total_metric_rows"],
+        scored_rules={k: ScoredRuleOut(**v) for k, v in raw["scored_rules"].items()},
+        unscored_rules={k: UnscoredRuleOut(**v) for k, v in raw["unscored_rules"].items()},
+        unlabelled_outlier_store_days=raw["unlabelled_outlier_store_days"],
+        scope=scope,
         contract=contract,
     )
     logger.info(

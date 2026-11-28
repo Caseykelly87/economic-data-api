@@ -13,8 +13,10 @@ from pathlib import Path
 from unittest.mock import patch
 
 import pytest
+from fastapi.testclient import TestClient
 
 from app.core.config import settings
+from app.main import app
 from app.schemas.economic import KeyIndicator, SummaryOut
 from app.services import insights as insights_svc
 
@@ -81,9 +83,16 @@ def _clear_dq_cache():
     insights_svc._clear_detection_quality_cache()
 
 
+SCORED = ["department_coverage", "department_reconciliation", "gross_margin_band"]
+UNSCORED = [
+    "revenue_band", "labor_pct_band", "avg_ticket_band",
+    "transactions_band", "yoy_comp", "revenue_zscore_28d",
+]
+
+
 def _fake_raw(recall: float = 0.45, fpr: float = 0.05) -> dict:
     """A minimal valid detection_quality.json payload with overridable
-    recall and FPR so contract-verdict tests can hit both branches."""
+    scored-rule recall and FPR so the verdict tests can hit both branches."""
     return {
         "global": {
             "injected_pairs": 100,
@@ -101,7 +110,41 @@ def _fake_raw(recall: float = 0.45, fpr: float = 0.05) -> dict:
         "flag_rate": 0.1,
         "total_flags": 20,
         "total_metric_rows": 200,
+        "scored_rules": {
+            rule: {
+                "target_anomaly_types": ["missing_department"],
+                "target_store_days": 10,
+                "flagged_store_days": 10,
+                "true_positives": 10,
+                "recall": 1.0,
+                "false_positives": 0,
+                "other_injected_store_days": 0,
+            }
+            for rule in SCORED
+        },
+        "unscored_rules": {
+            rule: {
+                "flagged_store_days": 2,
+                "on_clean_store_days": 1,
+                "on_injected_store_days": 1,
+            }
+            for rule in UNSCORED
+        },
+        "unlabelled_outlier_store_days": 3,
+        "scope": {
+            "matching": "store_day",
+            "injected_anomaly_types": ["missing_department"],
+            "scored_rule_ids": SCORED,
+            "unscored_rule_ids": UNSCORED,
+            "global_and_false_positive_rate_cover": "scored_rules",
+        },
     }
+
+
+def _fixture_raw() -> dict:
+    return json.loads(
+        Path(settings.resolved_detection_quality_path).read_text(encoding="utf-8")
+    )
 
 
 def test_detection_quality_endpoint_returns_200(client):
@@ -219,3 +262,66 @@ def test_detection_quality_rewrite_in_place_is_served(client, tmp_path, monkeypa
     live.write_text(json.dumps({**fixture, "total_flags": 22}), encoding="utf-8")
     assert client.get("/insights/detection-quality").json()["total_flags"] == 22
     insights_svc._clear_detection_quality_cache()
+
+
+# --- scored versus unscored rules ------------------------------------------
+
+def test_detection_quality_serves_scored_and_unscored_rule_blocks(client):
+    """The new report keys are served as the ETL wrote them."""
+    raw = _fixture_raw()
+    body = client.get("/insights/detection-quality").json()
+    assert body["scored_rules"] == raw["scored_rules"]
+    assert body["unscored_rules"] == raw["unscored_rules"]
+    assert body["unlabelled_outlier_store_days"] == raw["unlabelled_outlier_store_days"]
+    assert body["scope"] == raw["scope"]
+
+
+def test_detection_quality_scored_rules_are_the_department_rules(client):
+    body = client.get("/insights/detection-quality").json()
+    assert sorted(body["scored_rules"]) == SCORED
+    assert sorted(body["unscored_rules"]) == sorted(UNSCORED)
+    assert body["scope"]["global_and_false_positive_rate_cover"] == "scored_rules"
+
+
+def test_detection_quality_fixture_values(client):
+    """Values read off the bundled report: 295 of 297 injected store-days
+    found by the scored rules, no false positives, 447 flags in total."""
+    body = client.get("/insights/detection-quality").json()
+    assert body["global"]["injected_pairs"] == 297
+    assert body["global"]["matched_pairs"] == 295
+    assert body["false_positives"] == 0
+    assert body["total_flags"] == 447
+    assert body["scored_rules"]["gross_margin_band"]["true_positives"] == 67
+    assert body["unlabelled_outlier_store_days"] == 53
+
+
+def test_verdict_states_it_covers_only_the_scored_rules(client):
+    """The pass/fail verdict is a regression floor for the scored
+    department rules, not overall detection accuracy, and the payload
+    says so."""
+    contract = client.get("/insights/detection-quality").json()["contract"]
+    assert contract["covers"] == "scored_rules"
+    assert contract["rule_ids"] == SCORED
+    assert "scored" in contract["description"]
+    assert "not" in contract["description"]
+
+
+def test_verdict_reasons_name_the_scored_rules(client):
+    with patch(
+        f"{DQ_SVC}._load_detection_quality_cached",
+        return_value=_fake_raw(recall=0.30, fpr=0.19),
+    ):
+        reasons = client.get("/insights/detection-quality").json()["contract"]["reasons"]
+    assert len(reasons) == 2
+    assert all(r.startswith("scored rules:") for r in reasons)
+
+
+def test_report_whose_rates_cover_other_rules_is_rejected(client):
+    """The verdict wording assumes the global rates cover the scored rules.
+    A report that says otherwise must not be served with that wording."""
+    raw = _fake_raw()
+    raw["scope"]["global_and_false_positive_rate_cover"] = "all_rules"
+    with patch(f"{DQ_SVC}._load_detection_quality_cached", return_value=raw):
+        with TestClient(app, raise_server_exceptions=False) as safe_client:
+            resp = safe_client.get("/insights/detection-quality")
+    assert resp.status_code == 500
