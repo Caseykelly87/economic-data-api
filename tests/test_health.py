@@ -10,6 +10,7 @@ Each grocery file falls back to its bundled fixture on its own, so the
 payload reports every file's actual source and an overall mode of live,
 fixture or mixed.
 """
+import json
 from pathlib import Path
 from shutil import copyfile
 from unittest.mock import patch
@@ -165,3 +166,30 @@ def test_health_macro_db_failure_log_carries_no_traceback(client, mock_db):
     assert "exc_info" not in kwargs
     assert kwargs["error"] == "Connection refused"
     assert kwargs["error_type"] == "Exception"
+
+
+@pytest.mark.parametrize(
+    "breakage",
+    ["scope_covers_other_rules", "missing_scored_rules", "recall_not_a_number"],
+)
+def test_detection_quality_that_the_endpoint_would_reject_is_not_readable(
+    client, live_copies, breakage
+):
+    """readable means the endpoint can serve the file, so a JSON document
+    that parses but fails the endpoint's model must fail the probe."""
+    path = Path(live_copies["DETECTION_QUALITY_PATH"])
+    doc = json.loads(path.read_text(encoding="utf-8"))
+    if breakage == "scope_covers_other_rules":
+        doc["scope"]["global_and_false_positive_rate_cover"] = "all_rules"
+    elif breakage == "missing_scored_rules":
+        del doc["scored_rules"]
+    else:
+        doc["global"]["recall"] = "high"
+    path.write_text(json.dumps(doc), encoding="utf-8")
+    with patch.multiple(settings, **live_copies):
+        resp = client.get("/health")
+    assert resp.status_code == 503
+    assert resp.json()["grocery_pipeline"]["files"]["detection_quality"] == {
+        "source": "live",
+        "readable": False,
+    }

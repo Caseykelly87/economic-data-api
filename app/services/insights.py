@@ -81,29 +81,22 @@ def _evaluate_contract(
     )
 
 
-def get_detection_quality() -> DetectionQualityOut:
-    """Load detection_quality.json, compute the contract verdict, and
-    return a DetectionQualityOut. Raises ServiceUnavailableError (HTTP
-    503) when the file is missing."""
-    path = require_file("detection_quality")
-    logger.info("service_call_started", service="get_detection_quality")
-    service_call_total.labels(service="get_detection_quality").inc()
-
-    stat = Path(path).stat()
-    raw = _load_detection_quality_cached(path, stat.st_mtime_ns, stat.st_size)
-
+def build_detection_quality(raw: dict) -> DetectionQualityOut:
+    """Validate a parsed detection_quality.json and add the verdict.
+    Raises (KeyError, TypeError, pydantic.ValidationError) when the
+    document does not fit the response model. Used by the endpoint and
+    by the /health probe, so "readable" means "servable"."""
     # Validates that the global and false-positive figures cover the
     # scored rules, which the verdict wording depends on.
     scope = ScopeOut(**raw["scope"])
-    global_block = raw["global"]
+    global_block = GlobalMetricsOut(**raw["global"])
     contract = _evaluate_contract(
-        global_recall=global_block["recall"],
+        global_recall=global_block.recall,
         fpr=raw["false_positive_rate"],
         scored_rule_ids=scope.scored_rule_ids,
     )
-
-    payload = DetectionQualityOut(
-        **{"global": GlobalMetricsOut(**global_block)},
+    return DetectionQualityOut(
+        **{"global": global_block},
         by_anomaly_type={
             k: AnomalyTypeStatsOut(**v) for k, v in raw["by_anomaly_type"].items()
         },
@@ -119,9 +112,23 @@ def get_detection_quality() -> DetectionQualityOut:
         scope=scope,
         contract=contract,
     )
+
+
+def get_detection_quality() -> DetectionQualityOut:
+    """Load detection_quality.json, compute the contract verdict, and
+    return a DetectionQualityOut. Raises ServiceUnavailableError (HTTP
+    503) when the file is missing."""
+    path = require_file("detection_quality")
+    logger.info("service_call_started", service="get_detection_quality")
+    service_call_total.labels(service="get_detection_quality").inc()
+
+    stat = Path(path).stat()
+    raw = _load_detection_quality_cached(path, stat.st_mtime_ns, stat.st_size)
+
+    payload = build_detection_quality(raw)
     logger.info(
         "service_call_completed",
         service="get_detection_quality",
-        contract_passes=contract.passes,
+        contract_passes=payload.contract.passes,
     )
     return payload

@@ -120,14 +120,17 @@ def load_dim_stores_df() -> pd.DataFrame:
 
 
 def _is_readable(path: str) -> bool:
-    """Cheap readability probe: parse the parquet footer, or the JSON
-    document, without loading row data."""
+    """Cheap readability probe: parse the parquet footer without loading
+    row data, or parse the detection-quality JSON and validate it against
+    the model /insights/detection-quality serves."""
     try:
         if path.endswith(".parquet"):
             pq.read_metadata(path)
         else:
-            if not isinstance(json.loads(Path(path).read_text(encoding="utf-8")), dict):
-                return False
+            # Imported here: services.insights imports this module.
+            from app.services.insights import build_detection_quality
+
+            build_detection_quality(json.loads(Path(path).read_text(encoding="utf-8")))
     except Exception as exc:
         logger.warning(
             "grocery_file_unreadable", path=path, error=str(exc), error_type=type(exc).__name__
