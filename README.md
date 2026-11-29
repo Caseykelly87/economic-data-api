@@ -194,7 +194,7 @@ The counters live in the default `prometheus_client` registry, which is per proc
 
 This is a read-only demo service over synthetic data. There is no authentication and no rate limiting; `CORS_ORIGINS` defaults to `*`; `/metrics` and `/docs` are public. The abuse controls are the page cap (200 rows), the offset cap (100000) and the request-id validation. The macro side uses SQLAlchemy bound parameters throughout. A deployment exposed to the internet should restrict `CORS_ORIGINS` and keep `/metrics` behind a proxy or private network.
 
-Known ceilings: `/series/{series_id}` and `/metrics/*` return the full history in one response, and `/series/{series_id}` filters dates in Python because `raw.fact_economic_observations.date` is stored as text upstream. Clients that need a whole grocery dataset have to page through it 200 rows at a time.
+Known ceilings: `/series/{series_id}` and `/metrics/*` return the full history in one response, and `/series/{series_id}` filters dates in Python because `raw.fact_economic_observations.date` is stored as text upstream. Clients that need a whole grocery dataset have to page through it 200 rows at a time. The test suite uses Starlette's TestClient over httpx, which Starlette 1.10 marks deprecated in favour of `httpx2`; the next Starlette upgrade will need that switch.
 
 ---
 
