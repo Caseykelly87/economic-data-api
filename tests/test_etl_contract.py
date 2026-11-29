@@ -54,7 +54,9 @@ CANONICAL_FILES = {spec.setting: spec.filename for spec in GROCERY_FILES.values(
 # data/processed/canonical/ output at commit 316dc8c (two-year window,
 # 2024-01-01 to 2025-12-31). They are computed on the ETL side and pinned
 # here, so the test compares against an independent value rather than a
-# re-hash of the same bytes.
+# re-hash of the same bytes. detection_quality.json comes from the ETL
+# branch feature/warehouse-models-and-holdout-evaluation, which adds the
+# holdout evaluation; the four parquet files are unchanged by it.
 EXPECTED_FIXTURE_SHA256 = {
     "store_daily_metrics.parquet":
         "3b0f6c16796ed3b66f6922b3982c73be8a1a7744a60e36cef8626630daf4e41e",
@@ -65,7 +67,7 @@ EXPECTED_FIXTURE_SHA256 = {
     "anomaly_flags.parquet":
         "9df0edb00f1bf94ab886b4d282ec6dec3d1ce7107c72e610ac718fe18b080c60",
     "detection_quality.json":
-        "6f308ec2829dc26b4b5eb2e392c2018d49d55923e013513546d2b84cf5c57cd7",
+        "3e8de873aff3b1f7ee020b315195c5cd1ccf4c9f8afd495feefe9d347fc364f3",
 }
 
 # Extensions Git's autocrlf treats as text and normalizes to LF in the
