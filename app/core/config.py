@@ -27,7 +27,7 @@ GROCERY_FILES: dict[str, GroceryFile] = {
 
 class Settings(BaseSettings):
     # extra="ignore": a .env file may hold variables for other tools
-    # (LOG_FORMAT, PORT, WORKERS) without failing validation.
+    # (PORT, WORKERS) without failing validation.
     model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
 
     # Macro database (optional). The grocery endpoints never touch it, so
@@ -46,6 +46,8 @@ class Settings(BaseSettings):
     API_TITLE: str = "Economic Data API"
     API_VERSION: str = "1.0.0"
     LOG_LEVEL: str = "INFO"
+    # "json" or "console"; unset means console on a terminal, JSON otherwise.
+    LOG_FORMAT: str | None = None
     # Comma-separated list of allowed origins, or "*" for any (development only).
     # Production example: "https://app.example.com,https://admin.example.com"
     CORS_ORIGINS: str = "*"

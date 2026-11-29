@@ -94,3 +94,16 @@ class TestConfigureLogging:
             payload = json.loads(buf.getvalue().strip().split("\n")[-1])
             assert payload["event"] == "named_logger_test"
             assert payload["logger"] == "uvicorn.error"
+
+    def test_format_argument_overrides_auto_detection(self):
+        """A non-terminal stdout defaults to JSON; an explicit console
+        format must win, as it does when LOG_FORMAT comes from .env."""
+        with patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("LOG_FORMAT", None)
+            buf = io.StringIO()
+            with redirect_stdout(buf):
+                configure_logging(level="INFO", fmt="console")
+                structlog.get_logger("test").info("console_event")
+            line = buf.getvalue().strip().split("\n")[-1]
+            assert "console_event" in line
+            assert not line.startswith("{")

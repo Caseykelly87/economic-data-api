@@ -31,7 +31,7 @@ from app.db.session import get_optional_db
 from app.services.grocery import probe_files as probe_grocery_files
 
 # Configure logging before the app object is used by anything else.
-configure_logging(settings.LOG_LEVEL)
+configure_logging(settings.LOG_LEVEL, settings.LOG_FORMAT)
 
 logger = structlog.get_logger(__name__)
 request_logger = structlog.get_logger("api.requests")
