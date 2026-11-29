@@ -347,3 +347,115 @@ def test_openapi_says_which_fields_cover_only_the_scored_rules(client):
     ]["properties"]
     for field in ("global", "false_positive_rate", "false_positives", "negative_universe"):
         assert "scored rules only" in props[field]["description"], field
+
+
+# --- holdout evaluation and the scope fields that describe it ----------------
+
+def _fake_holdout() -> dict:
+    """A holdout block shaped like the ETL's, with values different from
+    the top-level figures so a test can tell which block it is reading."""
+    raw = _fake_raw()
+    block = {key: raw[key] for key in (
+        "global", "by_anomaly_type", "false_positive_rate", "false_positives",
+        "negative_universe", "flag_rate", "total_flags", "total_metric_rows",
+        "scored_rules", "unscored_rules", "unlabelled_outlier_store_days",
+    )}
+    block["seed"] = 43
+    block["window"] = {"start": "2024-01-01", "end": "2025-12-31"}
+    block["thresholds_refit"] = False
+    block["global"] = {"injected_pairs": 50, "matched_pairs": 49, "recall": 0.98}
+    return block
+
+
+def test_bundled_report_serves_the_holdout_block(client):
+    """Values read off the bundled report: the holdout seed is 43, the
+    thresholds were not refit, and 313 of 313 injected store-days were found."""
+    holdout = client.get("/insights/detection-quality").json()["holdout"]
+    assert holdout["seed"] == 43
+    assert holdout["window"] == {"start": "2024-01-01", "end": "2025-12-31"}
+    assert holdout["thresholds_refit"] is False
+    assert holdout["global"] == {"injected_pairs": 313, "matched_pairs": 313, "recall": 1.0}
+    assert holdout["false_positives"] == 0
+    assert holdout["negative_universe"] == 5535
+    assert holdout["total_flags"] == 490
+    assert holdout["unlabelled_outlier_store_days"] == 61
+    assert sorted(holdout["scored_rules"]) == SCORED
+    assert sorted(holdout["unscored_rules"]) == sorted(UNSCORED)
+    assert holdout["by_anomaly_type"]["margin_outlier"]["injected"] == 60
+
+
+def test_holdout_field_names_are_the_ones_the_etl_writes(client):
+    body = client.get("/insights/detection-quality").json()
+    assert sorted(body["holdout"]) == sorted([
+        "seed", "window", "thresholds_refit", "global", "by_anomaly_type",
+        "false_positive_rate", "false_positives", "negative_universe", "flag_rate",
+        "total_flags", "total_metric_rows", "scored_rules", "unscored_rules",
+        "unlabelled_outlier_store_days",
+    ])
+
+
+def test_scope_serves_the_window_and_the_training_seed(client):
+    scope = client.get("/insights/detection-quality").json()["scope"]
+    assert scope["window"] == {"start": "2024-01-01", "end": "2025-12-31"}
+    assert scope["training_seed"] == 42
+
+
+def test_top_level_figures_are_the_training_seed_and_not_the_holdout(client):
+    body = client.get("/insights/detection-quality").json()
+    assert body["global"]["injected_pairs"] == 297
+    assert body["holdout"]["global"]["injected_pairs"] == 313
+
+
+def test_limits_say_what_the_holdout_does_not_test(client):
+    """The holdout must not read as proof of general accuracy: the ETL's
+    limits text names what it leaves untested, and it is served whole."""
+    limits = client.get("/insights/detection-quality").json()["scope"]["limits"]
+    assert "does not test other anomaly types, rates or magnitude ranges" in limits
+    assert "not an estimate of accuracy on real data" in limits
+
+
+def test_report_without_a_holdout_is_still_served(client):
+    raw = _fake_raw()
+    with patch(f"{DQ_SVC}._load_detection_quality_cached", return_value=raw):
+        resp = client.get("/insights/detection-quality")
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["holdout"] is None
+    assert body["scope"]["window"] is None
+    assert body["scope"]["training_seed"] is None
+    assert body["contract"]["passes"] is True
+
+
+def test_report_with_a_holdout_is_served_and_the_verdict_ignores_it(client):
+    """The verdict is computed from the top-level scored-rule figures only,
+    so a holdout with poor recall does not change it."""
+    raw = _fake_raw()
+    raw["holdout"] = _fake_holdout()
+    raw["holdout"]["global"] = {"injected_pairs": 100, "matched_pairs": 1, "recall": 0.01}
+    raw["scope"]["window"] = {"start": "2024-01-01", "end": "2024-12-31"}
+    raw["scope"]["training_seed"] = 7
+    with patch(f"{DQ_SVC}._load_detection_quality_cached", return_value=raw):
+        body = client.get("/insights/detection-quality").json()
+    assert body["holdout"]["seed"] == 43
+    assert body["holdout"]["global"]["recall"] == 0.01
+    assert body["scope"]["training_seed"] == 7
+    assert body["contract"]["passes"] is True
+
+
+def test_holdout_that_does_not_fit_the_model_is_rejected(client):
+    raw = _fake_raw()
+    raw["holdout"] = _fake_holdout()
+    del raw["holdout"]["scored_rules"]
+    with patch(f"{DQ_SVC}._load_detection_quality_cached", return_value=raw):
+        with TestClient(app, raise_server_exceptions=False) as safe_client:
+            resp = safe_client.get("/insights/detection-quality")
+    assert resp.status_code == 500
+
+
+def test_openapi_says_the_holdout_is_not_a_general_accuracy_estimate(client):
+    schemas = client.get("/openapi.json").json()["components"]["schemas"]
+    description = schemas["DetectionQualityOut"]["properties"]["holdout"]["description"]
+    assert "not an estimate of accuracy on real data" in description
+    assert "holdout" in schemas["DetectionQualityOut"]["properties"]
+    assert "window" in schemas["ScopeOut"]["properties"]
+    assert "training_seed" in schemas["ScopeOut"]["properties"]
