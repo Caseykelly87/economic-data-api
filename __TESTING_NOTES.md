@@ -50,6 +50,7 @@ Two techniques recur in the business-correctness tests:
 **Detection quality**
 
 - `test_insights.py` serves the scored and unscored rule blocks and `scope` as the ETL wrote them, pins values read off the bundled report, and checks that the verdict says it covers only the scored rules (`covers`, `rule_ids`, `description`, reasons prefixed `scored rules:`). A report whose `scope` claims the rates cover other rules is rejected with a 500 rather than served with that wording.
+- The same file pins the `holdout` block (seed 43, 313 of 313 store-days) and the report `window` and `training_seed`, and checks both report shapes: with a `holdout` it is served and the verdict ignores it, without one `holdout`, `scope.window` and `scope.training_seed` are `null` and the report is still served. A holdout that does not fit the model is rejected with a 500.
 
 **Health**
 
