@@ -277,8 +277,8 @@ Scope matters here. Only three rules have injected anomalies to be scored agains
   "false_positive_rate": 0.0,
   "false_positives": 0,
   "negative_universe": 5551,
-  "flag_rate": 0.07643638850889192,
-  "total_flags": 447,
+  "flag_rate": 0.08139534883720931,
+  "total_flags": 476,
   "total_metric_rows": 5848,
   "scored_rules": {
     "department_coverage": {"target_anomaly_types": ["missing_department", "duplicate_row"], "target_store_days": 117, "flagged_store_days": 117, "true_positives": 117, "recall": 1.0, "false_positives": 0, "other_injected_store_days": 0},
@@ -286,20 +286,22 @@ Scope matters here. Only three rules have injected anomalies to be scored agains
     "gross_margin_band": {"target_anomaly_types": ["margin_outlier"], "target_store_days": 69, "flagged_store_days": 67, "true_positives": 67, "recall": 0.9710144927536232, "false_positives": 0, "other_injected_store_days": 0}
   },
   "unscored_rules": {
-    "revenue_band": {"flagged_store_days": 6, "on_clean_store_days": 6, "on_injected_store_days": 0},
+    "revenue_band": {"flagged_store_days": 19, "on_clean_store_days": 12, "on_injected_store_days": 7},
     "labor_pct_band": {"flagged_store_days": 64, "on_clean_store_days": 11, "on_injected_store_days": 53},
     "avg_ticket_band": {"flagged_store_days": 10, "on_clean_store_days": 10, "on_injected_store_days": 0},
-    "transactions_band": {"flagged_store_days": 6, "on_clean_store_days": 6, "on_injected_store_days": 0},
+    "transactions_band": {"flagged_store_days": 22, "on_clean_store_days": 12, "on_injected_store_days": 10},
     "yoy_comp": {"flagged_store_days": 18, "on_clean_store_days": 12, "on_injected_store_days": 6},
     "revenue_zscore_28d": {"flagged_store_days": 19, "on_clean_store_days": 11, "on_injected_store_days": 8}
   },
-  "unlabelled_outlier_store_days": 53,
+  "unlabelled_outlier_store_days": 61,
   "scope": {
     "matching": "store_day",
     "injected_anomaly_types": ["duplicate_row", "integrity_breach", "margin_outlier", "missing_department"],
     "scored_rule_ids": ["department_coverage", "department_reconciliation", "gross_margin_band"],
     "unscored_rule_ids": ["revenue_band", "labor_pct_band", "avg_ticket_band", "transactions_band", "yoy_comp", "revenue_zscore_28d"],
-    "global_and_false_positive_rate_cover": "scored_rules"
+    "global_and_false_positive_rate_cover": "scored_rules",
+    "thresholds_derived_from_this_data": true,
+    "limits": "The thresholds were derived from this same labelled sim data, with the injected store-days excluded, so these figures are a regression check on this sim, not an estimate of accuracy on real data."
   },
   "contract": {
     "covers": "scored_rules",
@@ -312,6 +314,8 @@ Scope matters here. Only three rules have injected anomalies to be scored agains
   }
 }
 ```
+
+`scope.thresholds_derived_from_this_data` is `true` when the band thresholds were set from the same simulated data the report scores, and `scope.limits` is the ETL's own sentence on what the figures can be used for; show it with the numbers. Both are `null` in a report that does not state them, and any further key the ETL adds to `scope` is passed through.
 
 `flag_rate` and `total_flags` count flags from all nine rules. The keys of `by_anomaly_type`, `scored_rules` and `unscored_rules` come from the data; do not hard-code them.
 
