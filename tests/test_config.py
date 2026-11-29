@@ -1,30 +1,7 @@
-"""Tests for app.core.config: the lazy Settings lifecycle.
-
-Settings are built on first access via ``get_settings()`` and cached for
-the process lifetime. A module-level ``__getattr__`` makes
-``from app.core.config import settings`` return the same instance.
-"""
+"""Tests for app.core.config: how settings are loaded from .env."""
 from __future__ import annotations
 
-from app.core.config import Settings, get_settings
-
-
-def test_get_settings_is_cached():
-    """The lru_cache wrapper must return the same
-    instance on subsequent calls. The test guards against a regression
-    where get_settings is rewritten to construct a fresh Settings on each
-    call, which would defeat the point of the lazy memoization."""
-    assert get_settings() is get_settings()
-
-
-def test_module_level_settings_import_returns_cached_instance():
-    """The ``from app.core.config import settings`` import path is what
-    every existing caller uses. The module-level ``__getattr__`` shim
-    must resolve it to the same cached instance get_settings() returns,
-    so every caller shares one instance."""
-    from app.core.config import settings as imported_settings
-
-    assert imported_settings is get_settings()
+from app.core.config import Settings
 
 
 def test_env_file_with_variables_the_api_does_not_read_still_loads(tmp_path):

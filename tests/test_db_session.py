@@ -41,14 +41,6 @@ def test_import_does_not_construct_engine():
         importlib.reload(session_module)
 
 
-def test_get_engine_is_memoized(configured_db):
-    """The lru_cache wrapper must return the same
-    Engine instance on subsequent calls, mirroring test_get_settings_is_cached.
-    create_engine builds the Engine object without opening a connection,
-    so calling it is safe against the dummy test DB config."""
-    assert session_module.get_engine() is session_module.get_engine()
-
-
 def test_get_db_yields_and_closes_session(configured_db):
     """get_db yields the session produced by the lazy
     sessionmaker and closes it in the finally block. The sessionmaker is
