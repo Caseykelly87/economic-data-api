@@ -19,7 +19,7 @@ REQUIRED_ITEM_FIELDS = (
 def _row(**kwargs) -> StoreDimensionOut:
     defaults = dict(
         store_id=1,
-        store_name="Knot Shore Kirkwood",
+        store_name="Knot Shore - Kirkwood",
         address="123 Main St",
         city="Kirkwood",
         zip="63122",
@@ -56,24 +56,6 @@ def test_dim_stores_item_shape(client):
     item = resp.json()[0]
     for field in REQUIRED_ITEM_FIELDS:
         assert field in item, f"missing item field: {field}"
-
-
-def test_dim_stores_zip_is_string(client):
-    """zip must be a string in the json response, not an integer."""
-    with patch(f"{SVC}.get_dim_stores", return_value=[_row(zip="63122")]):
-        resp = client.get("/dim-stores")
-    item = resp.json()[0]
-    assert isinstance(item["zip"], str)
-    assert item["zip"] == "63122"
-
-
-def test_dim_stores_county_fips_is_string(client):
-    """county_fips must be a string in the json response, not an integer."""
-    with patch(f"{SVC}.get_dim_stores", return_value=[_row(county_fips="29189")]):
-        resp = client.get("/dim-stores")
-    item = resp.json()[0]
-    assert isinstance(item["county_fips"], str)
-    assert item["county_fips"] == "29189"
 
 
 def test_dim_stores_open_date_is_iso_string(client):

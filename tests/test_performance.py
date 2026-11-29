@@ -29,7 +29,7 @@ STORE_METRICS_TOTAL = 5848
 
 
 def test_concurrent_reads_all_succeed_within_bound(client):
-    """Business-correctness-adjacent: 100 concurrent /store-metrics reads
+    """100 concurrent /store-metrics reads
     must all return 200 and the batch must finish well inside a generous
     wall-clock bound. The invariant (every request 200, none dropped or
     deadlocked) is the real assertion; the 30s bound is a coarse guard
@@ -52,7 +52,7 @@ def test_concurrent_reads_all_succeed_within_bound(client):
 
 
 def test_largest_payload_returns_full_page_within_bound(client):
-    """Business-correctness-adjacent: requesting the pagination cap
+    """Requesting the pagination cap
     (limit=200) returns exactly 200 items and the full total, exercising
     the largest response the API can emit in one page. The 10s bound on a
     single request has wide headroom (the read is milliseconds locally);
@@ -70,7 +70,7 @@ def test_largest_payload_returns_full_page_within_bound(client):
 
 
 def test_repeated_reads_hit_cache_single_disk_read(client):
-    """Business-correctness: the lru_cache on the parquet loaders means
+    """The lru_cache on the parquet loaders means
     repeated requests to a cached endpoint read the file from disk once,
     not once per request. Asserting pd.read_parquet is called exactly once
     across 20 sequential /store-metrics requests ties directly to the

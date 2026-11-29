@@ -22,9 +22,6 @@ def reset_structlog():
 
 
 class TestConfigureLogging:
-    def test_default_invocation_runs_without_error(self):
-        configure_logging()
-
     def test_explicit_level_arg_takes_precedence(self):
         # Function arg overrides env var
         with patch.dict(os.environ, {"LOG_LEVEL": "debug"}, clear=False):
@@ -83,3 +80,30 @@ class TestConfigureLogging:
             assert payload["duration_ms"] == 12.4
             assert payload["row_count"] == 42
             assert payload["level"] == "info"
+
+    def test_stdlib_log_lines_name_their_logger(self):
+        """Lines from library loggers (uvicorn, sqlalchemy) are only
+        traceable to their source through the logger field."""
+        import logging as stdlib_logging
+
+        with patch.dict(os.environ, {"LOG_FORMAT": "json"}, clear=False):
+            buf = io.StringIO()
+            with redirect_stdout(buf):
+                configure_logging()
+                stdlib_logging.getLogger("uvicorn.error").warning("named_logger_test")
+            payload = json.loads(buf.getvalue().strip().split("\n")[-1])
+            assert payload["event"] == "named_logger_test"
+            assert payload["logger"] == "uvicorn.error"
+
+    def test_format_argument_overrides_auto_detection(self):
+        """A non-terminal stdout defaults to JSON; an explicit console
+        format must win, as it does when LOG_FORMAT comes from .env."""
+        with patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("LOG_FORMAT", None)
+            buf = io.StringIO()
+            with redirect_stdout(buf):
+                configure_logging(level="INFO", fmt="console")
+                structlog.get_logger("test").info("console_event")
+            line = buf.getvalue().strip().split("\n")[-1]
+            assert "console_event" in line
+            assert not line.startswith("{")

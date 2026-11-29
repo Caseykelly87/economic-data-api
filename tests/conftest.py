@@ -1,21 +1,10 @@
-import os
+from unittest.mock import MagicMock
 
-# Provide dummy DB config so Settings() doesn't fail during import in test environments.
-for _var, _val in [
-    ("DB_HOST", "localhost"),
-    ("DB_NAME", "test"),
-    ("DB_USER", "test"),
-    ("DB_PASSWORD", "test"),
-]:
-    os.environ.setdefault(_var, _val)
+import pytest
+from fastapi.testclient import TestClient
 
-from unittest.mock import MagicMock  # noqa: E402
-
-import pytest  # noqa: E402
-from fastapi.testclient import TestClient  # noqa: E402
-
-from app.db.session import get_db  # noqa: E402
-from app.main import app  # noqa: E402
+from app.db.session import get_db, get_optional_db
+from app.main import app
 
 
 @pytest.fixture
@@ -25,8 +14,10 @@ def mock_db():
 
 @pytest.fixture
 def client(mock_db):
-    """TestClient with DB dependency overridden by a controllable MagicMock session."""
+    """TestClient with both DB dependencies overridden by a controllable
+    MagicMock session, so macro routes and /health never open a connection."""
     app.dependency_overrides[get_db] = lambda: mock_db
+    app.dependency_overrides[get_optional_db] = lambda: mock_db
     with TestClient(app) as c:
         yield c
     app.dependency_overrides.clear()

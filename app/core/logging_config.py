@@ -10,7 +10,9 @@ Output format
 -------------
 - Auto-detect: console (colored, human-friendly) when stdout is a tty,
   json (single-line, machine-parseable) otherwise.
-- Override: set LOG_FORMAT=json or LOG_FORMAT=console.
+- Override: pass fmt="json" or fmt="console" (the app passes the
+  LOG_FORMAT setting, which can come from the environment or .env), or
+  set the LOG_FORMAT environment variable.
 
 Log level
 ---------
@@ -53,30 +55,35 @@ def _resolve_level(level_arg: str | None) -> int:
     return mapping.get(raw.lower(), logging.INFO)
 
 
-def _resolve_format() -> str:
-    raw = os.environ.get("LOG_FORMAT", "").lower()
+def _resolve_format(fmt_arg: str | None) -> str:
+    """Resolution order: arg > env > auto-detect."""
+    raw = (fmt_arg if fmt_arg is not None else os.environ.get("LOG_FORMAT", "")).lower()
     if raw in ("json", "console"):
         return raw
     return "console" if sys.stdout.isatty() else "json"
 
 
 def _add_logger_name_safe(logger, method_name, event_dict):
-    """Tolerant of loggers without a .name attribute (e.g. PrintLogger)."""
-    name = getattr(logger, "name", None)
-    if name is not None:
+    """Add a "logger" field for lines from stdlib loggers (uvicorn,
+    sqlalchemy, httpx). Lines from structlog loggers have no name to
+    add, because PrintLogger does not keep one."""
+    record = event_dict.get("_record")
+    name = getattr(record, "name", None) or getattr(logger, "name", None)
+    if name:
         event_dict["logger"] = name
     return event_dict
 
 
-def configure_logging(level: str | None = "INFO") -> None:
+def configure_logging(level: str | None = "INFO", fmt: str | None = None) -> None:
     """
     Configure structlog and the stdlib logging bridge.
 
     Args:
         level: One of DEBUG, INFO, WARNING, ERROR, CRITICAL (case-insensitive).
                If None, the LOG_LEVEL env var is consulted, falling back to
-               INFO. The default of "INFO" preserves the original signature
-               so existing callers work unchanged.
+               INFO.
+        fmt: "json" or "console". If None, the LOG_FORMAT env var is
+             consulted; unset or any other value auto-detects.
 
     Idempotent - calling twice is safe.
     """
@@ -88,7 +95,7 @@ def configure_logging(level: str | None = "INFO") -> None:
         pass
 
     numeric_level = _resolve_level(level)
-    output_format = _resolve_format()
+    output_format = _resolve_format(fmt)
 
     timestamper = structlog.processors.TimeStamper(fmt="iso", utc=True)
 

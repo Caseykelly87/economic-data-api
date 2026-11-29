@@ -1,665 +1,410 @@
-# Frontend Integration Guide — Economic Data API
+# Frontend Integration Guide: Economic Data API
 
-This document is the complete contract between the Economic Data API and any
-frontend consuming it. Read this before writing a single line of UI code.
+The contract between this API and any client. Field names, types and status codes here are what the code returns; the running service also publishes them at `/openapi.json`, `/docs` and `/redoc`.
 
----
-
-## 1. Connecting to the API
-
-### Base URL
-
-```
-Development:  http://localhost:8000
-Staging/Prod: set by deployment — store in an env var, never hardcode
-```
-
-Every endpoint path in this document is relative to the base URL.
-
-### CORS
-
-CORS is enabled on the API. During development the server allows all origins
-(`*`). In staging and production the operator sets `CORS_ORIGINS` to a
-comma-separated list of allowed frontend origins. If your frontend origin is
-blocked, the API operator needs to add it to that env var — no frontend code
-change required.
-
-### HTTP method
-
-Every endpoint is `GET`. The API is strictly read-only.
-
-### Headers
-
-No authentication headers are required at this time. No API key, no token.
-This will be documented here if that changes.
-
-```
-Accept: application/json   ← optional, already the default
-```
-
-### Confirming connectivity
-
-Before rendering anything, call `/health`. The top-level `status` is the
-signal to switch on: `healthy` or `degraded` means the grocery data the
-dashboard depends on is being served; `unhealthy` (HTTP `503`) means it is
-not — show an appropriate error state.
-
-```
-GET /health
-```
-
-```json
-{
-  "status": "healthy",
-  "version": "1.0.0",
-  "grocery_pipeline": { "status": "healthy", "mode": "offline", "canonical_path": "app/fixtures" },
-  "macro_pipeline": { "status": "healthy" }
-}
-```
-
-```json
-{
-  "status": "degraded",
-  "version": "1.0.0",
-  "grocery_pipeline": { "status": "healthy", "mode": "online", "canonical_path": "/data/canonical" },
-  "macro_pipeline": { "status": "unavailable", "reason": "database unreachable" }
-}
-```
-
-| Field | Values |
-|---|---|
-| `status` | `"healthy"`, `"degraded"`, or `"unhealthy"` |
-| `grocery_pipeline.status` | `"healthy"` or `"unavailable"` |
-| `grocery_pipeline.mode` | `"online"` or `"offline"` — see [section 8](#8-demo-mode) |
-| `macro_pipeline.status` | `"healthy"` or `"unavailable"` |
-| HTTP status | `200` (healthy or degraded) or `503` (unhealthy) |
-
-The grocery and macro pipelines fail independently. `degraded` means the macro database is unreachable but the grocery endpoints (`/store-metrics`, `/anomalies`, `/dashboard-summary`, `/department-metrics`, `/dim-stores`) — which read from parquet rather than the database — still serve correctly. Treat `macro_pipeline.status` as the gate for series/metrics/insights endpoints, and treat `grocery_pipeline.mode` as the gate for trusting grocery responses against live ETL output.
+Grocery examples below were produced against the bundled fixtures in `app/fixtures/`. Macro examples use the rows seeded in `tests/test_economic_service.py`, because there is no bundled macro data.
 
 ---
 
-## 2. Data Conventions
+## 1. Connecting
 
-These apply to every endpoint. Build your data layer around them once.
+- Base URL: `http://localhost:8000` in development; set by the deployment elsewhere. Keep it in configuration.
+- Every endpoint is `GET`. There is no authentication.
+- CORS: `CORS_ORIGINS` on the server lists allowed origins (`*` by default). A blocked origin is fixed on the server, not in the client.
+- `X-Request-ID`: send a lowercase canonical UUID (for example from `crypto.randomUUID()`) and the API uses it for its log lines and echoes it back. Any other value is replaced with a new UUID. Every response carries the header, including 500s.
+
+## 2. Data conventions
 
 | Convention | Detail |
 |---|---|
-| Dates | ISO 8601 strings: `"2024-01-01"` — always `YYYY-MM-DD` |
-| Numbers | JSON `number` (float). Never a string. May be `null` if the source reported no value for that period. |
-| Nulls | Any `value`, `latest_value`, or `latest_date` field can be `null`. Always guard against this before rendering. |
-| Sources | Currently `"FRED"` (Federal Reserve) and `"BLS"` (Bureau of Labor Statistics). **More sources will be added** — treat `source` as an opaque label, not an enum. |
-| Series IDs | Opaque strings (e.g. `"CPIAUCSL"`, `"GDPC1"`). Use them as keys/identifiers. |
-| Series names | Human-readable slugs (e.g. `"CPI_URBAN"`, `"GDP_REAL"`). These are ETL-generated labels, not end-user display strings — you may want to map them to friendlier labels in the UI. |
+| Dates | `YYYY-MM-DD` strings. |
+| Numbers | JSON numbers, never strings. |
+| Nulls | `avg_basket_size`, `labor_cost_pct`, `average_labor_cost_pct`, `source`, `latest_date`, `latest_value` and observation `value` can be `null`. |
+| Identifiers | `zip` and `county_fips` are 5-character zero-padded strings. `series_id` is an opaque string. |
+| `source` (macro) | A label such as `FRED` or `BLS`. Treat it as open-ended. |
+| Pagination | `limit` 1 to 200 (default 50), `offset` 0 to 100000 (default 0). Responses are `{total, limit, offset, items}`; `total` counts rows after filters. There are no next or previous links: `has_next = offset + limit < total`. Every paginated endpoint has a fixed sort order, so walking the pages returns each row once. |
 
----
+## 3. Errors
 
-## 3. Error Responses
+| Code | Body | When |
+|---|---|---|
+| `400` | `{"detail": "start_date must be on or before end_date."}` | `start_date` after `end_date` on any endpoint that takes both |
+| `404` | `{"detail": "Series 'XYZ' not found."}` | `/series/{series_id}` with an unknown id |
+| `422` | `{"detail": [{"type", "loc", "msg", "input", "ctx"?}]}` | A parameter fails validation |
+| `500` | `{"detail": "An internal server error occurred."}` | Unhandled error; no details are sent |
+| `503` | `{"detail": "<reason>"}` | A dependency is missing; see below |
 
-All errors return JSON. Build one central error handler for these shapes.
-
-### Validation error — `422`
-
-Triggered when a query parameter has the wrong type or fails a constraint
-(e.g. `limit=0`, `start_date=not-a-date`).
+A `422` example, for `/store-metrics?store_id=9`:
 
 ```json
 {
   "detail": [
     {
-      "type": "greater_than",
-      "loc": ["query", "limit"],
-      "msg": "Input should be greater than 0",
-      "input": "0"
+      "type": "less_than_equal",
+      "loc": ["query", "store_id"],
+      "msg": "Input should be less than or equal to 8",
+      "input": "9",
+      "ctx": {"le": 8}
     }
   ]
 }
 ```
 
-`detail` is always an array. Each item has `loc` (where the error is) and
-`msg` (human-readable reason).
+`503` reasons:
 
-### Not found — `404`
+- Macro endpoints with no database configured: `"Macro database is not configured: set DB_HOST, DB_NAME, DB_USER."` (the list names only the missing variables).
+- Grocery endpoints whose file does not exist: `"Grocery data file store_daily_metrics is not available."`
+- `/health` when any grocery file cannot be read (see section 4.1).
 
-```json
-{ "detail": "Series 'NONEXISTENT' not found." }
-```
-
-`detail` is a string.
-
-### Server error — `500`
-
-```json
-{ "detail": "An internal server error occurred." }
-```
-
-The API never leaks stack traces to the client.
-
-### Service unhealthy — `503`
-
-Returned by `/health` when the grocery pipeline cannot serve data. A macro
-database outage does not produce a `503` — `/health` reports that as
-`degraded` with HTTP `200`. The series, metrics, and insights endpoints
-return `500` if the database goes down mid-request.
+A macro database that is configured but down makes the macro endpoints answer `500`.
 
 ---
 
 ## 4. Endpoints
 
-### 4.1 `GET /series` — List all series
-
-Returns a paginated list of every available economic series.
-
-**Query parameters**
-
-| Param | Type | Default | Constraints | Description |
-|---|---|---|---|---|
-| `limit` | integer | `50` | 1–200 | Items per page |
-| `offset` | integer | `0` | ≥ 0 | Items to skip |
-
-**Response `200`**
+### 4.1 `GET /health`
 
 ```json
 {
-  "total": 120,
-  "limit": 50,
-  "offset": 0,
-  "items": [
-    {
-      "series_id": "CPIAUCSL",
-      "series_name": "CPI_URBAN",
-      "source": "BLS"
-    },
-    {
-      "series_id": "GDPC1",
-      "series_name": "GDP_REAL",
-      "source": "FRED"
+  "status": "healthy",
+  "version": "1.0.0",
+  "grocery_pipeline": {
+    "status": "healthy",
+    "mode": "fixture",
+    "files": {
+      "store_daily_metrics": {"source": "fixture", "readable": true},
+      "department_daily_metrics": {"source": "fixture", "readable": true},
+      "anomaly_flags": {"source": "fixture", "readable": true},
+      "dim_stores": {"source": "fixture", "readable": true},
+      "detection_quality": {"source": "fixture", "readable": true}
     }
-  ]
+  },
+  "macro_pipeline": {
+    "status": "not_configured",
+    "reason": "Macro database is not configured: set DB_HOST, DB_NAME, DB_USER."
+  }
 }
 ```
 
-**Pagination logic**
-
-```
-total_pages = ceil(total / limit)
-has_next    = offset + limit < total
-next_offset = offset + limit
-```
-
-The API does not return next/prev links — compute them from `total`, `limit`,
-and `offset`.
-
----
-
-### 4.2 `GET /series/{series_id}` — Single series with observations
-
-Full observation history for one series. Use `start_date`/`end_date` to
-limit the data returned — without filters this returns every observation
-ever recorded, which may be hundreds of rows.
-
-**Path parameters**
-
-| Param | Description |
+| Field | Values |
 |---|---|
-| `series_id` | Exact series identifier from the `/series` list |
+| `status` | `healthy`, `degraded` (macro `unavailable`, grocery fine) or `unhealthy` (grocery unavailable) |
+| HTTP status | `200` for `healthy` and `degraded`, `503` for `unhealthy` |
+| `grocery_pipeline.status` | `healthy` when all five files are readable, else `unavailable` |
+| `grocery_pipeline.mode` | `live` (every file from its configured live path), `fixture` (every file from the bundled copies) or `mixed` |
+| `grocery_pipeline.files.<name>.source` | `live` or `fixture`: where that file is actually read from |
+| `grocery_pipeline.files.<name>.readable` | `true` if the file exists and parses |
+| `macro_pipeline.status` | `healthy`, `unavailable` (with `reason: "database unreachable"`) or `not_configured` (with a `reason` naming the missing settings) |
 
-**Query parameters**
+The payload never contains filesystem paths. The data shapes of the other endpoints are the same in every mode, so a client has nothing to switch on; `mode` is there for operators checking a deployment.
 
-| Param | Type | Description |
-|---|---|---|
-| `start_date` | `YYYY-MM-DD` | Include observations on or after this date |
-| `end_date` | `YYYY-MM-DD` | Include observations on or before this date |
+### 4.2 `GET /store-metrics`
 
-**Response `200`**
-
-```json
-{
-  "series_id": "CPIAUCSL",
-  "series_name": "CPI_URBAN",
-  "source": "BLS",
-  "observations": [
-    { "observation_date": "2024-01-01", "value": 310.326 },
-    { "observation_date": "2024-02-01", "value": 311.054 }
-  ]
-}
-```
-
-Observations are ordered chronologically (oldest first).
-
-**Response `404`**
-
-```json
-{ "detail": "Series 'XYZ' not found." }
-```
-
----
-
-### 4.3 `GET /metrics/inflation` — Inflation series
-
-Returns all inflation-related series. Each item includes the complete
-observation history and a pre-computed `latest_date` / `latest_value` for
-quick summary display without iterating observations.
-
-**Query parameters** (all optional)
+Store-day rows from `store_daily_metrics`, sorted by `date`, then `store_id`.
 
 | Param | Type | Description |
 |---|---|---|
-| `start_date` | `YYYY-MM-DD` | Filter observations on or after this date |
-| `end_date` | `YYYY-MM-DD` | Filter observations on or before this date |
-| `series_id` | string | Return only this series |
+| `start_date`, `end_date` | date | Inclusive bounds |
+| `store_id` | int 1-8 | One store |
+| `limit`, `offset` | int | Pagination |
 
-**Response `200`**
-
-```json
-[
-  {
-    "series_id": "APU000074714",
-    "series_name": "GAS_PRICE",
-    "source": "BLS",
-    "latest_date": "2026-02-01",
-    "latest_value": 3.21,
-    "observations": [
-      { "observation_date": "2021-01-01", "value": 2.326 },
-      { "observation_date": "2021-02-01", "value": 2.411 }
-    ]
-  }
-]
-```
-
-`latest_date` and `latest_value` are derived from the observations array —
-they always reflect the most recent observation in the (possibly filtered)
-result. If `start_date`/`end_date` are used, `latest_date` reflects the
-latest within that window, not the latest ever recorded.
-
----
-
-### 4.4 `GET /metrics/unemployment` — Labor market series
-
-Covers unemployment, wages, and employment indicators.
-Same query parameters and response shape as `/metrics/inflation`.
-
-```json
-[
-  {
-    "series_id": "CES0500000003",
-    "series_name": "AVG_WAGES",
-    "source": "BLS",
-    "latest_date": "2026-02-01",
-    "latest_value": 37.32,
-    "observations": [
-      { "observation_date": "2021-01-01", "value": 29.93 }
-    ]
-  }
-]
-```
-
----
-
-### 4.5 `GET /metrics/gdp` — GDP series
-
-GDP and related output measures.
-Same query parameters and response shape as `/metrics/inflation`.
-
-```json
-[
-  {
-    "series_id": "GDPC1",
-    "series_name": "GDP_REAL",
-    "source": "FRED",
-    "latest_date": "2025-10-01",
-    "latest_value": 24065.955,
-    "observations": [
-      { "observation_date": "2025-10-01", "value": 24065.955 }
-    ]
-  }
-]
-```
-
----
-
-### 4.6 `GET /insights/summary` — Key indicators snapshot
-
-Pre-aggregated latest value for every tracked series across all categories.
-No query parameters. Ideal for a dashboard overview — one request, one
-response, no pagination needed.
-
-**Response `200`**
+`/store-metrics?store_id=1&start_date=2025-07-01&end_date=2025-07-31&limit=1`:
 
 ```json
 {
-  "indicators": [
-    {
-      "series_id": "CES0500000003",
-      "series_name": "AVG_WAGES",
-      "source": "BLS",
-      "latest_date": "2026-02-01",
-      "latest_value": 37.32
-    },
-    {
-      "series_id": "GDPC1",
-      "series_name": "GDP_REAL",
-      "source": "FRED",
-      "latest_date": "2025-10-01",
-      "latest_value": 24065.955
-    }
-  ]
-}
-```
-
-The `indicators` array may contain any number of entries and will grow as new
-series are added to the pipeline. Do not hardcode the number of indicators or
-assume a fixed order.
-
----
-
-### 4.7 `GET /store-metrics` — Paginated store-day metrics
-
-Rows from `store_daily_metrics` (one row per store per day) with date and store filters and pagination.
-
-**Query parameters** (all optional)
-
-| Param | Type | Default | Constraints | Description |
-|---|---|---|---|---|
-| `start_date` | `YYYY-MM-DD` | — | — | Include rows on or after this date (inclusive) |
-| `end_date` | `YYYY-MM-DD` | — | — | Include rows on or before this date (inclusive) |
-| `store_id` | integer | — | 1–8 | Filter to a single store |
-| `limit` | integer | `50` | 1–200 | Items per page |
-| `offset` | integer | `0` | ≥ 0 | Items to skip |
-
-**Response `200`**
-
-```json
-{
-  "total": 1464,
-  "limit": 50,
+  "total": 31,
+  "limit": 1,
   "offset": 0,
   "items": [
     {
-      "date": "2026-01-15",
-      "store_id": 2,
-      "total_sales": 121345.67,
-      "transaction_count": 3198,
-      "avg_basket_size": 37.94,
-      "labor_cost_pct": 0.108
+      "date": "2025-07-01",
+      "store_id": 1,
+      "total_sales": 92857.55,
+      "transaction_count": 2423,
+      "avg_basket_size": 38.32338010730499,
+      "labor_cost_pct": 0.1107
     }
   ]
 }
 ```
 
-`avg_basket_size` and `labor_cost_pct` may be `null` if the source row had no value.
+### 4.3 `GET /department-metrics`
 
----
-
-### 4.8 `GET /anomalies` — Paginated anomaly flags
-
-Rows from `anomaly_flags` (one row per detected exception) with date, store, severity, and rule filters.
-
-**Query parameters** (all optional)
-
-| Param | Type | Default | Constraints | Description |
-|---|---|---|---|---|
-| `start_date` | `YYYY-MM-DD` | — | — | Include rows on or after this date |
-| `end_date` | `YYYY-MM-DD` | — | — | Include rows on or before this date |
-| `store_id` | integer | — | 1–8 | Filter to a single store |
-| `severity_level` | string | — | `info` / `warning` / `critical` | Filter to a severity level. Unknown values return 422. |
-| `rule_id` | string | — | `revenue_band` / `labor_pct_band` / `avg_ticket_band` / `transactions_band` / `yoy_comp` / `revenue_zscore_28d` / `department_coverage` / `gross_margin_band` / `department_reconciliation` | Filter to a detection rule. Unknown values return 422. |
-| `limit` | integer | `50` | 1–200 | Items per page |
-| `offset` | integer | `0` | ≥ 0 | Items to skip |
-
-**Response `200`**
-
-```json
-{
-  "total": 45,
-  "limit": 50,
-  "offset": 0,
-  "items": [
-    {
-      "date": "2026-01-15",
-      "store_id": 2,
-      "rule_id": "revenue_band",
-      "actual_value": 145000.0,
-      "expected_low": 78000.0,
-      "expected_high": 125000.0,
-      "distance_from_band": 20000.0,
-      "severity_score": 0.87,
-      "severity_level": "info"
-    }
-  ]
-}
-```
-
-`severity_score` is a unitless ratio of how far the actual value sits beyond the expected band, expressed in band-widths. Use `severity_level` for display bucketing rather than thresholding `severity_score` yourself — the bucket boundaries may shift in future detection releases.
-
-`revenue_zscore_28d` is a drift detector rather than a band check: it flags a store-day where the day's revenue sits at least 2.5 standard deviations from a 28-day rolling mean of that store's recent revenue. Severity is bucketed by absolute z: `info` from 2.5 to 3, `warning` from 3 to 4, `critical` above 4. The first 14 days of each store's series are skipped silently for lack of history, the same cold-start handling `yoy_comp` uses for dates without a T-365 row.
-
----
-
-### 4.9 `GET /dashboard-summary` — Composed KPI overview
-
-Single request that returns aggregated totals, top stores by revenue, exception counts by severity, and a daily sales trend over a required date window. Designed for the portal's overview page so it renders with one round-trip.
-
-**Query parameters** (both required)
+Store-day-department rows from `department_daily_metrics`, sorted by `date`, `store_id`, `department_id`.
 
 | Param | Type | Description |
 |---|---|---|
-| `start_date` | `YYYY-MM-DD` | Start of the summary window (inclusive) |
-| `end_date` | `YYYY-MM-DD` | End of the summary window (inclusive) |
+| `start_date`, `end_date` | date | Inclusive bounds |
+| `store_id` | int 1-8 | One store |
+| `department_id` | int 1-10 | One department |
+| `limit`, `offset` | int | Pagination |
 
-**Responses**
-
-| Status | Condition |
-|---|---|
-| `200` | Summary returned |
-| `400` | `start_date` is after `end_date` (clear `detail` message) |
-| `422` | Either date is missing or malformed |
-
-**Response `200`**
-
-```json
-{
-  "start_date": "2026-01-01",
-  "end_date": "2026-01-31",
-  "total_sales": 18546721.42,
-  "total_transactions": 487234,
-  "average_labor_cost_pct": 0.1124,
-  "top_stores_by_revenue": [
-    { "store_id": 2, "total_sales": 3320145.10 },
-    { "store_id": 1, "total_sales": 2890432.55 },
-    { "store_id": 3, "total_sales": 2410988.30 },
-    { "store_id": 4, "total_sales": 1985441.05 },
-    { "store_id": 6, "total_sales": 1820772.18 }
-  ],
-  "exception_count_by_severity": [
-    { "severity_level": "info",     "count": 14 },
-    { "severity_level": "warning",  "count": 4 },
-    { "severity_level": "critical", "count": 1 }
-  ],
-  "daily_sales_trend": [
-    { "date": "2026-01-01", "total_sales": 612043.21, "transaction_count": 16002 },
-    { "date": "2026-01-02", "total_sales": 598320.55, "transaction_count": 15741 }
-  ]
-}
-```
-
-`top_stores_by_revenue` is capped at five entries, sorted descending. `exception_count_by_severity` always contains all three severity levels, even when one or more counts are zero — render the buckets unconditionally rather than hiding empty ones. `daily_sales_trend` contains exactly one entry per date in the window where any store had sales; missing days indicate no data, not zero sales.
-
----
-
-### 4.10 `GET /department-metrics` — Paginated department-grain rows
-
-Rows from `department_daily_metrics` at the store-day-department grain (one row per `(date, store_id, department_id)`) with date, store, and department filters and pagination.
-
-**Query parameters** (all optional)
-
-| Param | Type | Default | Constraints | Description |
-|---|---|---|---|---|
-| `start_date` | `YYYY-MM-DD` | — | — | Include rows on or after this date (inclusive) |
-| `end_date` | `YYYY-MM-DD` | — | — | Include rows on or before this date (inclusive) |
-| `store_id` | integer | — | 1–8 | Filter to a single store |
-| `department_id` | integer | — | 1–10 | Filter to a single department |
-| `limit` | integer | `50` | 1–200 | Items per page |
-| `offset` | integer | `0` | ≥ 0 | Items to skip |
-
-**Response `200`**
+`/department-metrics?store_id=3&start_date=2025-07-01&end_date=2025-07-31&limit=1`:
 
 ```json
 {
   "total": 310,
-  "limit": 50,
+  "limit": 1,
   "offset": 0,
   "items": [
     {
       "date": "2025-07-01",
       "store_id": 3,
       "department_id": 1,
-      "net_sales": 9847.22,
-      "transactions": 252,
-      "units_sold": 814,
-      "gross_margin_pct": 0.46
+      "net_sales": 11165.44,
+      "transactions": 312,
+      "units_sold": 960,
+      "gross_margin_pct": 0.4796
     }
   ]
 }
 ```
 
----
+Rows are **not unique** on (`date`, `store_id`, `department_id`). The simulation injects missing departments and exact duplicate department rows on purpose, and the ETL keeps them so detection can flag them (`department_coverage`, `department_reconciliation`). The API serves the rows exactly as they are in the file: it does not drop, merge or count around duplicates, and `total` includes them. A client that sums `net_sales` over a store-day with a duplicate overstates it: store 7 on 2024-02-03 has eleven rows summing to 76,433.63, while the store-day `total_sales` is 69,673.76, which is what the sum gives after dropping exact duplicate rows. To total a store-day, use `/store-metrics` or drop exact duplicates first. Paging is still complete: walking all pages returns every row, duplicates included, once.
 
-### 4.11 `GET /dim-stores` — Store reference data
+### 4.4 `GET /anomalies`
 
-Flat array of all 8 stores' dimension rows. No pagination — the dataset is tiny. No query parameters. Rows are sorted by `store_id`.
+Detection flags from `anomaly_flags`, sorted by `date`, `store_id`, `rule_id`.
 
-**Response `200`**
+| Param | Type | Description |
+|---|---|---|
+| `start_date`, `end_date` | date | Inclusive bounds |
+| `store_id` | int 1-8 | One store |
+| `severity_level` | `info`, `warning`, `critical` | One severity |
+| `rule_id` | `revenue_band`, `labor_pct_band`, `avg_ticket_band`, `transactions_band`, `yoy_comp`, `revenue_zscore_28d`, `department_coverage`, `gross_margin_band`, `department_reconciliation` | One rule; any other value is a 422 |
+| `limit`, `offset` | int | Pagination |
+
+`/anomalies?severity_level=critical&limit=1`:
+
+```json
+{
+  "total": 69,
+  "limit": 1,
+  "offset": 0,
+  "items": [
+    {
+      "date": "2024-01-03",
+      "store_id": 7,
+      "rule_id": "labor_pct_band",
+      "actual_value": 0.1678,
+      "expected_low": 0.1152,
+      "expected_high": 0.1368,
+      "distance_from_band": 0.031,
+      "severity_score": 2.8703703703703702,
+      "severity_level": "critical"
+    }
+  ]
+}
+```
+
+Use `severity_level` for display buckets rather than thresholding `severity_score`; the ETL owns the bucket boundaries. The rule definitions and band thresholds live in the ETL (`src/detect_rules.py`, `config/detection_rules.yaml`). Not every accepted `rule_id` has to fire in a given dataset; filtering on one that does not returns `total: 0`.
+
+### 4.5 `GET /dashboard-summary`
+
+One request with the totals for a window. `start_date` and `end_date` are both required.
+
+`/dashboard-summary?start_date=2025-07-01&end_date=2025-07-31` (trend cut to two days):
+
+```json
+{
+  "start_date": "2025-07-01",
+  "end_date": "2025-07-31",
+  "total_sales": 19806324.21,
+  "total_transactions": 578515,
+  "average_labor_cost_pct": 0.119931,
+  "top_stores_by_revenue": [
+    {"store_id": 2, "total_sales": 3676463.0},
+    {"store_id": 1, "total_sales": 3203311.76},
+    {"store_id": 3, "total_sales": 2861502.98},
+    {"store_id": 4, "total_sales": 2314011.62},
+    {"store_id": 6, "total_sales": 2121993.73}
+  ],
+  "exception_count_by_severity": [
+    {"severity_level": "info", "count": 1},
+    {"severity_level": "warning", "count": 10},
+    {"severity_level": "critical", "count": 3}
+  ],
+  "daily_sales_trend": [
+    {"date": "2025-07-01", "total_sales": 591852.69, "transaction_count": 17465},
+    {"date": "2025-07-02", "total_sales": 618648.66, "transaction_count": 18058}
+  ]
+}
+```
+
+- `top_stores_by_revenue` has at most five entries, highest first.
+- `exception_count_by_severity` always lists all three levels, in the order `info`, `warning`, `critical`, including zero counts.
+- Totals come from `/store-metrics` rows only, so department duplicates do not affect them. Severity counts count flag rows, one per rule per store-day.
+- A window with no data returns zero totals, empty lists and `average_labor_cost_pct: null`.
+
+### 4.6 `GET /dim-stores`
+
+All stores as a flat array, sorted by `store_id`. No parameters, no pagination. First entry:
+
+```json
+{
+  "store_id": 1,
+  "store_name": "Knot Shore - Kirkwood",
+  "address": "10250 Manchester Rd",
+  "city": "Kirkwood",
+  "zip": "63122",
+  "county_fips": "29189",
+  "trade_area_profile": "suburban-family",
+  "sqft": 45000,
+  "open_date": "2009-04-15",
+  "base_daily_revenue": 95000.0
+}
+```
+
+`trade_area_profile` is one of `suburban-family`, `urban-dense`, `value-market`. `base_daily_revenue` is a simulation parameter, not an observed value.
+
+### 4.7 `GET /insights/detection-quality`
+
+How well the ETL's detection rules found the anomalies the simulation injected. The numbers come from the ETL's `detection_quality.json`, served as written; the API adds `contract`.
+
+Scope matters here. Only three rules have injected anomalies to be scored against: `department_coverage`, `department_reconciliation` and `gross_margin_band` (`scope.scored_rule_ids`). **`global`, `by_anomaly_type`, `false_positive_rate`, `false_positives` and `negative_universe` cover those three rules only** (`scope.global_and_false_positive_rate_cover` is `"scored_rules"`). The other six rules (`scope.unscored_rule_ids`) are value-band rules with nothing injected to compare against; `unscored_rules` counts their flags on clean and injected store-days, and `unlabelled_outlier_store_days` counts clean store-days flagged only by them. No recall or precision exists for those rules, and none is reported.
+
+`contract` is a pass/fail **regression floor for the scored rules**: their recall must be at least `global_recall_threshold` (0.35) and their false-positive rate at most `fpr_threshold` (0.10). It is not a measure of overall detection accuracy. `covers` is always `"scored_rules"`, `rule_ids` lists the rules it covers, and `description` states the scope in a sentence the client can show next to the verdict. `reasons` lists each failed condition, each starting with `scored rules:`. The API refuses to serve a report whose `scope` says the global rates cover anything other than the scored rules.
+
+```json
+{
+  "global": {"injected_pairs": 297, "matched_pairs": 295, "recall": 0.9932659932659933},
+  "by_anomaly_type": {
+    "duplicate_row": {"injected": 29, "matched": 29, "recall": 1.0},
+    "integrity_breach": {"injected": 111, "matched": 111, "recall": 1.0},
+    "margin_outlier": {"injected": 69, "matched": 67, "recall": 0.9710144927536232},
+    "missing_department": {"injected": 88, "matched": 88, "recall": 1.0}
+  },
+  "false_positive_rate": 0.0,
+  "false_positives": 0,
+  "negative_universe": 5551,
+  "flag_rate": 0.08139534883720931,
+  "total_flags": 476,
+  "total_metric_rows": 5848,
+  "scored_rules": {
+    "department_coverage": {"target_anomaly_types": ["missing_department", "duplicate_row"], "target_store_days": 117, "flagged_store_days": 117, "true_positives": 117, "recall": 1.0, "false_positives": 0, "other_injected_store_days": 0},
+    "department_reconciliation": {"target_anomaly_types": ["integrity_breach"], "target_store_days": 111, "flagged_store_days": 140, "true_positives": 111, "recall": 1.0, "false_positives": 0, "other_injected_store_days": 29},
+    "gross_margin_band": {"target_anomaly_types": ["margin_outlier"], "target_store_days": 69, "flagged_store_days": 67, "true_positives": 67, "recall": 0.9710144927536232, "false_positives": 0, "other_injected_store_days": 0}
+  },
+  "unscored_rules": {
+    "revenue_band": {"flagged_store_days": 19, "on_clean_store_days": 12, "on_injected_store_days": 7},
+    "labor_pct_band": {"flagged_store_days": 64, "on_clean_store_days": 11, "on_injected_store_days": 53},
+    "avg_ticket_band": {"flagged_store_days": 10, "on_clean_store_days": 10, "on_injected_store_days": 0},
+    "transactions_band": {"flagged_store_days": 22, "on_clean_store_days": 12, "on_injected_store_days": 10},
+    "yoy_comp": {"flagged_store_days": 18, "on_clean_store_days": 12, "on_injected_store_days": 6},
+    "revenue_zscore_28d": {"flagged_store_days": 19, "on_clean_store_days": 11, "on_injected_store_days": 8}
+  },
+  "unlabelled_outlier_store_days": 61,
+  "scope": {
+    "matching": "store_day",
+    "injected_anomaly_types": ["duplicate_row", "integrity_breach", "margin_outlier", "missing_department"],
+    "scored_rule_ids": ["department_coverage", "department_reconciliation", "gross_margin_band"],
+    "unscored_rule_ids": ["revenue_band", "labor_pct_band", "avg_ticket_band", "transactions_band", "yoy_comp", "revenue_zscore_28d"],
+    "global_and_false_positive_rate_cover": "scored_rules",
+    "thresholds_derived_from_this_data": true,
+    "limits": "The thresholds were derived from this same labelled sim data, with the injected store-days excluded, so these figures are a regression check on this sim, not an estimate of accuracy on real data."
+  },
+  "contract": {
+    "covers": "scored_rules",
+    "rule_ids": ["department_coverage", "department_reconciliation", "gross_margin_band"],
+    "description": "Regression floor for the scored department rules only (rules with injected anomalies to score against). It is not a measure of overall detection accuracy; the other rules are reported under unscored_rules without recall or precision.",
+    "global_recall_threshold": 0.35,
+    "fpr_threshold": 0.1,
+    "passes": true,
+    "reasons": []
+  }
+}
+```
+
+`scope.thresholds_derived_from_this_data` is `true` when the band thresholds were set from the same simulated data the report scores, and `scope.limits` is the ETL's own sentence on what the figures can be used for; show it with the numbers. Both are `null` in a report that does not state them, and any further key the ETL adds to `scope` is passed through.
+
+`flag_rate` and `total_flags` count flags from all nine rules. The keys of `by_anomaly_type`, `scored_rules` and `unscored_rules` come from the data; do not hard-code them.
+
+### 4.8 `GET /insights/summary` (macro)
+
+Latest value of every series in `public_analytics.mart_economic_summary`, sorted by `series_id`.
+
+```json
+{
+  "indicators": [
+    {"series_id": "CPIAUCSL", "series_name": "CPI", "source": "BLS", "latest_date": "2024-03-01", "latest_value": 312.2},
+    {"series_id": "UNRATE", "series_name": "Unemployment", "source": "BLS", "latest_date": "2024-03-01", "latest_value": 3.9}
+  ]
+}
+```
+
+### 4.9 `GET /series` (macro)
+
+Paginated catalogue from `raw.dim_series`, sorted by `series_id`. Takes `limit` and `offset` only.
+
+```json
+{
+  "total": 5,
+  "limit": 2,
+  "offset": 0,
+  "items": [
+    {"series_id": "AHETPI", "series_name": "Average Hourly Earnings", "source": null},
+    {"series_id": "CPIAUCSL", "series_name": "Consumer Price Index", "source": "BLS"}
+  ]
+}
+```
+
+### 4.10 `GET /series/{series_id}` (macro)
+
+One series with every observation, oldest first. `start_date` and `end_date` narrow the observations (inclusive). Observations whose stored date is not `YYYY-MM-DD` are skipped. Unknown ids return `404`.
+
+```json
+{
+  "series_id": "CPIAUCSL",
+  "series_name": "Consumer Price Index",
+  "source": "BLS",
+  "observations": [
+    {"observation_date": "2024-01-01", "value": 310.3},
+    {"observation_date": "2024-02-01", "value": 311.1},
+    {"observation_date": "2024-03-01", "value": 312.2}
+  ]
+}
+```
+
+### 4.11 `GET /metrics/inflation`, `/metrics/unemployment`, `/metrics/gdp` (macro)
+
+One array entry per series in `public_analytics.mart_inflation`, `mart_labor_market` and `mart_gdp` respectively, sorted by `series_id`, each with its observations (oldest first) and the latest one within the filters. Not paginated.
+
+| Param | Type | Description |
+|---|---|---|
+| `start_date`, `end_date` | date | Inclusive bounds on `observation_date` |
+| `series_id` | string | One series |
+
+`/metrics/inflation?series_id=CPIAUCSL`:
 
 ```json
 [
   {
-    "store_id": 1,
-    "store_name": "Knot Shore — Kirkwood",
-    "address": "10250 Manchester Rd",
-    "city": "Kirkwood",
-    "zip": "63122",
-    "county_fips": "29189",
-    "trade_area_profile": "suburban-family",
-    "sqft": 45000,
-    "open_date": "2009-04-15",
-    "base_daily_revenue": 95000.0
+    "series_id": "CPIAUCSL",
+    "series_name": "CPI",
+    "source": "BLS",
+    "latest_date": "2024-03-01",
+    "latest_value": 312.2,
+    "observations": [
+      {"observation_date": "2024-01-01", "value": 310.3},
+      {"observation_date": "2024-02-01", "value": 311.1},
+      {"observation_date": "2024-03-01", "value": 312.2}
+    ]
   }
 ]
 ```
 
-`zip` and `county_fips` are returned as 5-character zero-padded strings, not integers — they are identifiers and storing them as strings preserves leading zeros. `trade_area_profile` is one of `suburban-family`, `urban-dense`, or `value-market`. `open_date` is ISO format (`YYYY-MM-DD`).
+### 4.12 `GET /metrics`
+
+Prometheus metrics in text format, for scrapers rather than UI clients. It shares the `/metrics` prefix with the macro routes above but is a separate endpoint.
 
 ---
 
-## 5. Recommended Request Patterns
+## 5. Request patterns
 
-### Dashboard overview page
+- Check `/health` first. `unhealthy` means grocery data cannot be served; `macro_pipeline.status` other than `healthy` means the macro endpoints will fail.
+- Loading a whole grocery dataset means paging with `limit=200` until `offset + limit >= total`. Filter by `store_id` and dates where the view allows it, and prefer `/dashboard-summary` for totals.
+- Ignore unknown fields in responses, so an added optional field does not break the client.
 
-```
-GET /health                  → check connectivity first
-GET /insights/summary        → render all latest values in one shot
-```
+## 6. Data modes
 
-### Chart / detail page for a specific metric
-
-```
-GET /metrics/gdp?start_date=2020-01-01
-GET /metrics/inflation?series_id=CPIAUCSL&start_date=2020-01-01
-```
-
-### Series explorer / search page
-
-```
-GET /series?limit=50&offset=0   → paginate the catalogue
-GET /series/{series_id}?start_date=2018-01-01   → load chart data on select
-```
-
----
-
-## 6. What Will Change — Build for Growth
-
-The API is at MVP. The following will expand over time. Build defensively
-around these areas.
-
-### New data sources
-
-`source` is currently `"FRED"` or `"BLS"`. Additional sources will be added
-(e.g. World Bank, Census Bureau, ECB). Always render `source` dynamically —
-never branch on its value for display logic.
-
-### New series
-
-The `/series` endpoint `total` will grow. The `/insights/summary` indicators
-array will grow. Do not assume fixed counts or fixed `series_id` values.
-
-### New metric categories
-
-Additional `GET /metrics/{category}` endpoints may be added (e.g.
-`/metrics/housing`, `/metrics/trade`). The response shape will be identical
-to the existing metric endpoints. Design your data-fetching layer so adding a
-new category requires only a new URL, not a new code path.
-
-### Response shape additions
-
-Fields may be added to responses in a non-breaking way (new optional keys).
-Use flexible deserialization — ignore unknown fields rather than erroring on
-them.
-
-### Planned: `/contextual-insights`
-
-A future endpoint will join macroeconomic context (CPI, unemployment) onto
-Knot Shore performance — surfacing narratives like "exception rate during
-periods of elevated unemployment." Originally scoped for this release and
-deferred pending portal-side requirement clarification on which insights
-are actually useful in the dashboard. Build the data layer with this in
-mind but do not depend on it yet.
-
----
-
-## 7. Interactive Documentation
-
-While the API is running, full interactive docs are available:
-
-- **Swagger UI** (try every endpoint live): `http://localhost:8000/docs`
-- **ReDoc** (clean reference format): `http://localhost:8000/redoc`
-
-These are auto-generated from the code and always reflect the actual current
-API — use them to verify request/response shapes during development.
-
----
-
-## 8. Demo Mode
-
-The API ships with a bundled demo dataset so it works out of the box on a
-fresh clone. The grocery endpoints (`/store-metrics`, `/anomalies`,
-`/dashboard-summary`, `/department-metrics`, `/dim-stores`) auto-detect
-their data source on every request:
-
-- **Live mode** — the operator has set all four of `STORE_METRICS_PATH`,
-  `ANOMALY_FLAGS_PATH`, `DEPARTMENT_METRICS_PATH`, and `DIM_STORES_PATH`
-  to readable parquet files (typically the upstream ETL's
-  `data/processed/canonical/` output). The API serves real data.
-- **Demo mode** — one or more of those env vars are unset or unreadable.
-  The API falls back to bundled fixture parquets in `app/fixtures/`, logs
-  a startup WARNING, and reports `grocery_pipeline.mode: "offline"` on
-  `/health`.
-
-The `grocery_pipeline.mode` field on `/health` is the authoritative signal
-of which mode is active. From a frontend perspective the JSON shape is
-identical in both modes — there is nothing the UI needs to switch on. The
-field exists for operators debugging an unexpected `/health` payload, and as
-a safety check when verifying a deployment ("am I really pointing at the
-live ETL?").
-
-**The demo dataset is real pipeline output.** It is a byte-identical
-snapshot of the canonical two-year run of the upstream sim engine + ETL
-pipeline — the full calendar years 2024 and 2025 (731 days), eight
-Knot Shore-style stores, ten departments per store. The sim engine generates synthetic store-day
-data, the ETL ingests it and runs anomaly detection, and the resulting
-parquets are committed to this repo as the bundled fixtures. Treat these
-values as representative of the response shape and dynamic range your UI
-must handle, but not as production reference for any business decision —
-the underlying operational data is itself synthetic.
-
-Switching to live data is purely an operator concern: set the four env
-vars and restart the API. No frontend code change is required.
+The grocery endpoints read each file from its configured live path, or from the copy bundled with the API when no live path is set. The bundled copies are the ETL's canonical output for a two-year run of the simulation engine: synthetic data for eight stores and ten departments. Response shapes are identical in both cases; switching to live data is a server setting and needs no client change.

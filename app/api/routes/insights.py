@@ -17,8 +17,10 @@ def get_summary(db: Session = Depends(get_db)):
 
 @router.get("/detection-quality", response_model=DetectionQualityOut)
 def get_detection_quality():
-    """Detection-quality measurement against the sim engine's
-    ground-truth anomaly log. Returns global recall, false-positive
-    rate, per-anomaly-type recall, and a pass/fail verdict against
-    the phase 2 contract."""
+    """How well the ETL's detection rules found the anomalies the
+    simulation injected. Recall and false-positive rate cover the three
+    scored department rules only; the other rules have no injected
+    anomalies to score against and are reported as unlabelled flag
+    counts. ``contract`` is a pass/fail regression floor for the scored
+    rules, not overall detection accuracy."""
     return insights_svc.get_detection_quality()

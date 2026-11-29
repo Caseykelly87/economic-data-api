@@ -24,12 +24,14 @@ from app.api.routes import (
 from app.core import (
     metrics as _metrics,  # noqa: F401  # register custom counters with the prometheus default registry at startup
 )
-from app.core.config import settings
+from app.core.config import GROCERY_FILES, settings
+from app.core.errors import ServiceUnavailableError
 from app.core.logging_config import configure_logging
-from app.db.session import get_db
+from app.db.session import get_optional_db
+from app.services.grocery import probe_files as probe_grocery_files
 
 # Configure logging before the app object is used by anything else.
-configure_logging(settings.LOG_LEVEL)
+configure_logging(settings.LOG_LEVEL, settings.LOG_FORMAT)
 
 logger = structlog.get_logger(__name__)
 request_logger = structlog.get_logger("api.requests")
@@ -63,27 +65,43 @@ _REQUEST_ID_MAX_LEN = 36
 
 
 def _validate_request_id(value: str | None) -> str:
-    """Return a valid request ID — the incoming value if it is a well-formed
+    """Return a valid request ID: the incoming value if it is a well-formed
     canonical UUID, a freshly generated UUID otherwise."""
     if value is not None and len(value) <= _REQUEST_ID_MAX_LEN and _REQUEST_ID_RE.match(value):
         return value
     return str(uuid.uuid4())
 
 
+_INTERNAL_ERROR_BODY = {"detail": "An internal server error occurred."}
+
+
+def _log_unhandled(request: Request, exc: Exception) -> None:
+    logger.error(
+        "unhandled_exception",
+        method=request.method,
+        path=str(request.url.path),
+        error=str(exc),
+        error_type=type(exc).__name__,
+        exc_info=exc,
+    )
+
+
 class RequestLoggingMiddleware(BaseHTTPMiddleware):
     """
     Per-request boundary logging with request correlation IDs.
 
-    On entry: validate the incoming X-Request-ID header against the
-    canonical UUID format; accept it when well-formed, otherwise generate
-    a fresh UUID. Bind the id to structlog contextvars so every log line
-    emitted during the request lifetime automatically includes
-    request_id=<uuid>.
+    On entry: accept the incoming X-Request-ID header if it is a canonical
+    UUID, otherwise generate a fresh one, and bind it to structlog
+    contextvars so every log line of the request carries request_id.
 
-    On exit: log method, path, status code, and elapsed time as a
-    structured event. Echo the request ID on the response's own
-    X-Request-ID header. Clear contextvars so the next request starts
-    fresh.
+    An exception that escapes the route is logged here and turned into
+    the fixed 500 body. Handling it inside this middleware, rather than
+    leaving it to Starlette's outermost error handler, means the 500 still
+    gets the X-Request-ID header, the request log line and, because
+    CORSMiddleware wraps this one, the CORS headers.
+
+    On exit: log method, path, status code and elapsed time, echo the
+    request ID on the response, and clear the contextvars.
     """
 
     async def dispatch(self, request: Request, call_next):
@@ -95,8 +113,10 @@ class RequestLoggingMiddleware(BaseHTTPMiddleware):
         start = time.perf_counter()
         try:
             response = await call_next(request)
-        finally:
-            duration_ms = (time.perf_counter() - start) * 1000
+        except Exception as exc:
+            _log_unhandled(request, exc)
+            response = JSONResponse(status_code=500, content=_INTERNAL_ERROR_BODY)
+        duration_ms = (time.perf_counter() - start) * 1000
 
         request_logger.info(
             "request_handled",
@@ -114,7 +134,7 @@ class RequestLoggingMiddleware(BaseHTTPMiddleware):
 app.add_middleware(RequestLoggingMiddleware)
 
 # CORSMiddleware must be added after other middleware so it runs outermost.
-# Controlled by CORS_ORIGINS in .env — use "*" for local dev, explicit
+# Controlled by CORS_ORIGINS in .env: use "*" for local dev, explicit
 # origins in staging/production.
 app.add_middleware(
     CORSMiddleware,
@@ -146,23 +166,17 @@ app.include_router(dim_stores.router)
 # ---------------------------------------------------------------------------
 # Startup signaling
 # ---------------------------------------------------------------------------
-# Make demo-vs-live data source visible the moment the api boots, so a
-# misconfigured deployment shows up in the logs rather than silently
-# serving fixture data.
-if settings.grocery_data_source == "fixtures":
-    logger.warning(
-        "grocery_data_source_fallback",
-        data_source="fixtures",
-        fixtures_dir=str(settings.GROCERY_FIXTURES_DIR),
-        reason=(
-            "STORE_METRICS_PATH, ANOMALY_FLAGS_PATH, DEPARTMENT_METRICS_PATH, "
-            "and/or DIM_STORES_PATH unset or unreadable"
-        ),
-    )
+# Log where the grocery data comes from the moment the app boots, so a
+# deployment that fell back to bundled fixtures shows up in the logs.
+_startup_sources = {name: settings.grocery_file(name)[1] for name in GROCERY_FILES}
+if settings.grocery_data_source == "live":
+    logger.info("grocery_data_source", mode="live", files=_startup_sources)
 else:
-    logger.info(
-        "grocery_data_source_live",
-        data_source="live",
+    logger.warning(
+        "grocery_data_source",
+        mode=settings.grocery_data_source,
+        files=_startup_sources,
+        reason="one or more *_PATH settings unset or not pointing at a file",
     )
 
 
@@ -171,41 +185,46 @@ else:
 # ---------------------------------------------------------------------------
 
 @app.get("/health", tags=["health"])
-def health_check(db: Session = Depends(get_db)):
+def health_check(db: Session | None = Depends(get_optional_db)):
     """
-    Component-level liveness and readiness check.
+    Component-level health check.
 
-    The service composes two independent pipelines. The grocery pipeline
-    serves canonical parquet data and is the platform-critical path; the
-    macro pipeline serves economic series from Postgres. They fail
-    independently, so /health reports each one separately.
+    grocery_pipeline: each of the five grocery files with its actual
+    source ("live" or "fixture") and whether it can be read, plus an
+    overall mode of "live", "fixture" or "mixed". If any file cannot be
+    read, the grocery status is "unavailable" and the response is 503.
 
-    Overall status and HTTP code track the grocery pipeline: 200 whenever
-    it can serve data, "degraded" when the macro database is unreachable
-    but grocery is fine, 503 only when the grocery pipeline itself cannot
-    serve data.
+    macro_pipeline: "healthy", "unavailable" (database configured but not
+    answering; overall status "degraded", still 200) or "not_configured"
+    (no database settings; overall status unaffected).
+
+    The payload never contains filesystem paths.
     """
-    grocery_available = settings.grocery_data_available
+    files = probe_grocery_files()
+    grocery_available = all(f["readable"] for f in files.values())
     grocery = {
         "status": "healthy" if grocery_available else "unavailable",
-        "mode": "online" if settings.grocery_data_source == "live" else "offline",
-        "canonical_path": settings.canonical_path,
+        "mode": settings.grocery_data_source,
+        "files": files,
     }
 
-    try:
-        db.execute(text("SELECT 1"))
-        macro = {"status": "healthy"}
-    except Exception as exc:
-        logger.warning(
-            "health_macro_db_check_failed",
-            error=str(exc),
-            error_type=type(exc).__name__,
-        )
-        macro = {"status": "unavailable", "reason": "database unreachable"}
+    if db is None:
+        macro = {"status": "not_configured", "reason": settings.database_not_configured_reason}
+    else:
+        try:
+            db.execute(text("SELECT 1"))
+            macro = {"status": "healthy"}
+        except Exception as exc:
+            logger.warning(
+                "health_macro_db_check_failed",
+                error=str(exc),
+                error_type=type(exc).__name__,
+            )
+            macro = {"status": "unavailable", "reason": "database unreachable"}
 
     if not grocery_available:
         overall_status, http_status = "unhealthy", 503
-    elif macro["status"] != "healthy":
+    elif macro["status"] == "unavailable":
         overall_status, http_status = "degraded", 200
     else:
         overall_status, http_status = "healthy", 200
@@ -225,17 +244,22 @@ def health_check(db: Session = Depends(get_db)):
 # Global error handler
 # ---------------------------------------------------------------------------
 
-@app.exception_handler(Exception)
-async def global_exception_handler(request: Request, exc: Exception) -> JSONResponse:
-    logger.error(
-        "unhandled_exception",
+@app.exception_handler(ServiceUnavailableError)
+async def service_unavailable_handler(
+    request: Request, exc: ServiceUnavailableError
+) -> JSONResponse:
+    logger.warning(
+        "service_unavailable",
         method=request.method,
         path=str(request.url.path),
-        error=str(exc),
-        error_type=type(exc).__name__,
-        exc_info=True,
+        reason=exc.reason,
     )
-    return JSONResponse(
-        status_code=500,
-        content={"detail": "An internal server error occurred."},
-    )
+    return JSONResponse(status_code=503, content={"detail": exc.reason})
+
+
+@app.exception_handler(Exception)
+async def global_exception_handler(request: Request, exc: Exception) -> JSONResponse:
+    """Backstop for exceptions raised outside RequestLoggingMiddleware,
+    for example in middleware that wraps it."""
+    _log_unhandled(request, exc)
+    return JSONResponse(status_code=500, content=_INTERNAL_ERROR_BODY)

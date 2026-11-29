@@ -109,7 +109,7 @@ else
     record_fail "body missing grocery_pipeline status=healthy (body: ${HEALTH_BODY})"
 fi
 
-# /metrics/inflation — macro route, returns a JSON list (possibly empty
+# /metrics/inflation: macro route, returns a JSON list (possibly empty
 # against the smoke stack since the throwaway postgres has empty tables).
 echo "GET /metrics/inflation"
 INF_RESP=$(curl --silent --show-error --max-time 5 -w '\n%{http_code}' "${API_URL}/metrics/inflation")
@@ -129,7 +129,7 @@ case "${INF_BODY}" in
         ;;
 esac
 
-# /anomalies — grocery route, served from bundled parquet fixtures.
+# /anomalies: grocery route, served from bundled parquet fixtures.
 # Envelope: {"total":..., "limit":..., "offset":..., "items":[...]}.
 echo "GET /anomalies?limit=1"
 ANO_RESP=$(curl --silent --show-error --max-time 5 -w '\n%{http_code}' "${API_URL}/anomalies?limit=1")

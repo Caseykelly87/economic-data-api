@@ -3,6 +3,7 @@ from datetime import date
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
 
+from app.api.dates import check_date_range
 from app.db.session import get_db
 from app.schemas.economic import PaginatedSeriesOut, SeriesDetailOut
 from app.services import economic as svc
@@ -12,7 +13,7 @@ router = APIRouter(prefix="/series", tags=["series"])
 
 @router.get("", response_model=PaginatedSeriesOut)
 def list_series(
-    limit: int = Query(default=50, ge=1, le=200, description="Number of series to return (1–200)"),
+    limit: int = Query(default=50, ge=1, le=200, description="Number of series to return (1-200)"),
     offset: int = Query(default=0, ge=0, le=100_000, description="Number of series to skip"),
     db: Session = Depends(get_db),
 ):
@@ -33,6 +34,7 @@ def get_series(
     db: Session = Depends(get_db),
 ):
     """Get metadata and observations for a single series, optionally filtered by date range."""
+    check_date_range(start_date, end_date)
     result = svc.get_series_by_id(db, series_id, start_date=start_date, end_date=end_date)
     if result is None:
         raise HTTPException(status_code=404, detail=f"Series '{series_id}' not found.")

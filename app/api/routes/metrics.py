@@ -3,6 +3,7 @@ from datetime import date
 from fastapi import APIRouter, Depends, Query
 from sqlalchemy.orm import Session
 
+from app.api.dates import check_date_range
 from app.db.session import get_db
 from app.schemas.economic import GdpOut, InflationOut, UnemploymentOut
 from app.services import economic as svc
@@ -22,6 +23,7 @@ def get_inflation(
     db: Session = Depends(get_db),
 ):
     """Inflation-related series from the inflation mart."""
+    check_date_range(start_date, end_date)
     return svc.get_inflation_series(
         db, start_date=start_date, end_date=end_date, series_id=series_id
     )
@@ -39,6 +41,7 @@ def get_unemployment(
     db: Session = Depends(get_db),
 ):
     """Labor-market series (wages, employment) from the labor market mart."""
+    check_date_range(start_date, end_date)
     return svc.get_unemployment_series(
         db, start_date=start_date, end_date=end_date, series_id=series_id
     )
@@ -56,4 +59,5 @@ def get_gdp(
     db: Session = Depends(get_db),
 ):
     """GDP-related series from the GDP mart."""
+    check_date_range(start_date, end_date)
     return svc.get_gdp_series(db, start_date=start_date, end_date=end_date, series_id=series_id)

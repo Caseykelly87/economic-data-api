@@ -26,9 +26,9 @@ PAGE_SIZE_CAP = 200
 
 
 def test_data_source_failure_returns_clean_500(client):
-    """Business-correctness: when the parquet loader raises mid-request
+    """When the parquet loader raises mid-request
     (disk gone, corrupt file, permission flip), the global exception
-    handler must convert it to a 500 carrying the fixed error envelope —
+    handler must convert it to a 500 carrying the fixed error envelope ,
     not propagate the traceback into the response body and not hang. A
     local client with raise_server_exceptions=False is used so the HTTP
     response the client would actually see is asserted, rather than the
@@ -48,12 +48,11 @@ def test_data_source_failure_returns_clean_500(client):
 
 
 def test_concurrent_filtered_reads_stay_correct(client):
-    """Business-correctness: each grocery service takes a defensive
-    .copy() of the shared lru_cached frame before filtering. Firing many
-    concurrent store-filtered reads must therefore return only the
-    requested store's rows in every response — a request must never see
-    another request's filter bleed through. This is the concurrency guard
-    on the .copy() pattern the scale-and-performance record documents."""
+    """Concurrent store-filtered reads share one cached frame. Every
+    response must hold only the requested store's rows. The services
+    filter by boolean indexing, which builds new frames, so this holds
+    whether or not the cached frame is copied first; the test guards
+    against a future in-place operation on the shared frame."""
     store_ids = [1, 2, 3, 4, 5, 6, 7, 8] * 8  # 64 concurrent requests
 
     def fetch(store_id):
@@ -74,7 +73,7 @@ def test_concurrent_filtered_reads_stay_correct(client):
 
 
 def test_boundary_pagination_under_load(client):
-    """Business-correctness: the offset/limit caps (offset=100000,
+    """The offset/limit caps (offset=100000,
     limit=200) are valid input, distinct from the single-shot
     over-cap 422 test. Hammered concurrently they must stay stable: the
     at-cap offset returns an empty page with the full total and 200, the

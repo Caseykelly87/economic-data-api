@@ -9,8 +9,11 @@ from __future__ import annotations
 
 import re
 import uuid
+from unittest.mock import patch
 
-from app.main import _validate_request_id
+from fastapi.testclient import TestClient
+
+from app.main import _validate_request_id, app
 
 UUID_PATTERN = re.compile(
     r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
@@ -35,7 +38,7 @@ class TestRequestCorrelation:
 
 
 class TestRequestIdValidation:
-    """Business-correctness: the middleware must reject attacker-controlled
+    """The middleware must reject attacker-controlled
     X-Request-ID inputs (oversized or malformed) and replace them with a
     freshly generated UUID, without echoing the rejected input. The four
     tests below pin the four input shapes the validator must distinguish.
@@ -92,3 +95,46 @@ class TestValidateRequestIdHelper:
         result = _validate_request_id(provided)
         assert result != provided
         assert UUID_PATTERN.match(result)
+
+
+class TestUnhandledErrorResponse:
+    """A request that fails with an unhandled exception is the one an
+    operator most needs to trace, so the 500 must carry the same request
+    id, CORS headers and request log line as any other response."""
+
+    @staticmethod
+    def _failing_request(headers):
+        with patch(
+            "app.services.grocery.get_store_metrics",
+            side_effect=RuntimeError("boom"),
+        ):
+            with TestClient(app, raise_server_exceptions=False) as safe_client:
+                return safe_client.get("/store-metrics", headers=headers)
+
+    def test_500_echoes_request_id(self):
+        provided_id = str(uuid.uuid4())
+        resp = self._failing_request({"X-Request-ID": provided_id})
+        assert resp.status_code == 500
+        assert resp.headers["X-Request-ID"] == provided_id
+
+    def test_500_carries_cors_header(self):
+        resp = self._failing_request({"Origin": "https://portal.example"})
+        assert resp.status_code == 500
+        assert resp.headers["access-control-allow-origin"] == "*"
+
+    def test_500_keeps_fixed_error_body(self):
+        resp = self._failing_request({})
+        assert resp.json() == {"detail": "An internal server error occurred."}
+        assert "boom" not in resp.text
+
+    def test_500_writes_request_log_line(self):
+        with patch("app.main.request_logger") as mock_logger:
+            resp = self._failing_request({})
+        assert resp.status_code == 500
+        handled = [
+            c for c in mock_logger.info.call_args_list
+            if c.args and c.args[0] == "request_handled"
+        ]
+        assert len(handled) == 1
+        assert handled[0].kwargs["status_code"] == 500
+        assert handled[0].kwargs["path"] == "/store-metrics"

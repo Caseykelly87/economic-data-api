@@ -8,9 +8,10 @@ prometheus-fastapi-instrumentator and does not need custom definitions.
 The custom counters here track operational facts that are interesting in
 aggregate but aren't naturally captured as HTTP-level metrics:
 
-- grocery_data_source_total: how often grocery requests serve fixtures vs
-  live data. Helps operators confirm production is using live data and
-  spot misconfiguration where a deployed instance falls back to fixtures.
+- grocery_data_source_total: grocery requests labeled by the overall
+  grocery mode (live, fixture or mixed, as reported by /health). A
+  deployment meant to serve live data that counts fixture or mixed
+  requests has fallen back to the bundled files.
 
 - service_call_total: how often each grocery service function is invoked.
   Pairs with the service_call_started/service_call_completed log events
@@ -26,7 +27,7 @@ from prometheus_client import Counter
 
 grocery_data_source_total = Counter(
     "grocery_data_source_total",
-    "Number of grocery requests served, labeled by data source.",
+    "Number of grocery requests served, labeled by grocery mode.",
     labelnames=["source"],
 )
 

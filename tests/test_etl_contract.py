@@ -1,7 +1,7 @@
 """Contract tests pinning the ETL -> API boundary.
 
 The bundled parquets at ``app/fixtures/`` are byte-identical (verified by
-SHA-256) with the ETL's canonical output at ``data/processed/canonical/`` —
+SHA-256) with the ETL's canonical output at ``data/processed/canonical/`` ,
 the same artifacts the ETL's own ``test_sim_engine_contract.py`` exercises.
 This file treats them as a fixed upstream contract and asserts that the
 API's read/serve pipeline returns specific, independently-known values for
@@ -26,14 +26,14 @@ from unittest.mock import patch
 import pandas as pd
 import pytest
 
-from app.core.config import settings
+from app.core.config import GROCERY_FILES, settings
 from app.services import grocery as svc
 
 
 @pytest.fixture(autouse=True)
 def _isolate_grocery_caches():
     """Clear the parquet read caches around every contract test. The
-    offline/online mode-flip test relies on the cache being keyed by
+    fixture/live mode-flip test relies on the cache being keyed by
     resolved path so a path change forces a fresh read; the other tests
     are insensitive to cache state but get isolation for free."""
     svc._clear_grocery_caches()
@@ -43,36 +43,29 @@ def _isolate_grocery_caches():
 # Values below are read directly off the canonical parquets in app/fixtures/.
 KNOWN_STORE_ID = 1
 KNOWN_DATE = "2024-07-01"
-KNOWN_TOTAL_SALES = 86429.35
-KNOWN_TRANSACTION_COUNT = 2318
+KNOWN_TOTAL_SALES = 87629.16
+KNOWN_TRANSACTION_COUNT = 2307
 DEPARTMENTS_PER_STORE = 10
 
-# Maps each live-path setting to its canonical parquet filename.
-CANONICAL_FILES = {
-    "STORE_METRICS_PATH": "store_daily_metrics.parquet",
-    "ANOMALY_FLAGS_PATH": "anomaly_flags.parquet",
-    "DEPARTMENT_METRICS_PATH": "department_daily_metrics.parquet",
-    "DIM_STORES_PATH": "dim_stores.parquet",
-}
+# Maps each live-path setting to its canonical filename.
+CANONICAL_FILES = {spec.setting: spec.filename for spec in GROCERY_FILES.values()}
 
-# SHA-256 of each bundled fixture, copied verbatim from the upstream ETL's
-# data/processed/canonical/ output after the two-year canonical refresh
-# (full 2024 + 2025 window, regenerated 2026-08). These are the
-# authoritative hashes for the contract — independently computed at the
-# ETL boundary, pinned here so the test catches drift instead of
-# co-computing both sides. dim_stores is unchanged from the prior
-# canonical: the refresh touched the daily data, not the store dimension.
+# SHA-256 of each bundled fixture, as reported by the ETL for its
+# data/processed/canonical/ output at commit 316dc8c (two-year window,
+# 2024-01-01 to 2025-12-31). They are computed on the ETL side and pinned
+# here, so the test compares against an independent value rather than a
+# re-hash of the same bytes.
 EXPECTED_FIXTURE_SHA256 = {
     "store_daily_metrics.parquet":
-        "141c31b4eca52adbab5c8281ecd134c0c22d9e22df4c3de19ed0d6caa781f528",
+        "3b0f6c16796ed3b66f6922b3982c73be8a1a7744a60e36cef8626630daf4e41e",
     "department_daily_metrics.parquet":
-        "cf89acb71ed1e46a9b6d21df61f114a3c60b3cbd9cf8632172219b970e552ca7",
+        "9548c3d3f7cc17774bcf046a6d633b434492e03fd098859e7a37d5c5093b69a5",
     "dim_stores.parquet":
-        "39ecd78ca98a23cafe57c7739755b250ae09ff32529459fae5440d61758e2125",
+        "000c99476fb0e34de1e659b80bf5cd86e992a4f99b6734a5ce8ae5c0c172f1fc",
     "anomaly_flags.parquet":
-        "c9bfd51eba74860ac5ae8142ae735b6162e67318be4a96d7a5cfee93b0383569",
+        "9df0edb00f1bf94ab886b4d282ec6dec3d1ce7107c72e610ac718fe18b080c60",
     "detection_quality.json":
-        "98b3db94554b0f32b4ca511924dab1bf1b6744cd4688aa547d9e9af3555052c3",
+        "6f308ec2829dc26b4b5eb2e392c2018d49d55923e013513546d2b84cf5c57cd7",
 }
 
 # Extensions Git's autocrlf treats as text and normalizes to LF in the
@@ -116,11 +109,11 @@ def _patched_settings(overrides):
 def test_bundled_fixture_matches_canonical_sha256(filename, expected_sha256):
     """Each bundled fixture's SHA-256 matches the ETL canonical reference.
 
-    Business-correctness: the assertion compares a freshly computed SHA-256
+    The assertion compares a freshly computed SHA-256
     of the bundled file against a hash captured independently at the ETL
     boundary, not against a re-hash of the same bytes. Drift in any
-    direction — a stale fixture, a corrupted copy, an inadvertent
-    re-encode — fails the test with the offending filename in the
+    direction, a stale fixture, a corrupted copy, an inadvertent
+    re-encode, fails the test with the offending filename in the
     parametrize ID.
 
     Text fixtures (.json) are hashed after LF-normalization so the test
@@ -141,10 +134,10 @@ def test_bundled_fixture_matches_canonical_sha256(filename, expected_sha256):
 def test_store_1_2025_revenue_matches_canary():
     """Pins Store 1's 2025 revenue at the documented canary value.
 
-    Business-correctness: the portal's /about/architecture page cites
-    Store 1's 2025 revenue (the value to the cent is $35,882,160.74 on
+    The portal's /about/architecture page cites
+    Store 1's 2025 revenue (the value to the cent is $37,275,001.50 on
     the two-year canonical). This test pins that claim mechanically so
-    the prose can't drift from the data — a canonical regeneration that
+    the prose can't drift from the data, a canonical regeneration that
     moves the value fails CI here, prompting a documentation update
     (or an investigation into why the value changed).
 
@@ -166,7 +159,7 @@ def test_store_1_2025_revenue_matches_canary():
         (df["store_id"] == 1) & (df["date"].map(lambda d: d.year) == 2025)
     ]
     actual = round(store_1_2025["total_sales"].sum(), 2)
-    expected = 35_882_160.74
+    expected = 37_275_001.50
     assert actual == expected, (
         f"Store 1 2025 revenue drifted from documented canary. "
         f"Expected ${expected:,.2f}, got ${actual:,.2f}. "
@@ -213,7 +206,9 @@ def test_api_cross_grain_reconciliation(client):
             "limit": 200,
         },
     ).json()
-    # The grain is store-day-department: ten departments per store-day.
+    # KNOWN_DATE is a store-day with all ten departments and no injected
+    # duplicate, so a plain sum is the right comparison. Days with
+    # duplicated rows are covered in test_department_duplicates.py.
     assert dept["total"] == DEPARTMENTS_PER_STORE
     dept_sum = round(sum(d["net_sales"] for d in dept["items"]), 2)
 
@@ -235,7 +230,7 @@ def test_api_dim_stores_enforces_string_identifier_schema(client):
     The parquet stores both columns as int64; the service coerces them to
     5-character strings so identifiers with leading zeros round-trip and
     consumers treat them as identifiers, not numbers. This exercises that
-    coercion against the real parquet — the route tests mock the service
+    coercion against the real parquet, the route tests mock the service
     and so never run it.
     """
     rows = client.get("/dim-stores").json()
@@ -243,6 +238,8 @@ def test_api_dim_stores_enforces_string_identifier_schema(client):
     by_id = {r["store_id"]: r for r in rows}
 
     store1 = by_id[1]
+    assert store1["store_name"] == "Knot Shore - Kirkwood"
+    assert all(r["store_name"].isascii() for r in rows)
     assert isinstance(store1["zip"], str)
     assert store1["zip"] == "63122"
     assert isinstance(store1["county_fips"], str)
@@ -257,15 +254,14 @@ def test_api_dim_stores_enforces_string_identifier_schema(client):
         assert isinstance(row["county_fips"], str) and len(row["county_fips"]) == 5
 
 
-def test_offline_and_online_modes_serve_identical_output(client, tmp_path):
-    """Both data-source modes return identical responses for identical input.
+def test_fixture_and_live_modes_serve_identical_output(client, tmp_path):
+    """Fixture and live modes return identical responses for identical input.
 
-    Offline mode serves the bundled app/fixtures parquets. Online mode is
-    simulated by copying those same parquets to a separate location and
-    pointing the four ``*_PATH`` settings at the copies, which flips the
-    four-path resolution onto its live branch. Same bytes underneath, so
-    every endpoint must serve identical responses and /health must report
-    the mode it is actually operating in.
+    Fixture mode serves the bundled app/fixtures files. Live mode is
+    simulated by copying the same files to a separate location and
+    pointing the five ``*_PATH`` settings at the copies. Same bytes
+    underneath, so every endpoint must serve identical responses and
+    /health must report the mode it is actually operating in.
     """
     fixtures_dir = Path(settings.GROCERY_FIXTURES_DIR)
     requests = [
@@ -274,14 +270,15 @@ def test_offline_and_online_modes_serve_identical_output(client, tmp_path):
         ("/anomalies", {"limit": 50}),
         ("/dim-stores", {}),
         ("/dashboard-summary", {"start_date": "2024-07-01", "end_date": "2025-12-31"}),
+        ("/insights/detection-quality", {}),
     ]
 
-    # Offline mode: no *_PATH set, bundled fixtures served.
-    assert settings.grocery_data_source == "fixtures"
-    assert client.get("/health").json()["grocery_pipeline"]["mode"] == "offline"
-    offline = {path: client.get(path, params=p).json() for path, p in requests}
+    # Fixture mode: no *_PATH set, bundled fixtures served.
+    assert settings.grocery_data_source == "fixture"
+    assert client.get("/health").json()["grocery_pipeline"]["mode"] == "fixture"
+    fixture = {path: client.get(path, params=p).json() for path, p in requests}
 
-    # Online mode: copy the canonical parquets out and resolve to the copies.
+    # Live mode: copy the canonical files out and resolve to the copies.
     overrides = {}
     for setting_name, filename in CANONICAL_FILES.items():
         dest = tmp_path / filename
@@ -290,7 +287,7 @@ def test_offline_and_online_modes_serve_identical_output(client, tmp_path):
 
     with _patched_settings(overrides):
         assert settings.grocery_data_source == "live"
-        assert client.get("/health").json()["grocery_pipeline"]["mode"] == "online"
-        online = {path: client.get(path, params=p).json() for path, p in requests}
+        assert client.get("/health").json()["grocery_pipeline"]["mode"] == "live"
+        live = {path: client.get(path, params=p).json() for path, p in requests}
 
-    assert online == offline
+    assert live == fixture

@@ -14,7 +14,7 @@ def list_dim_stores():
     """Return all store dimension rows.
 
     Reference data for the 8 stores in the grocery dataset. The full
-    payload is returned as a flat array (no pagination — the dataset
+    payload is returned as a flat array (no pagination, the dataset
     is tiny). Sorted by ``store_id``.
 
     Fields:
