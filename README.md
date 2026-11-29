@@ -23,7 +23,7 @@ The client contract, with example payloads for every endpoint, is in [FRONTEND_I
 | Layer | Technology |
 |---|---|
 | Runtime | Python 3.12 (CI and Dockerfile) |
-| Web framework | FastAPI 0.115 on Starlette 0.41, served by uvicorn |
+| Web framework | FastAPI 0.165 on Starlette 1.10, served by uvicorn |
 | Database access | SQLAlchemy 2.0 ORM, psycopg2 (read-only) |
 | Validation | Pydantic v2, pydantic-settings |
 | Data files | pandas + pyarrow |
