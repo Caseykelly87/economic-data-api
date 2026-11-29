@@ -53,13 +53,23 @@ class UnscoredRuleOut(BaseModel):
 
 class ScopeOut(BaseModel):
     """What the report's numbers cover. The global block, by_anomaly_type
-    and the false-positive fields cover the scored rules only."""
+    and the false-positive fields cover the scored rules only.
+
+    Keys the ETL adds to scope beyond these (for example a limits
+    sentence) are passed through unchanged."""
+
+    model_config = ConfigDict(extra="allow")
 
     matching: str
     injected_anomaly_types: list[str]
     scored_rule_ids: list[str]
     unscored_rule_ids: list[str]
     global_and_false_positive_rate_cover: Literal["scored_rules"]
+    thresholds_derived_from_this_data: bool | None = Field(
+        default=None,
+        description="True when the band thresholds were derived from the same data the "
+        "report scores. null when the report does not state it.",
+    )
 
 
 class ContractOut(BaseModel):
@@ -88,11 +98,20 @@ class DetectionQualityOut(BaseModel):
 
     model_config = ConfigDict(populate_by_name=True)
 
-    global_: GlobalMetricsOut = Field(alias="global")
+    global_: GlobalMetricsOut = Field(
+        alias="global",
+        description="Injected store-days and how many were found, for the scored rules only.",
+    )
     by_anomaly_type: dict[str, AnomalyTypeStatsOut]
-    false_positive_rate: float
-    false_positives: int
-    negative_universe: int
+    false_positive_rate: float = Field(
+        description="Share of clean store-days flagged, for the scored rules only."
+    )
+    false_positives: int = Field(
+        description="Clean store-days flagged, for the scored rules only."
+    )
+    negative_universe: int = Field(
+        description="Clean store-days the false-positive rate is taken over (scored rules only)."
+    )
     flag_rate: float
     total_flags: int
     total_metric_rows: int

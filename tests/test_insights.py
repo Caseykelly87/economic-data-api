@@ -273,7 +273,10 @@ def test_detection_quality_serves_scored_and_unscored_rule_blocks(client):
     assert body["scored_rules"] == raw["scored_rules"]
     assert body["unscored_rules"] == raw["unscored_rules"]
     assert body["unlabelled_outlier_store_days"] == raw["unlabelled_outlier_store_days"]
-    assert body["scope"] == raw["scope"]
+    # thresholds_derived_from_this_data is always present; null when the
+    # report does not state it.
+    expected_scope = {"thresholds_derived_from_this_data": None, **raw["scope"]}
+    assert body["scope"] == expected_scope
 
 
 def test_detection_quality_scored_rules_are_the_department_rules(client):
@@ -325,3 +328,23 @@ def test_report_whose_rates_cover_other_rules_is_rejected(client):
         with TestClient(app, raise_server_exceptions=False) as safe_client:
             resp = safe_client.get("/insights/detection-quality")
     assert resp.status_code == 500
+
+
+def test_scope_keys_added_by_the_etl_are_served(client):
+    """The ETL may add descriptive keys to scope (for example whether the
+    thresholds were derived from this data); they pass through."""
+    raw = _fake_raw()
+    raw["scope"]["thresholds_derived_from_this_data"] = True
+    raw["scope"]["limits"] = "Thresholds come from the same data they are scored on."
+    with patch(f"{DQ_SVC}._load_detection_quality_cached", return_value=raw):
+        scope = client.get("/insights/detection-quality").json()["scope"]
+    assert scope["thresholds_derived_from_this_data"] is True
+    assert scope["limits"] == "Thresholds come from the same data they are scored on."
+
+
+def test_openapi_says_which_fields_cover_only_the_scored_rules(client):
+    props = client.get("/openapi.json").json()["components"]["schemas"][
+        "DetectionQualityOut"
+    ]["properties"]
+    for field in ("global", "false_positive_rate", "false_positives", "negative_universe"):
+        assert "scored rules only" in props[field]["description"], field
