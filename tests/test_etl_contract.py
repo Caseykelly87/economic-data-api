@@ -51,7 +51,7 @@ DEPARTMENTS_PER_STORE = 10
 CANONICAL_FILES = {spec.setting: spec.filename for spec in GROCERY_FILES.values()}
 
 # SHA-256 of each bundled fixture, as reported by the ETL for its
-# data/processed/canonical/ output at commit 399ed61 (two-year window,
+# data/processed/canonical/ output at commit 316dc8c (two-year window,
 # 2024-01-01 to 2025-12-31). They are computed on the ETL side and pinned
 # here, so the test compares against an independent value rather than a
 # re-hash of the same bytes.
