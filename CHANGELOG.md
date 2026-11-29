@@ -15,8 +15,16 @@ All notable changes to this project are recorded here. The format follows
 - A PostgreSQL service container, the `mypy` step and path filters in the CI workflow, so a
   change that only touches documentation does not run the suite.
 - `CHANGELOG.md`, `CONTRIBUTING.md` and a pull request template.
+- `/insights/detection-quality` serves the report's optional `holdout` block, the same scoring
+  on a second simulation seed the thresholds were not fitted on, and `scope.window` and
+  `scope.training_seed`. All are `null` when the report does not have them. The holdout tests
+  against fitting to the specific injected instances; it does not test other anomaly types,
+  rates or magnitude ranges, and the docs and field descriptions say so. The `contract`
+  verdict does not use it.
 
 ### Changed
+- The bundled `detection_quality.json` is the ETL's report with the holdout block, and its
+  SHA-256 pin is updated. The four parquet files are unchanged.
 - The test client library is `httpx2`, the one Starlette 1.10 recommends for its `TestClient`.
   The suite now runs without the deprecation warning.
 - Type annotations in the logging setup and the dashboard summary so the type checker passes
