@@ -51,7 +51,7 @@ DEPARTMENTS_PER_STORE = 10
 CANONICAL_FILES = {spec.setting: spec.filename for spec in GROCERY_FILES.values()}
 
 # SHA-256 of each bundled fixture, as reported by the ETL for its
-# data/processed/canonical/ output at commit 3d672a6 (two-year window,
+# data/processed/canonical/ output at commit 399ed61 (two-year window,
 # 2024-01-01 to 2025-12-31). They are computed on the ETL side and pinned
 # here, so the test compares against an independent value rather than a
 # re-hash of the same bytes.
@@ -63,9 +63,9 @@ EXPECTED_FIXTURE_SHA256 = {
     "dim_stores.parquet":
         "000c99476fb0e34de1e659b80bf5cd86e992a4f99b6734a5ce8ae5c0c172f1fc",
     "anomaly_flags.parquet":
-        "f6ea8b6a78d6604f3ec07de8450058f61f0c834b7f1ba6b9c43fe6cc780feebb",
+        "9df0edb00f1bf94ab886b4d282ec6dec3d1ce7107c72e610ac718fe18b080c60",
     "detection_quality.json":
-        "e5cd4fc5b1a0312cd51ba2e029cf094f31bef72b571ddf618c7206797bd09a91",
+        "6f308ec2829dc26b4b5eb2e392c2018d49d55923e013513546d2b84cf5c57cd7",
 }
 
 # Extensions Git's autocrlf treats as text and normalizes to LF in the

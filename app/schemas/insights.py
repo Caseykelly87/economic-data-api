@@ -55,8 +55,7 @@ class ScopeOut(BaseModel):
     """What the report's numbers cover. The global block, by_anomaly_type
     and the false-positive fields cover the scored rules only.
 
-    Keys the ETL adds to scope beyond these (for example a limits
-    sentence) are passed through unchanged."""
+    Any further key the ETL adds to scope is passed through unchanged."""
 
     model_config = ConfigDict(extra="allow")
 
@@ -69,6 +68,11 @@ class ScopeOut(BaseModel):
         default=None,
         description="True when the band thresholds were derived from the same data the "
         "report scores. null when the report does not state it.",
+    )
+    limits: str | None = Field(
+        default=None,
+        description="What the figures can and cannot be used for, in the ETL's words. "
+        "null when the report does not state it.",
     )
 
 

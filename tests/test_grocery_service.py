@@ -66,7 +66,7 @@ def test_load_anomaly_flags_df_returns_dataframe():
     assert isinstance(df, pd.DataFrame)
     assert set(df.columns) == FLAG_COLS
     # The bundled fixture is the ETL canonical anomaly_flags parquet.
-    assert len(df) == 447
+    assert len(df) == 476
     assert isinstance(df["date"].iloc[0], date)
     # A known flag read off the canonical parquet: store 1's
     # gross_margin_band exception on 2024-02-29, a department margin of
@@ -185,8 +185,8 @@ def test_get_anomalies_returns_total_and_items():
     total, items = svc.get_anomalies(limit=500, offset=0)
     assert isinstance(total, int)
     # Full canonical anomaly_flags row count.
-    assert total == 447
-    assert len(items) == 447
+    assert total == 476
+    assert len(items) == 476
     assert all(isinstance(item, AnomalyFlagOut) for item in items)
     # The service sorts by (date, store_id, rule_id); the first flag is
     # store 7's department_coverage flag on the earliest flagged date: nine
@@ -239,16 +239,16 @@ def test_get_anomalies_pagination_honored():
     assert len(page_a) == 2
     assert len(page_b) == 2
     # Rows sort by (date, store_id, rule_id); offset=2 advances exactly two
-    # rows into that ordering. Store 7 on 2024-01-03 carries two flags, so
-    # the first page holds one store-day and the rule_id tiebreak decides
-    # their order.
+    # rows into that ordering. Store 7 on 2024-01-03 carries four flags,
+    # so both pages fall inside one store-day and the rule_id tiebreak
+    # decides the order.
     assert [(f.date, f.store_id, f.rule_id) for f in page_a] == [
         (date(2024, 1, 3), 7, "department_coverage"),
         (date(2024, 1, 3), 7, "labor_pct_band"),
     ]
     assert [(f.date, f.store_id, f.rule_id) for f in page_b] == [
-        (date(2024, 1, 4), 3, "avg_ticket_band"),
-        (date(2024, 1, 10), 1, "department_reconciliation"),
+        (date(2024, 1, 3), 7, "revenue_band"),
+        (date(2024, 1, 3), 7, "transactions_band"),
     ]
 
 

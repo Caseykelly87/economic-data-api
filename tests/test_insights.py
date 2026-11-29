@@ -273,10 +273,7 @@ def test_detection_quality_serves_scored_and_unscored_rule_blocks(client):
     assert body["scored_rules"] == raw["scored_rules"]
     assert body["unscored_rules"] == raw["unscored_rules"]
     assert body["unlabelled_outlier_store_days"] == raw["unlabelled_outlier_store_days"]
-    # thresholds_derived_from_this_data is always present; null when the
-    # report does not state it.
-    expected_scope = {"thresholds_derived_from_this_data": None, **raw["scope"]}
-    assert body["scope"] == expected_scope
+    assert body["scope"] == raw["scope"]
 
 
 def test_detection_quality_scored_rules_are_the_department_rules(client):
@@ -288,14 +285,16 @@ def test_detection_quality_scored_rules_are_the_department_rules(client):
 
 def test_detection_quality_fixture_values(client):
     """Values read off the bundled report: 295 of 297 injected store-days
-    found by the scored rules, no false positives, 447 flags in total."""
+    found by the scored rules, no false positives, 476 flags in total."""
     body = client.get("/insights/detection-quality").json()
     assert body["global"]["injected_pairs"] == 297
     assert body["global"]["matched_pairs"] == 295
     assert body["false_positives"] == 0
-    assert body["total_flags"] == 447
+    assert body["total_flags"] == 476
     assert body["scored_rules"]["gross_margin_band"]["true_positives"] == 67
-    assert body["unlabelled_outlier_store_days"] == 53
+    assert body["unlabelled_outlier_store_days"] == 61
+    assert body["scope"]["thresholds_derived_from_this_data"] is True
+    assert "not an estimate of accuracy on real data" in body["scope"]["limits"]
 
 
 def test_verdict_states_it_covers_only_the_scored_rules(client):
