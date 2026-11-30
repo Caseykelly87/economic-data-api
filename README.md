@@ -217,7 +217,7 @@ These are the checks CI runs (`.github/workflows/test.yml`, Python 3.12). `mypy`
 
 ### Running the PostgreSQL tests
 
-Point `TEST_DATABASE_URL` at a throwaway database. The tests create the schemas and tables from the models, empty them before each test and drop the tables at the end, so the database name must contain `test` or the tests skip themselves.
+Point `TEST_DATABASE_URL` at a throwaway database. The tests create the schemas and tables from the models, empty them before each test and drop the tables at the end, so the database name must end in `_test` or start with `test_`, or the tests skip themselves.
 
 ```bash
 docker run --rm -d -p 5432:5432 -e POSTGRES_PASSWORD=postgres -e POSTGRES_DB=economic_test postgres:16-alpine

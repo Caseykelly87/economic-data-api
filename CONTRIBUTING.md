@@ -34,7 +34,7 @@ python -m pytest -q --cov=app --cov-report=term-missing --cov-fail-under=90
 ```
 
 The tests under `tests/integration/` need a PostgreSQL database and are skipped without one. To
-run them, point `TEST_DATABASE_URL` at a throwaway database whose name contains `test`:
+run them, point `TEST_DATABASE_URL` at a throwaway database whose name ends in `_test` or starts with `test_`:
 
 ```bash
 export TEST_DATABASE_URL=postgresql+psycopg2://postgres:postgres@localhost:5432/economic_test

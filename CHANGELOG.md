@@ -10,7 +10,8 @@ All notable changes to this project are recorded here. The format follows
 - Integration tests that run the macro service and routes against a real PostgreSQL database
   (`tests/integration/`). They cover series listing with stable pagination, observations with
   date filters, the summary endpoint, an empty database and the macro component of `/health`.
-  They are skipped unless `TEST_DATABASE_URL` is set.
+  They are skipped unless `TEST_DATABASE_URL` is set and names a database that ends in `_test`
+  or starts with `test_`.
 - `mypy` type checking over `app` and `scripts`, configured in `mypy.ini`.
 - A PostgreSQL service container, the `mypy` step and path filters in the CI workflow, so a
   change that only touches documentation does not run the suite.
