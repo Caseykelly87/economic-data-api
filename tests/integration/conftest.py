@@ -7,8 +7,8 @@ needs no database.
 
 The tests create the schemas and tables from app/models/economic.py,
 truncate them before each test and drop the tables at the end of the
-session. The database name must contain "test" so that a URL copied from
-a real deployment is refused rather than wiped.
+session. The database name must end in "_test" or start with "test_" so
+that a URL copied from a real deployment is refused rather than wiped.
 """
 import os
 from collections.abc import Iterator
@@ -82,13 +82,21 @@ SUMMARY_ROWS = [
 ]
 
 
+def is_disposable_database_name(name: str) -> bool:
+    """True for names that mark a throwaway database: ``x_test`` or ``test_x``."""
+    return name.endswith("_test") or name.startswith("test_")
+
+
 def _test_url() -> str:
     url = os.environ.get("TEST_DATABASE_URL")
     if not url:
         pytest.skip("TEST_DATABASE_URL is not set; PostgreSQL integration tests need a database")
     database = make_url(url).database or ""
-    if "test" not in database:
-        pytest.skip(f"database name {database!r} does not contain 'test'; refusing to wipe it")
+    if not is_disposable_database_name(database):
+        pytest.skip(
+            f"database name {database!r} does not end in '_test' or start with 'test_'; "
+            "refusing to wipe it"
+        )
     return url
 
 
