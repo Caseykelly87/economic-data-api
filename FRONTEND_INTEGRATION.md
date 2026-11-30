@@ -300,22 +300,52 @@ Scope matters here. Only three rules have injected anomalies to be scored agains
     "scored_rule_ids": ["department_coverage", "department_reconciliation", "gross_margin_band"],
     "unscored_rule_ids": ["revenue_band", "labor_pct_band", "avg_ticket_band", "transactions_band", "yoy_comp", "revenue_zscore_28d"],
     "global_and_false_positive_rate_cover": "scored_rules",
+    "window": {"start": "2024-01-01", "end": "2025-12-31"},
+    "training_seed": 42,
     "thresholds_derived_from_this_data": true,
-    "limits": "The thresholds were derived from this same labelled sim data, with the injected store-days excluded, so these figures are a regression check on this sim, not an estimate of accuracy on real data."
+    "limits": "The thresholds were fitted on the training seed's labelled sim data, with the injected store-days excluded, and are reported on that data and on a holdout seed they were not fitted on. The holdout has different anomaly counts, dates, stores and departments and its own clean-day distribution, so it tests against fitting to specific injected instances. It does not test other anomaly types, rates or magnitude ranges: the sim uses the same 5% rate, type weights and size ranges for every seed. Both sets of figures are a regression check on this sim, not an estimate of accuracy on real data."
   },
-  "contract": {
-    "covers": "scored_rules",
-    "rule_ids": ["department_coverage", "department_reconciliation", "gross_margin_band"],
-    "description": "Regression floor for the scored department rules only (rules with injected anomalies to score against). It is not a measure of overall detection accuracy; the other rules are reported under unscored_rules without recall or precision.",
-    "global_recall_threshold": 0.35,
-    "fpr_threshold": 0.1,
-    "passes": true,
-    "reasons": []
-  }
+  "holdout": {
+    "seed": 43,
+    "window": {"start": "2024-01-01", "end": "2025-12-31"},
+    "thresholds_refit": false,
+    "global": {"injected_pairs": 313, "matched_pairs": 313, "recall": 1.0},
+    "by_anomaly_type": {
+      "duplicate_row": {"injected": 27, "matched": 27, "recall": 1.0},
+      "integrity_breach": {"injected": 133, "matched": 133, "recall": 1.0},
+      "margin_outlier": {"injected": 60, "matched": 60, "recall": 1.0},
+      "missing_department": {"injected": 93, "matched": 93, "recall": 1.0}
+    },
+    "false_positive_rate": 0.0,
+    "false_positives": 0,
+    "negative_universe": 5535,
+    "flag_rate": 0.08378932968536251,
+    "total_flags": 490,
+    "total_metric_rows": 5848,
+    "scored_rules": {
+      "department_coverage": {"target_anomaly_types": ["missing_department", "duplicate_row"], "target_store_days": 120, "flagged_store_days": 120, "true_positives": 120, "recall": 1.0, "false_positives": 0, "other_injected_store_days": 0},
+      "department_reconciliation": {"target_anomaly_types": ["integrity_breach"], "target_store_days": 133, "flagged_store_days": 160, "true_positives": 133, "recall": 1.0, "false_positives": 0, "other_injected_store_days": 27},
+      "gross_margin_band": {"target_anomaly_types": ["margin_outlier"], "target_store_days": 60, "flagged_store_days": 60, "true_positives": 60, "recall": 1.0, "false_positives": 0, "other_injected_store_days": 0}
+    },
+    "unscored_rules": {
+      "revenue_band": {"flagged_store_days": 10, "on_clean_store_days": 5, "on_injected_store_days": 5},
+      "labor_pct_band": {"flagged_store_days": 77, "on_clean_store_days": 16, "on_injected_store_days": 61},
+      "avg_ticket_band": {"flagged_store_days": 15, "on_clean_store_days": 15, "on_injected_store_days": 0},
+      "transactions_band": {"flagged_store_days": 8, "on_clean_store_days": 3, "on_injected_store_days": 5},
+      "yoy_comp": {"flagged_store_days": 20, "on_clean_store_days": 9, "on_injected_store_days": 11},
+      "revenue_zscore_28d": {"flagged_store_days": 20, "on_clean_store_days": 17, "on_injected_store_days": 3}
+    },
+    "unlabelled_outlier_store_days": 61
+  },
+  "contract": {"covers": "scored_rules", "rule_ids": ["department_coverage", "department_reconciliation", "gross_margin_band"], "description": "Regression floor for the scored department rules only (rules with injected anomalies to score against). It is not a measure of overall detection accuracy; the other rules are reported under unscored_rules without recall or precision.", "global_recall_threshold": 0.35, "fpr_threshold": 0.1, "passes": true, "reasons": []}
 }
 ```
 
-`scope.thresholds_derived_from_this_data` is `true` when the band thresholds were set from the same simulated data the report scores, and `scope.limits` is the ETL's own sentence on what the figures can be used for; show it with the numbers. Both are `null` in a report that does not state them, and any further key the ETL adds to `scope` is passed through.
+`scope.thresholds_derived_from_this_data` is `true` when the band thresholds were set from the same simulated data the report scores, and `scope.limits` is the ETL's own text on what the figures can be used for; show it whole, next to the numbers, and do not paraphrase it. `scope.window` is the date range of the simulated data (`start`, `end`) and `scope.training_seed` is the simulation seed the thresholds were fitted on and the top-level figures are scored on. All four are `null` in a report that does not state them, and any further key the ETL adds to `scope` is passed through.
+
+**`holdout`** repeats the scoring on a second simulation seed whose data the thresholds were not fitted on. It is `null` when the report has no holdout, so check for it before rendering. Fields: `seed`, `window` (`start`, `end`), `thresholds_refit` (false), `global`, `by_anomaly_type`, `false_positive_rate`, `false_positives`, `negative_universe`, `flag_rate`, `total_flags`, `total_metric_rows`, `scored_rules`, `unscored_rules` and `unlabelled_outlier_store_days`, each with the same shape and meaning as the top-level field of the same name, and `global`, `by_anomaly_type` and the false-positive fields again covering the scored rules only. The top-level fields stay the training seed's figures; `contract` is computed from them and ignores the holdout.
+
+What the holdout shows and what it does not: it tests against fitting to the specific injected instances of the training seed, because the second seed has different anomaly counts, dates, stores and departments. It does not test other anomaly types, rates or magnitude ranges, since the simulation uses the same 5% rate, type weights and size ranges for every seed. A high holdout recall is a regression check on this simulation. Do not present it as proof of general accuracy or as an estimate of accuracy on real data.
 
 `flag_rate` and `total_flags` count flags from all nine rules. The keys of `by_anomaly_type`, `scored_rules` and `unscored_rules` come from the data; do not hard-code them.
 

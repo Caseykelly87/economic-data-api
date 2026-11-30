@@ -6,6 +6,7 @@ import os
 from datetime import date
 from functools import lru_cache
 from pathlib import Path
+from typing import cast
 
 import pandas as pd
 import pyarrow.parquet as pq
@@ -315,7 +316,7 @@ def get_dashboard_summary(
             metrics.groupby("store_id")["total_sales"].sum().sort_values(ascending=False)
         )
         top_stores = [
-            StoreRevenueRank(store_id=int(sid), total_sales=round(float(v), 2))
+            StoreRevenueRank(store_id=int(cast(int, sid)), total_sales=round(float(v), 2))
             for sid, v in store_totals.head(5).items()
         ]
 
@@ -327,7 +328,7 @@ def get_dashboard_summary(
         )
         trend = [
             DailySalesPoint(
-                date=d,
+                date=cast(date, d),
                 total_sales=round(float(row.total_sales), 2),
                 transaction_count=int(row.transaction_count),
             )

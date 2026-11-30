@@ -21,6 +21,7 @@ from app.schemas.insights import (
     ContractOut,
     DetectionQualityOut,
     GlobalMetricsOut,
+    HoldoutOut,
     ScopeOut,
     ScoredRuleOut,
     UnscoredRuleOut,
@@ -110,6 +111,7 @@ def build_detection_quality(raw: dict) -> DetectionQualityOut:
         unscored_rules={k: UnscoredRuleOut(**v) for k, v in raw["unscored_rules"].items()},
         unlabelled_outlier_store_days=raw["unlabelled_outlier_store_days"],
         scope=scope,
+        holdout=HoldoutOut(**raw["holdout"]) if raw.get("holdout") is not None else None,
         contract=contract,
     )
 

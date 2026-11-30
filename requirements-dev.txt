@@ -1,4 +1,6 @@
-httpx==0.28.1
+httpx2==2.16.2
 pytest==9.2.0
 pytest-cov==7.1.0
 ruff==0.15.12
+mypy==2.4.1
+pandas-stubs==2.2.3.241126

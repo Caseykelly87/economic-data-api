@@ -32,6 +32,7 @@ or redirected.
 
 from __future__ import annotations
 
+import io
 import logging
 import os
 import sys
@@ -89,17 +90,20 @@ def configure_logging(level: str | None = "INFO", fmt: str | None = None) -> Non
     """
     # Windows cp1252 fix: reconfigure stdout to utf-8 so non-ASCII
     # characters don't crash when output is piped or redirected.
-    try:
-        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
-    except (AttributeError, ValueError):
-        pass
+    # Only a real text stream can be reconfigured; a captured or
+    # replaced stdout is left alone.
+    if isinstance(sys.stdout, io.TextIOWrapper):
+        try:
+            sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+        except ValueError:
+            pass
 
     numeric_level = _resolve_level(level)
     output_format = _resolve_format(fmt)
 
     timestamper = structlog.processors.TimeStamper(fmt="iso", utc=True)
 
-    shared_processors = [
+    shared_processors: list[structlog.types.Processor] = [
         # contextvars must come first so request_id and other bound
         # values appear on every log line emitted during the request
         # lifetime
@@ -113,6 +117,7 @@ def configure_logging(level: str | None = "INFO", fmt: str | None = None) -> Non
         structlog.processors.format_exc_info,
     ]
 
+    renderer: structlog.types.Processor
     if output_format == "json":
         renderer = structlog.processors.JSONRenderer()
     else:

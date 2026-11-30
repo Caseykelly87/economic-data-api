@@ -51,6 +51,13 @@ class UnscoredRuleOut(BaseModel):
     on_injected_store_days: int
 
 
+class WindowOut(BaseModel):
+    """An inclusive date range, as ISO ``YYYY-MM-DD`` strings."""
+
+    start: str
+    end: str
+
+
 class ScopeOut(BaseModel):
     """What the report's numbers cover. The global block, by_anomaly_type
     and the false-positive fields cover the scored rules only.
@@ -64,6 +71,16 @@ class ScopeOut(BaseModel):
     scored_rule_ids: list[str]
     unscored_rule_ids: list[str]
     global_and_false_positive_rate_cover: Literal["scored_rules"]
+    window: WindowOut | None = Field(
+        default=None,
+        description="Date range of the simulation data the report scores. "
+        "null when the report does not state it.",
+    )
+    training_seed: int | None = Field(
+        default=None,
+        description="Simulation seed of the data the thresholds were fitted on and the "
+        "top-level figures are scored on. null when the report does not state it.",
+    )
     thresholds_derived_from_this_data: bool | None = Field(
         default=None,
         description="True when the band thresholds were derived from the same data the "
@@ -74,6 +91,42 @@ class ScopeOut(BaseModel):
         description="What the figures can and cannot be used for, in the ETL's words. "
         "null when the report does not state it.",
     )
+
+
+class HoldoutOut(BaseModel):
+    """The same scoring repeated on a second simulation seed whose data
+    the thresholds were not fitted on (``thresholds_refit`` is false).
+
+    This tests against fitting to the specific injected instances of the
+    training seed. The second seed has different anomaly counts, dates,
+    stores and departments, but the simulation uses the same anomaly
+    types, rates and magnitude ranges for every seed, so a high recall
+    here is not evidence of accuracy on other anomaly types or on real
+    data. ``scope.limits`` states this in the ETL's words. The ``contract``
+    verdict does not use these figures."""
+
+    seed: int
+    window: WindowOut
+    thresholds_refit: bool
+    global_: GlobalMetricsOut = Field(
+        alias="global",
+        description="Injected store-days and how many were found on the holdout seed, "
+        "for the scored rules only.",
+    )
+    by_anomaly_type: dict[str, AnomalyTypeStatsOut]
+    false_positive_rate: float = Field(
+        description="Share of clean holdout store-days flagged, for the scored rules only."
+    )
+    false_positives: int
+    negative_universe: int
+    flag_rate: float
+    total_flags: int
+    total_metric_rows: int
+    scored_rules: dict[str, ScoredRuleOut]
+    unscored_rules: dict[str, UnscoredRuleOut]
+    unlabelled_outlier_store_days: int
+
+    model_config = ConfigDict(populate_by_name=True)
 
 
 class ContractOut(BaseModel):
@@ -123,4 +176,11 @@ class DetectionQualityOut(BaseModel):
     unscored_rules: dict[str, UnscoredRuleOut]
     unlabelled_outlier_store_days: int
     scope: ScopeOut
+    holdout: HoldoutOut | None = Field(
+        default=None,
+        description="The same scoring on a second simulation seed the thresholds were not "
+        "fitted on. It tests against fitting to specific injected instances; it does not "
+        "test other anomaly types, rates or magnitudes and is not an estimate of accuracy "
+        "on real data. null when the report has no holdout.",
+    )
     contract: ContractOut
