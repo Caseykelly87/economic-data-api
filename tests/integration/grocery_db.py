@@ -55,7 +55,8 @@ def drop_schema(engine: Engine) -> None:
 def truncate(engine: Engine) -> None:
     tables = ", ".join(f"{t.schema}.{t.name}" for t in TABLES)
     with engine.begin() as conn:
-        conn.execute(text(f"TRUNCATE {tables} RESTART IDENTITY"))
+        # CASCADE: the ETL's own schema has more tables referencing the run log.
+        conn.execute(text(f"TRUNCATE {tables} RESTART IDENTITY CASCADE"))
 
 
 def with_line_numbers(df: pd.DataFrame, load_id: int) -> pd.DataFrame:
