@@ -59,6 +59,7 @@ A `422` example, for `/store-metrics?store_id=0` (ids start at 1; an id above th
 
 - Macro endpoints with no database configured: `"Macro database is not configured: set DATABASE_URL, or DB_HOST, DB_NAME, DB_USER."` (the list names only the missing variables).
 - Macro endpoints when the database does not answer: `"The database is not available."`
+- Any grocery endpoint while the database is reachable but busy (no free connection in time, or a statement cancelled by the server's timeout): `"The database is busy. Retry shortly."` with a `Retry-After: 5` header. Retry after that many seconds; the next request reads the database again.
 - Grocery endpoints whose file does not exist: `"Grocery data file store_daily_metrics is not available."`
 - `/health` when a grocery data set cannot be read (see section 4.1).
 

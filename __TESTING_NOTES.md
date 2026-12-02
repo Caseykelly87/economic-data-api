@@ -53,6 +53,8 @@ Two techniques recur in the business-correctness tests:
 - `tests/integration/test_summary_parity.py` does the same for every `/summary/*` endpoint, with and without the department mart, and checks that a new pipeline run, or a run that finishes, makes the next request recompute.
 - `tests/integration/test_grocery_database_states.py` covers empty and missing landing tables (fixtures, reason `empty`), no run yet, data after 2025, replace-per-date, and a database failure part way through a request (answered from the files).
 - `test_grocery_source.py` covers the cases without a database: no URL, a refused connection, the wait before the next try. `test_no_secrets_in_logs.py` calls every endpoint against a refusing database and asserts that neither the host nor the password appears in a response or a log event.
+- `test_database_busy.py` and `tests/integration/test_slow_database.py` separate a busy database from a missing one: a role with a short `statement_timeout` held up by a table lock, and an exhausted one-connection pool, both answer 503 with `Retry-After` and leave database mode on. `test_malformed_database_url.py` covers a `DATABASE_URL` that cannot be parsed. `test_summary_parity.py` also covers a mart the role cannot read.
+- `test_labor_mean.py` checks average labor cost on every day, every month and the whole window against the formula the file-only API used, and the parity test checks both sources on the same ranges.
 - `test_grocery_read_models.py` parses the pinned copy of the ETL's schema document (`tests/contracts/etl_database_schema.md`) and compares it with the read models.
 
 **Page summaries**
