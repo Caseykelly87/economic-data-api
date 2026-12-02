@@ -63,5 +63,5 @@ def test_run_times_are_utc_whatever_the_session_time_zone(client, use_database, 
     session_module.get_engine.cache_clear()
     grocery_source.reset()
     run = client.get("/freshness").json()["last_run"]
-    assert run["started_at"].endswith(("+00:00", "Z"))
-    assert run["finished_at"].endswith(("+00:00", "Z"))
+    assert run["started_at"].endswith("Z")
+    assert run["finished_at"].endswith("Z")

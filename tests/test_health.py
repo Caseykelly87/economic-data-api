@@ -237,3 +237,35 @@ def test_health_with_an_unreachable_database_serves_fixtures_and_says_why(client
     grocery = resp.json()["grocery_pipeline"]
     assert (grocery["mode"], grocery["reason"]) == ("fixture", "unreachable")
     assert "hunter2" not in resp.text and "127.0.0.1" not in resp.text
+
+
+def test_health_writes_run_times_with_z_like_freshness(client, monkeypatch):
+    """/health and /freshness both give UTC times as ...Z, not +00:00."""
+    from datetime import UTC, date, datetime
+
+    from app.services import grocery_source, health
+
+    run = grocery_source.RunInfo(
+        42,
+        "succeeded",
+        datetime(2026, 12, 2, 11, 5, 12, tzinfo=UTC),
+        datetime(2026, 12, 2, 11, 6, 40, tzinfo=UTC),
+    )
+    state = grocery_source.DataState(
+        source="database",
+        reason=None,
+        data_through=date(2026, 12, 1),
+        last_run=run,
+        token=("database",),
+    )
+    monkeypatch.setattr(grocery_source, "resolve_state", lambda: state)
+    monkeypatch.setattr(health, "get_engine", lambda: None)
+    monkeypatch.setattr(health, "DatabaseRepository", lambda engine: None)
+    monkeypatch.setattr(health, "_database_datasets", lambda repo: health._file_datasets())
+
+    last_run = client.get("/health").json()["grocery_pipeline"]["last_run"]
+    assert last_run["started_at"] == "2026-12-02T11:05:12Z"
+    assert last_run["finished_at"] == "2026-12-02T11:06:40Z"
+    freshness = client.get("/freshness").json()["last_run"]
+    assert freshness["started_at"] == last_run["started_at"]
+    assert freshness["finished_at"] == last_run["finished_at"]

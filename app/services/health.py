@@ -71,7 +71,7 @@ def grocery_health() -> dict[str, Any]:
         "mode": mode,
         "reason": fresh.reason,
         "data_through": fresh.data_through,
-        "last_run": None if fresh.last_run is None else fresh.last_run.model_dump(),
+        "last_run": None if fresh.last_run is None else fresh.last_run.model_dump(mode="json"),
         "stale": fresh.stale,
         "datasets": datasets,
     }
