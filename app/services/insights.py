@@ -26,7 +26,7 @@ from app.schemas.insights import (
     ScoredRuleOut,
     UnscoredRuleOut,
 )
-from app.services.grocery import require_file
+from app.services.grocery_files import require_file
 
 # Detection pass thresholds, copied from CONTRACT_GLOBAL_RECALL and
 # CONTRACT_FPR in the ETL's scripts/evaluate_detection.py. The copy is
