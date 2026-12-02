@@ -90,8 +90,14 @@ def mark_database_failed(exc: BaseException) -> None:
 
 
 def _file_state(reason: str) -> DataState:
-    df = load_store_metrics_df()
-    data_through = df["date"].max() if not df.empty else None
+    try:
+        df = load_store_metrics_df()
+        data_through = df["date"].max() if not df.empty else None
+    except Exception as exc:
+        # A missing or unreadable file: the request that needs the rows
+        # fails on its own read; /health reports the file as unreadable.
+        logger.warning("grocery_data_through_unknown", error_type=type(exc).__name__)
+        data_through = None
     return DataState(
         source="fixture",
         reason=reason,

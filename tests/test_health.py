@@ -72,15 +72,15 @@ def test_health_returns_503_when_one_file_is_unreadable(client, live_copies, nam
     with patch.multiple(settings, **live_copies):
         resp = client.get("/health")
     assert resp.status_code == 503
-    files = resp.json()["grocery_pipeline"]["files"]
-    assert files[name] == {"source": "live", "readable": False}
+    files = resp.json()["grocery_pipeline"]["datasets"]
+    assert files[name] == {"source": "live", "readable": False, "data_through": None}
     assert all(f["readable"] for n, f in files.items() if n != name)
 
 
 # --- grocery mode and per-file source --------------------------------------
 
 def test_health_reports_every_file_including_detection_quality(client):
-    files = client.get("/health").json()["grocery_pipeline"]["files"]
+    files = client.get("/health").json()["grocery_pipeline"]["datasets"]
     assert set(files) == {
         "store_daily_metrics",
         "department_daily_metrics",
@@ -94,22 +94,24 @@ def test_health_mode_is_fixture_when_no_live_paths_set(client):
     grocery = client.get("/health").json()["grocery_pipeline"]
     assert grocery["status"] == "healthy"
     assert grocery["mode"] == "fixture"
-    assert all(f == {"source": "fixture", "readable": True} for f in grocery["files"].values())
+    assert all(
+        (f["source"], f["readable"]) == ("fixture", True) for f in grocery["datasets"].values()
+    )
 
 
 def test_health_mode_is_live_when_every_live_path_resolves(client, live_copies):
     with patch.multiple(settings, **live_copies):
         grocery = client.get("/health").json()["grocery_pipeline"]
     assert grocery["mode"] == "live"
-    assert all(f["source"] == "live" for f in grocery["files"].values())
+    assert all(f["source"] == "live" for f in grocery["datasets"].values())
 
 
 def test_health_mode_is_mixed_when_only_some_live_paths_resolve(client, live_copies):
     with patch.object(settings, "STORE_METRICS_PATH", live_copies["STORE_METRICS_PATH"]):
         grocery = client.get("/health").json()["grocery_pipeline"]
     assert grocery["mode"] == "mixed"
-    assert grocery["files"]["store_daily_metrics"]["source"] == "live"
-    assert grocery["files"]["anomaly_flags"]["source"] == "fixture"
+    assert grocery["datasets"]["store_daily_metrics"]["source"] == "live"
+    assert grocery["datasets"]["anomaly_flags"]["source"] == "fixture"
 
 
 def test_health_reports_fixture_source_for_a_configured_but_missing_live_path(
@@ -119,7 +121,8 @@ def test_health_reports_fixture_source_for_a_configured_but_missing_live_path(
     with patch.multiple(settings, **paths):
         grocery = client.get("/health").json()["grocery_pipeline"]
     assert grocery["mode"] == "mixed"
-    assert grocery["files"]["dim_stores"] == {"source": "fixture", "readable": True}
+    assert grocery["datasets"]["dim_stores"]["source"] == "fixture"
+    assert grocery["datasets"]["dim_stores"]["readable"] is True
 
 
 def test_health_payload_contains_no_filesystem_paths(client, live_copies, tmp_path):
@@ -164,8 +167,9 @@ def test_health_macro_db_failure_log_carries_no_traceback(client, mock_db):
     assert len(probe_warnings) == 1, "expected exactly one DB probe warning"
     kwargs = probe_warnings[0].kwargs
     assert "exc_info" not in kwargs
-    assert kwargs["error"] == "Connection refused"
     assert kwargs["error_type"] == "Exception"
+    # A driver's message names the host, so it is not logged.
+    assert "error" not in kwargs
 
 
 @pytest.mark.parametrize(
@@ -189,7 +193,47 @@ def test_detection_quality_that_the_endpoint_would_reject_is_not_readable(
     with patch.multiple(settings, **live_copies):
         resp = client.get("/health")
     assert resp.status_code == 503
-    assert resp.json()["grocery_pipeline"]["files"]["detection_quality"] == {
+    assert resp.json()["grocery_pipeline"]["datasets"]["detection_quality"] == {
         "source": "live",
         "readable": False,
+        "data_through": None,
     }
+
+
+# --- freshness fields -------------------------------------------------------
+
+def test_health_reports_fixture_freshness_per_data_set(client):
+    grocery = client.get("/health").json()["grocery_pipeline"]
+    assert grocery["reason"] == "not_configured"
+    assert grocery["data_through"] == "2025-12-31"
+    assert grocery["last_run"] is None
+    assert grocery["stale"] is False
+    through = {name: d["data_through"] for name, d in grocery["datasets"].items()}
+    assert through == {
+        "store_daily_metrics": "2025-12-31",
+        "department_daily_metrics": "2025-12-31",
+        "anomaly_flags": "2025-12-31",
+        "dim_stores": None,
+        "detection_quality": None,
+    }
+
+
+def test_health_with_an_unreachable_database_serves_fixtures_and_says_why(client, monkeypatch):
+    from pydantic import SecretStr
+
+    from app.db import session as session_module
+    from app.services import grocery_source
+
+    secret_url = "postgresql://reader:hunter2@127.0.0.1:1/econ_test"
+    monkeypatch.setattr(settings, "DATABASE_URL", SecretStr(secret_url))
+    session_module.get_engine.cache_clear()
+    grocery_source.reset()
+    try:
+        resp = client.get("/health")
+    finally:
+        session_module.get_engine.cache_clear()
+        grocery_source.reset()
+    assert resp.status_code == 200
+    grocery = resp.json()["grocery_pipeline"]
+    assert (grocery["mode"], grocery["reason"]) == ("fixture", "unreachable")
+    assert "hunter2" not in resp.text and "127.0.0.1" not in resp.text

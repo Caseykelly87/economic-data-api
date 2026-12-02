@@ -4,6 +4,7 @@ import uuid
 
 import structlog
 from fastapi import Depends, FastAPI, Request
+from fastapi.encoders import jsonable_encoder
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from prometheus_fastapi_instrumentator import Instrumentator
@@ -29,7 +30,7 @@ from app.core.config import GROCERY_FILES, settings
 from app.core.errors import ServiceUnavailableError
 from app.core.logging_config import configure_logging
 from app.db.session import get_optional_db
-from app.services.grocery import probe_files as probe_grocery_files
+from app.services.health import grocery_health
 
 # Configure logging before the app object is used by anything else.
 configure_logging(settings.LOG_LEVEL, settings.LOG_FORMAT)
@@ -191,24 +192,22 @@ def health_check(db: Session | None = Depends(get_optional_db)):
     """
     Component-level health check.
 
-    grocery_pipeline: each of the five grocery files with its actual
-    source ("live" or "fixture") and whether it can be read, plus an
-    overall mode of "live", "fixture" or "mixed". If any file cannot be
-    read, the grocery status is "unavailable" and the response is 503.
+    grocery_pipeline: the source being served (mode "database", or
+    "live", "fixture" or "mixed" for the files), why the files are served
+    when a database is configured (reason), the latest date covered, the
+    latest pipeline run, whether the data is stale, and for each data set
+    its source, whether it can be read and the latest date it covers. If
+    a data set cannot be read, the grocery status is "unavailable" and the
+    response is 503.
 
     macro_pipeline: "healthy", "unavailable" (database configured but not
     answering; overall status "degraded", still 200) or "not_configured"
     (no database settings; overall status unaffected).
 
-    The payload never contains filesystem paths.
+    The payload never contains filesystem paths, hosts or credentials.
     """
-    files = probe_grocery_files()
-    grocery_available = all(f["readable"] for f in files.values())
-    grocery = {
-        "status": "healthy" if grocery_available else "unavailable",
-        "mode": settings.grocery_data_source,
-        "files": files,
-    }
+    grocery = grocery_health()
+    grocery_available = grocery["status"] == "healthy"
 
     if db is None:
         macro = {"status": "not_configured", "reason": settings.database_not_configured_reason}
@@ -217,11 +216,8 @@ def health_check(db: Session | None = Depends(get_optional_db)):
             db.execute(text("SELECT 1"))
             macro = {"status": "healthy"}
         except Exception as exc:
-            logger.warning(
-                "health_macro_db_check_failed",
-                error=str(exc),
-                error_type=type(exc).__name__,
-            )
+            # The driver's message names the host, so only the type is logged.
+            logger.warning("health_macro_db_check_failed", error_type=type(exc).__name__)
             macro = {"status": "unavailable", "reason": "database unreachable"}
 
     if not grocery_available:
@@ -233,12 +229,12 @@ def health_check(db: Session | None = Depends(get_optional_db)):
 
     return JSONResponse(
         status_code=http_status,
-        content={
+        content=jsonable_encoder({
             "status": overall_status,
             "version": settings.API_VERSION,
             "grocery_pipeline": grocery,
             "macro_pipeline": macro,
-        },
+        }),
     )
 
 
