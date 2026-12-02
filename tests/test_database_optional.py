@@ -14,7 +14,7 @@ from app.core.config import Settings, settings
 from app.db import session as session_module
 from app.main import app
 
-DB_FIELDS = ("DB_HOST", "DB_NAME", "DB_USER", "DB_PASSWORD")
+DB_FIELDS = ("DATABASE_URL", "DB_HOST", "DB_NAME", "DB_USER", "DB_PASSWORD")
 
 
 @contextmanager
@@ -88,5 +88,22 @@ def test_engine_sets_a_connect_timeout():
         kwargs = mock_create.call_args.kwargs
         assert kwargs["connect_args"]["connect_timeout"] == settings.DB_CONNECT_TIMEOUT
         assert settings.DB_CONNECT_TIMEOUT > 0
+    finally:
+        session_module.get_engine.cache_clear()
+
+
+def test_engine_tests_connections_and_keeps_the_pool_small():
+    """A pooled serverless database closes idle connections and limits
+    how many one client may hold."""
+    session_module.get_engine.cache_clear()
+    try:
+        with patch.multiple(settings, DB_HOST="db", DB_NAME="econ", DB_USER="reader"), \
+             patch.object(session_module, "create_engine") as mock_create:
+            session_module.get_engine()
+        kwargs = mock_create.call_args.kwargs
+        assert kwargs["pool_pre_ping"] is True
+        assert kwargs["pool_size"] == settings.DB_POOL_SIZE
+        assert kwargs["max_overflow"] == settings.DB_MAX_OVERFLOW
+        assert kwargs["pool_recycle"] == settings.DB_POOL_RECYCLE_SECONDS
     finally:
         session_module.get_engine.cache_clear()
