@@ -56,3 +56,29 @@ def test_cache_is_bounded(monkeypatch):
     assert response_cache.stats()["entries"] == 3
     assert response_cache.get_or_build(("k", 4), lambda: -1) == 4
     assert response_cache.get_or_build(("k", 0), lambda: -1) == -1
+
+
+def test_filtered_exception_requests_are_not_cached(client):
+    """Each distinct date range would be a new entry of up to 1000 rows;
+    anonymous callers could fill the instance's memory with them."""
+    client.get("/summary/exceptions")
+    entries = response_cache.stats()["entries"]
+    for day in range(1, 29):
+        client.get("/summary/exceptions", params={"start_date": f"2025-02-{day:02d}"})
+    assert response_cache.stats()["entries"] == entries
+
+
+def test_filtered_exceptions_are_cut_from_the_cached_whole_set(client):
+    whole = client.get("/summary/exceptions").json()
+    part = client.get(
+        "/summary/exceptions", params={"start_date": "2025-12-01", "end_date": "2025-12-31"}
+    ).json()
+    expected = [i for i in whole["items"] if "2025-12-01" <= i["date"] <= "2025-12-31"]
+    assert part["items"] == expected
+    assert part["total"] == len(expected)
+
+
+def test_the_cache_holds_a_few_dozen_entries_at_most():
+    # One data token needs 3 index summaries plus one per store and per
+    # department (8 + 10 today) plus the exceptions set.
+    assert response_cache.MAX_ENTRIES <= 32

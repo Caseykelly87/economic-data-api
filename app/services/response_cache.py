@@ -16,7 +16,10 @@ from typing import TypeVar
 
 T = TypeVar("T")
 
-MAX_ENTRIES = 256
+# One data token needs about 22 entries today (three index summaries, one
+# per store and per department, the exceptions set); entries for older
+# tokens age out. Filtered exception requests are never cached.
+MAX_ENTRIES = 32
 
 _lock = threading.Lock()
 _entries: OrderedDict[Hashable, object] = OrderedDict()

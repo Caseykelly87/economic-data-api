@@ -549,9 +549,16 @@ def _build_exceptions(
 
 
 def get_exceptions(start_date: date | None = None, end_date: date | None = None) -> ExceptionsOut:
-    body, fresh = _cached(
-        "summary_exceptions",
-        (start_date, end_date),
-        lambda repo: _build_exceptions(repo, start_date, end_date),
-    )
+    """The whole set is cached. A date-filtered request is computed each
+    time: every distinct range would otherwise be a cache entry of up to
+    1000 rows, and anyone can send many ranges."""
+    if start_date is None and end_date is None:
+        body, fresh = _cached(
+            "summary_exceptions", (), lambda repo: _build_exceptions(repo, None, None)
+        )
+    else:
+        body, state = read(
+            "summary_exceptions", lambda repo, _s: _build_exceptions(repo, start_date, end_date)
+        )
+        fresh = freshness(state)
     return ExceptionsOut(**body, freshness=fresh)
