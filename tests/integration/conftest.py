@@ -32,6 +32,7 @@ from app.models.economic import (
     MartInflation,
     MartLaborMarket,
 )
+from tests.integration import grocery_db
 
 SCHEMAS = ("raw", "public_analytics")
 
@@ -185,3 +186,28 @@ def pg_client(seeded_db: Engine, monkeypatch: pytest.MonkeyPatch) -> Iterator[Te
 @pytest.fixture
 def empty_pg_client(empty_db: Engine, monkeypatch: pytest.MonkeyPatch) -> Iterator[TestClient]:
     yield from _client_for(empty_db, monkeypatch)
+
+
+# ---------------------------------------------------------------------------
+# Grocery landing tables
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture(scope="session")
+def grocery_engine() -> Iterator[Engine]:
+    """The disposable database with the landing tables holding the
+    bundled files (one run). Tests that change the data restore it."""
+    engine = create_engine(_test_url())
+    grocery_db.create_schema(engine)
+    grocery_db.load_canonical(engine)
+    yield engine
+    grocery_db.drop_schema(engine)
+    engine.dispose()
+
+
+@pytest.fixture
+def restore_canonical(grocery_engine: Engine) -> Iterator[Engine]:
+    """For tests that change the landing tables: reload the bundled
+    files afterwards."""
+    yield grocery_engine
+    grocery_db.load_canonical(grocery_engine)
