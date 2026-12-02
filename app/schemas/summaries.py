@@ -1,0 +1,249 @@
+"""Response models for /freshness and the /summary/* page endpoints.
+
+Money is rounded to 2 decimals and ratios to 6 in every aggregate, so
+the database and the files give the same numbers. Margins are weighted
+by net sales. Department figures are computed after dropping exact
+duplicate rows, and each response says how many were dropped.
+"""
+from datetime import date, datetime
+from typing import Literal
+
+from pydantic import BaseModel, Field
+
+from app.schemas.grocery import AnomalyFlagOut, StoreDimensionOut
+
+
+class LastRunOut(BaseModel):
+    run_id: int
+    status: str
+    started_at: datetime | None
+    finished_at: datetime | None
+
+
+class FreshnessOut(BaseModel):
+    source: Literal["database", "fixture"] = Field(
+        description="Where this response's grocery data came from."
+    )
+    reason: Literal["not_configured", "unreachable", "empty"] | None = Field(
+        description="Why the bundled files are served; null in database mode."
+    )
+    data_through: date | None = Field(description="Latest date in the store daily metrics.")
+    last_run: LastRunOut | None = Field(
+        description="Latest pipeline run; null in fixture mode or before the first run."
+    )
+    stale: bool = Field(
+        description="Database mode only: data_through is more than 2 days before today's "
+        "date in America/Chicago. Always false for the bundled files."
+    )
+    as_of: datetime
+
+
+class DateWindow(BaseModel):
+    start: date
+    end: date
+
+
+class SeverityCounts(BaseModel):
+    info: int = 0
+    warning: int = 0
+    critical: int = 0
+
+
+class Deduplication(BaseModel):
+    exact_duplicate_rows_dropped: int = Field(
+        description="Department rows identical in every field to an earlier row, left out "
+        "of the sums."
+    )
+
+
+# --- dashboard -------------------------------------------------------------
+
+class DashboardTotals(BaseModel):
+    total_sales: float
+    total_transactions: int
+    avg_labor_cost_pct: float | None
+    exception_count: int
+
+
+class DailyPoint(BaseModel):
+    date: date
+    total_sales: float
+    transaction_count: int
+
+
+class TopStore(BaseModel):
+    store_id: int
+    store_name: str
+    total_sales: float
+
+
+class StorePeriodKpis(BaseModel):
+    start: date
+    end: date
+    total_sales: float
+    total_transactions: int
+    avg_labor_cost_pct: float | None
+    exception_count: int
+
+
+class StorePeriods(BaseModel):
+    recent: StorePeriodKpis
+    pop: StorePeriodKpis | None
+    yoy: StorePeriodKpis | None
+
+
+class TradeAreaSummary(BaseModel):
+    trade_area_profile: str
+    store_count: int
+    total_sales: float
+    avg_sales_per_store: float
+    exception_count: int
+
+
+class DashboardOut(BaseModel):
+    window: DateWindow | None
+    totals: DashboardTotals
+    severity_counts: SeverityCounts
+    daily_trend: list[DailyPoint]
+    top_stores: list[TopStore]
+    periods: StorePeriods | None
+    trade_areas: list[TradeAreaSummary]
+    freshness: FreshnessOut
+
+
+# --- stores ----------------------------------------------------------------
+
+class StoreIndexEntry(BaseModel):
+    store_id: int
+    store_name: str
+    trade_area_profile: str
+    total_sales: float
+    total_transactions: int
+    exception_count: int
+    severity_counts: SeverityCounts
+
+
+class StoresOut(BaseModel):
+    window: DateWindow | None
+    stores: list[StoreIndexEntry]
+    freshness: FreshnessOut
+
+
+class StoreTotals(BaseModel):
+    total_sales: float
+    total_transactions: int
+    avg_labor_cost_pct: float | None
+
+
+class YoyPoint(BaseModel):
+    date: date
+    total_sales: float
+    prior_year_total_sales: float | None
+
+
+class StoreDepartmentShare(BaseModel):
+    department_id: int
+    net_sales: float
+    revenue_share: float
+
+
+class StoreDetailOut(BaseModel):
+    store: StoreDimensionOut
+    current_year: int | None
+    prior_year: int | None
+    current_year_window: DateWindow | None
+    totals: StoreTotals
+    exception_count: int
+    yoy_trend: list[YoyPoint]
+    departments: list[StoreDepartmentShare]
+    deduplication: Deduplication
+    anomalies: list[AnomalyFlagOut]
+    freshness: FreshnessOut
+
+
+# --- departments -----------------------------------------------------------
+
+class DepartmentIndexEntry(BaseModel):
+    department_id: int
+    net_sales: float
+    transactions: int
+    units_sold: int
+    store_count: int
+    gross_margin_pct: float | None
+    revenue_share: float
+
+
+class DepartmentsOut(BaseModel):
+    window: DateWindow | None
+    departments: list[DepartmentIndexEntry]
+    deduplication: Deduplication
+    freshness: FreshnessOut
+
+
+class DepartmentTotals(BaseModel):
+    net_sales: float
+    transactions: int
+    units_sold: int
+    gross_margin_pct: float | None
+    avg_daily_sales: float
+    revenue_share: float
+    store_count: int
+    total_stores: int
+
+
+class DepartmentPeriodKpis(BaseModel):
+    start: date
+    end: date
+    net_sales: float
+    transactions: int
+    avg_daily_sales: float
+    revenue_share: float
+
+
+class DepartmentPeriods(BaseModel):
+    recent: DepartmentPeriodKpis
+    pop: DepartmentPeriodKpis | None
+    yoy: DepartmentPeriodKpis | None
+
+
+class DepartmentStoreEntry(BaseModel):
+    store_id: int
+    store_name: str
+    trade_area_profile: str
+    net_sales: float
+    transactions: int
+
+
+class DepartmentDailyPoint(BaseModel):
+    date: date
+    net_sales: float
+
+
+class DepartmentDetailOut(BaseModel):
+    department_id: int
+    window: DateWindow
+    data_window: DateWindow
+    totals: DepartmentTotals
+    periods: DepartmentPeriods | None
+    by_store: list[DepartmentStoreEntry]
+    daily_trend: list[DepartmentDailyPoint]
+    deduplication: Deduplication
+    freshness: FreshnessOut
+
+
+# --- exceptions ------------------------------------------------------------
+
+class ExceptionRowOut(AnomalyFlagOut):
+    store_name: str | None
+
+
+class ExceptionsOut(BaseModel):
+    window: DateWindow | None
+    total: int
+    returned: int
+    truncated: bool
+    severity_counts: SeverityCounts
+    rule_ids: list[str]
+    store_ids: list[int]
+    items: list[ExceptionRowOut]
+    freshness: FreshnessOut

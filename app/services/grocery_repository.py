@@ -23,7 +23,8 @@ from datetime import date
 from typing import Any, Protocol, cast
 
 import pandas as pd
-from sqlalchemy import Table, func, select
+import structlog
+from sqlalchemy import Table, func, select, text
 from sqlalchemy.engine import Engine
 from sqlalchemy.sql.elements import ColumnElement
 from sqlalchemy.sql.selectable import Subquery
@@ -31,6 +32,7 @@ from sqlalchemy.sql.selectable import Subquery
 from app.models.grocery import (
     anomaly_flags,
     department_daily_metrics,
+    department_summary,
     dim_stores,
     store_daily_metrics,
 )
@@ -68,8 +70,13 @@ DAILY_COLUMNS = ("date", "total_sales", "transaction_count", "labor_sum", "labor
 STORE_TOTAL_COLUMNS = ("store_id", "total_sales", "transaction_count", "labor_sum", "labor_n")
 FLAG_COUNT_COLUMNS = ("date", "store_id", "rule_id", "severity_level", "n")
 DEPARTMENT_SUM_COLUMNS = ("net_sales", "transactions", "units_sold", "margin_weighted", "rows")
+OVERVIEW_COLUMNS = (
+    "department_id", "net_sales", "transactions", "units_sold", "margin_weighted", "store_count",
+)
 
 Record = dict[str, Any]
+
+logger = structlog.get_logger(__name__)
 
 
 @dataclass(frozen=True)
@@ -109,6 +116,8 @@ class GroceryRepository(Protocol):
     def department_totals(self, by: Sequence[str], f: RowFilter) -> pd.DataFrame: ...
 
     def department_duplicate_rows(self, f: RowFilter) -> int: ...
+
+    def department_overview(self) -> tuple[pd.DataFrame, int]: ...
 
     def window(self, dataset: str) -> tuple[date | None, date | None]: ...
 
@@ -245,6 +254,11 @@ class FileRepository:
         df = _frame_filter(load_department_metrics_df(), f)
         return int(df.duplicated(subset=list(DEPARTMENT_COLUMNS)).sum())
 
+    def department_overview(self) -> tuple[pd.DataFrame, int]:
+        totals = self.department_totals(["department_id"], RowFilter())
+        pairs = self.department_totals(["department_id", "store_id"], RowFilter())
+        return _overview(totals, pairs), self.department_duplicate_rows(RowFilter())
+
     def window(self, dataset: str) -> tuple[date | None, date | None]:
         loaders = {
             "store_daily_metrics": load_store_metrics_df,
@@ -255,6 +269,15 @@ class FileRepository:
         if df.empty:
             return None, None
         return cast(date, df["date"].min()), cast(date, df["date"].max())
+
+
+def _overview(totals: pd.DataFrame, pairs: pd.DataFrame) -> pd.DataFrame:
+    """Whole-window department totals plus the number of stores with a row."""
+    if totals.empty:
+        return _empty(OVERVIEW_COLUMNS)
+    stores = pairs.groupby("department_id").size().rename("store_count").reset_index()
+    out = totals.merge(stores, on="department_id", how="left")
+    return out.loc[:, list(OVERVIEW_COLUMNS)]
 
 
 def _check_groups(by: Sequence[str]) -> None:
@@ -416,6 +439,50 @@ class DatabaseRepository:
         distinct_rows = select(func.count()).select_from(d).scalar_subquery()
         with self.engine.connect() as conn:
             return int(conn.execute(select(all_rows - distinct_rows)).scalar_one())
+
+    def department_overview(self) -> tuple[pd.DataFrame, int]:
+        """From marts.department_summary when it exists and covers the
+        landing tables' latest date; otherwise computed from the landing
+        tables. The mart is an optimisation: dbt may not have run yet,
+        or may have failed after a load."""
+        mart = self._current_department_mart()
+        if mart is not None:
+            return mart
+        totals = self.department_totals(["department_id"], RowFilter())
+        pairs = self.department_totals(["department_id", "store_id"], RowFilter())
+        return _overview(totals, pairs), self.department_duplicate_rows(RowFilter())
+
+    def _current_department_mart(self) -> tuple[pd.DataFrame, int] | None:
+        m = department_summary
+        whole = m.c.period_grain == "window"
+        with self.engine.connect() as conn:
+            exists = conn.execute(
+                text("SELECT to_regclass('marts.department_summary') IS NOT NULL")
+            ).scalar_one()
+            if not exists:
+                return None
+            mart_end = conn.execute(select(func.max(m.c.period_end)).where(whole)).scalar_one()
+            landing_end = conn.execute(
+                select(func.max(department_daily_metrics.c.date))
+            ).scalar_one()
+            if mart_end is None or mart_end != landing_end:
+                logger.info("department_mart_not_current")
+                return None
+            rows = conn.execute(
+                select(
+                    m.c.department_id,
+                    m.c.net_sales,
+                    m.c.transactions,
+                    m.c.units_sold,
+                    m.c.gross_margin_dollars,
+                    m.c.store_count,
+                    m.c.exact_duplicate_rows_dropped,
+                )
+                .where(whole)
+                .order_by(m.c.department_id)
+            ).all()
+        frame = _frame([r[:6] for r in rows], OVERVIEW_COLUMNS)
+        return frame, int(sum(r[6] or 0 for r in rows))
 
     def window(self, dataset: str) -> tuple[date | None, date | None]:
         tables = {

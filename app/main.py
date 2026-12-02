@@ -20,6 +20,7 @@ from app.api.routes import (
     metrics,
     series,
     store_metrics,
+    summaries,
 )
 from app.core import (
     metrics as _metrics,  # noqa: F401  # register custom counters with the prometheus default registry at startup
@@ -161,6 +162,7 @@ app.include_router(anomalies.router)
 app.include_router(dashboard.router)
 app.include_router(department_metrics.router)
 app.include_router(dim_stores.router)
+app.include_router(summaries.router)
 
 
 # ---------------------------------------------------------------------------
