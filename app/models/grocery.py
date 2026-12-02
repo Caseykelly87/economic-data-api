@@ -4,7 +4,7 @@ The ETL owns these tables through its migrations; this module declares
 the columns the API reads, in the ETL's column order, so queries are
 built from typed SQLAlchemy Core tables instead of strings.
 tests/test_grocery_read_models.py fails when a declaration drifts from
-the pinned copy of the ETL's schema in tests/contracts/grocery_schema.json.
+the pinned copy of the ETL's schema in tests/contracts/etl_database_schema.md.
 
 The landing tables have no natural-key uniqueness: the simulation injects
 exact duplicate department rows on purpose. ``line_no`` is a row's
@@ -109,6 +109,28 @@ pipeline_runs = Table(
     Column("macro_status", Text),
     Column("detail", Text),
     schema="ops",
+)
+
+# Built by the ETL's dbt project after each load; may not exist yet. The
+# API reads only the whole-window rows and checks that they cover the
+# landing tables' latest date before trusting them.
+department_summary = Table(
+    "department_summary",
+    grocery_metadata,
+    Column("period_grain", Text),
+    Column("period_start", Date),
+    Column("period_end", Date),
+    Column("department_id", Integer),
+    Column("net_sales", Double),
+    Column("transactions", BigInteger),
+    Column("units_sold", BigInteger),
+    Column("store_count", Integer),
+    Column("days_with_sales", Integer),
+    Column("gross_margin_dollars", Double),
+    Column("gross_margin_pct", Double),
+    Column("revenue_share", Double),
+    Column("exact_duplicate_rows_dropped", Integer),
+    schema="marts",
 )
 
 LANDING_TABLES = (store_daily_metrics, department_daily_metrics, anomaly_flags, dim_stores)

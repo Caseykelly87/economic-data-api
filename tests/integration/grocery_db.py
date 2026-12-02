@@ -36,19 +36,24 @@ DAILY_TABLES = {
 }
 
 
+# The ETL's migrations create these; the marts come from dbt and are
+# created by the tests that need them.
+TABLES = [store_daily_metrics, department_daily_metrics, anomaly_flags, dim_stores, pipeline_runs]
+
+
 def create_schema(engine: Engine) -> None:
     with engine.begin() as conn:
         conn.execute(text("CREATE SCHEMA IF NOT EXISTS grocery"))
         conn.execute(text("CREATE SCHEMA IF NOT EXISTS ops"))
-    grocery_metadata.create_all(engine)
+    grocery_metadata.create_all(engine, tables=TABLES)
 
 
 def drop_schema(engine: Engine) -> None:
-    grocery_metadata.drop_all(engine)
+    grocery_metadata.drop_all(engine, tables=TABLES)
 
 
 def truncate(engine: Engine) -> None:
-    tables = ", ".join(f"{t.schema}.{t.name}" for t in grocery_metadata.sorted_tables)
+    tables = ", ".join(f"{t.schema}.{t.name}" for t in TABLES)
     with engine.begin() as conn:
         conn.execute(text(f"TRUNCATE {tables} RESTART IDENTITY"))
 
