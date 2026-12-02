@@ -59,7 +59,8 @@ WITH all_rows AS (
            sum(net_sales * gross_margin_pct) AS gross_margin_dollars
     FROM periods GROUP BY period_grain, month, department_id
 )
-SELECT s.period_grain, s.period_start, s.period_end, s.department_id, s.net_sales,
+SELECT s.period_grain, s.month AS period_month, s.period_start, s.period_end,
+       s.department_id, s.net_sales,
        s.transactions, s.units_sold, s.store_count, s.days_with_sales,
        s.gross_margin_dollars, s.gross_margin_dollars / NULLIF(s.net_sales, 0) AS gross_margin_pct,
        s.net_sales / sum(s.net_sales) OVER (PARTITION BY s.period_grain, s.month)

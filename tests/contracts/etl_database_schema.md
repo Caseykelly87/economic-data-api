@@ -33,14 +33,15 @@ Semantics:
 
 ## 2. Objects built by dbt (`warehouse/`, Postgres target)
 
-Schemas: `grocery_staging` (views) and `marts` (tables). Sources are the `grocery.*` landing tables. Staging drops `load_id`/`line_no` and removes exact duplicate department rows.
+Schemas: `grocery_staging` (views, plus the seed `detection_rule_groups`) and `marts` (tables). Sources are the `grocery.*` landing tables. Staging drops `load_id`/`line_no`; `grocery_staging.stg_department_daily_metrics` keeps one copy of each exact duplicate department row (identical in all seven landed values) with `source_row_count`.
 
-`marts.department_summary`: one row per `(period_grain, period_start, department_id)`.
+`marts.department_summary`: one row per `(period_grain, period_month, department_id)`.
 
 | Column | Type | Meaning |
 |---|---|---|
 | `period_grain` | text | `window` (whole loaded department window, one row per department) or `month` (calendar month) |
-| `period_start`, `period_end` | date | first and last date with department data in the period |
+| `period_month` | date | first day of the calendar month; null on `window` rows |
+| `period_start`, `period_end` | date | first and last date this department has a row in the period |
 | `department_id` | integer | |
 | `net_sales` | double precision | sum over rows after dropping exact duplicates |
 | `transactions`, `units_sold` | bigint | same rows |
@@ -63,6 +64,6 @@ Schemas: `grocery_staging` (views) and `marts` (tables). Sources are the `grocer
 | `avg_basket_size`, `labor_cost_pct` | double precision (nullable) |
 | `flag_count`, `info_count`, `warning_count`, `critical_count` | integer (0 when no flags) |
 
-Values are unrounded doubles; the API rounds (money 2 dp, ratios 6 dp) as its contract says. Floating-point sums in SQL can differ from pandas in the last bits, so compare after rounding. The marts exist only after `dbt build`; the API must keep its SQL fallback over the landing tables.
+Values are unrounded doubles; the API rounds (money 2 dp, ratios 6 dp) as its contract says. In `department_summary` net sales are summed as `numeric(14,2)` cents and then cast to double, so they are exact to the cent; other sums in SQL can differ from pandas in the last bits, so compare after rounding. On the frozen window (checked): department 1 window row net_sales 51,214,572.31, gross_margin_pct 0.453733 (rounded), transactions 1,502,545, units 4,807,680, store_count 8; window rows sum to 456,705,055.34 with 29 exact duplicate rows dropped; 240 month rows; `store_daily_sales` 5,848 rows and 476 flags. The marts exist only after `dbt build`; the API must keep its SQL fallback over the landing tables.
 
-Also in `marts` (carried over from the DuckDB project): `dim_store`, `dim_fiscal_date`, `fct_store_daily_sales`, `fct_department_margin_by_fiscal_period`, `fct_anomaly_summary`.
+Also in `marts`: `dim_store`, `dim_fiscal_date`, `fct_store_daily_sales`, `fct_department_margin_by_fiscal_period`, `fct_anomaly_summary`. The DuckDB target over the canonical files is retired (models were not portable with differences confined to the sources); `dbt build` needs a migrated and loaded Postgres.

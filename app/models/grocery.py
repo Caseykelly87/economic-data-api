@@ -118,6 +118,7 @@ department_summary = Table(
     "department_summary",
     grocery_metadata,
     Column("period_grain", Text),
+    Column("period_month", Date),
     Column("period_start", Date),
     Column("period_end", Date),
     Column("department_id", Integer),
