@@ -29,6 +29,7 @@ Semantics:
 - Loading a business date deletes that date's rows from the three daily tables and inserts the new ones in the same transaction. A multi-date load (backfill, load-canonical) is one transaction; `run-daily` commits one transaction per date.
 - `load_id` = `ops.pipeline_runs.run_id` of the run that wrote the row.
 - "Data through" = `max(date)` in `grocery.store_daily_metrics`. "Last run" = the row with the highest `run_id` in `ops.pipeline_runs`.
+- `ops.pipeline_runs` lifecycle: a command holds a session advisory lock for its whole run, so at most one row is `running` with a live owner. Any exit (error, Ctrl-C, cancelled job) closes the row as `failed` with the dates already committed; a row left `running` by a killed process is closed by the next command as `failed`, `detail = 'abandoned'`. A second command while one runs exits 1 (log event `run_in_progress`) and writes no row. `detail` holds no driver text for database errors (class and SQLSTATE only) and is capped at 500 characters.
 - NaN in the parquet (`avg_basket_size` on a zero-transaction day, `labor_cost_pct` on a zero-sales day) is stored as NULL.
 
 ## 2. Objects built by dbt (`warehouse/`, Postgres target)
