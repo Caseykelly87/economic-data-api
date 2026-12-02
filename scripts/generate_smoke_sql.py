@@ -20,8 +20,8 @@ from sqlalchemy.schema import CreateIndex, CreateTable
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from app.db.session import Base  # noqa: E402
-from app.models import economic  # noqa: E402, F401  # registers the macro models on Base
+# The macro models' own Base, which holds their tables.
+from app.models.economic import Base  # noqa: E402
 from app.models.grocery import grocery_metadata  # noqa: E402
 
 TARGET = ROOT / "scripts" / "smoke_init.sql"
