@@ -34,6 +34,10 @@ Every direct dependency is pinned in `requirements.txt` and `requirements-dev.tx
 
 ---
 
+## Live service
+
+The API runs on Google Cloud Run at https://economic-data-api-kuxs3i5udq-uc.a.run.app. It is read-only, serves synthetic data and needs no key. It scales to zero when idle, so the first request after a quiet period can take a few seconds. Check it with [/health](https://economic-data-api-kuxs3i5udq-uc.a.run.app/health) and [/freshness](https://economic-data-api-kuxs3i5udq-uc.a.run.app/freshness); the interactive docs are at [/docs](https://economic-data-api-kuxs3i5udq-uc.a.run.app/docs).
+
 ## Setup
 
 ```bash
@@ -294,7 +298,7 @@ docker run -p 8000:8000 -e DATABASE_URL='postgresql://<user>:<password>@<host>/<
 
 `PORT` and `WORKERS` set the uvicorn port and worker count inside the container. File mode with live paths still works: mount the ETL's canonical directory and set the `*_PATH` variables.
 
-The repository is designed to deploy to Cloud Run (min 0, max 1 instances, concurrency 8) from GitHub Actions with workload identity federation, reading `DATABASE_URL` from Secret Manager. Only pushes to this repository's `main` deploy. The workflow does nothing until its repository variables are set; [docs/deploy.md](docs/deploy.md) lists them, the roles each account needs, the one-time setup and the database role (grants, default privileges, `statement_timeout`).
+The repository deploys to Cloud Run (min 0, max 1 instances, concurrency 8) from GitHub Actions with workload identity federation, reading `DATABASE_URL` from Secret Manager. Only pushes to this repository's `main` deploy. The workflow does nothing until its repository variables are set; [docs/deploy.md](docs/deploy.md) lists them, the roles each account needs, the one-time setup and the database role (grants, default privileges, `statement_timeout`).
 
 ### Smoke test
 
