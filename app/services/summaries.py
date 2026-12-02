@@ -52,7 +52,7 @@ from app.schemas.summaries import (
 )
 from app.services import response_cache
 from app.services.grocery import read, store_dimension
-from app.services.grocery_repository import GroceryRepository, RowFilter
+from app.services.grocery_repository import GroceryRepository, RowFilter, labor_mean
 from app.services.grocery_source import DataState
 from app.services.periods import Period, compute_periods
 
@@ -88,9 +88,9 @@ def _share(part: float, whole: float) -> float:
     return 0.0 if whole == 0 else ratio(part / whole)
 
 
-def _labor(labor_sum: Any, labor_n: Any) -> float | None:
-    n = int(labor_n)
-    return None if n == 0 else ratio(float(labor_sum) / n)
+def _labor_between(labor: pd.DataFrame, period: Period) -> float | None:
+    mask = (labor["date"] >= period.start) & (labor["date"] <= period.end)
+    return labor_mean(labor.loc[mask, "labor_cost_pct"])
 
 
 def freshness(state: DataState) -> FreshnessOut:
@@ -164,7 +164,10 @@ def _store_names(dims: list[StoreDimensionOut]) -> dict[int, str]:
 # ---------------------------------------------------------------------------
 
 def _store_period(
-    daily: list[dict[str, Any]], flags: list[dict[str, Any]], period: Period
+    daily: list[dict[str, Any]],
+    labor: pd.DataFrame,
+    flags: list[dict[str, Any]],
+    period: Period,
 ) -> StorePeriodKpis:
     days = _between(daily, period)
     return StorePeriodKpis(
@@ -172,9 +175,7 @@ def _store_period(
         end=period.end,
         total_sales=money(sum(float(r["total_sales"]) for r in days)),
         total_transactions=sum(int(r["transaction_count"]) for r in days),
-        avg_labor_cost_pct=_labor(
-            sum(float(r["labor_sum"]) for r in days), sum(int(r["labor_n"]) for r in days)
-        ),
+        avg_labor_cost_pct=_labor_between(labor, period),
         exception_count=sum(int(r["n"]) for r in _between(flags, period)),
     )
 
@@ -196,6 +197,7 @@ def _build_dashboard(repo: GroceryRepository) -> dict[str, Any]:
             "trade_areas": [],
         }
     first, last = daily[0]["date"], daily[-1]["date"]
+    labor = repo.store_labor(RowFilter())
     flags = _records(repo.flag_counts(RowFilter(start_date=first, end_date=last)))
     stores = _records(repo.store_totals(RowFilter()))
 
@@ -213,9 +215,9 @@ def _build_dashboard(repo: GroceryRepository) -> dict[str, Any]:
     store_periods = None
     if periods is not None:
         store_periods = StorePeriods(
-            recent=_store_period(daily, flags, periods.recent),
-            pop=None if periods.pop is None else _store_period(daily, flags, periods.pop),
-            yoy=None if periods.yoy is None else _store_period(daily, flags, periods.yoy),
+            recent=_store_period(daily, labor, flags, periods.recent),
+            pop=None if periods.pop is None else _store_period(daily, labor, flags, periods.pop),
+            yoy=None if periods.yoy is None else _store_period(daily, labor, flags, periods.yoy),
         )
 
     sales_by_store = {int(r["store_id"]): float(r["total_sales"]) for r in stores}
@@ -248,9 +250,7 @@ def _build_dashboard(repo: GroceryRepository) -> dict[str, Any]:
         "totals": DashboardTotals(
             total_sales=money(sum(float(r["total_sales"]) for r in daily)),
             total_transactions=sum(int(r["transaction_count"]) for r in daily),
-            avg_labor_cost_pct=_labor(
-                sum(float(r["labor_sum"]) for r in daily), sum(int(r["labor_n"]) for r in daily)
-            ),
+            avg_labor_cost_pct=labor_mean(labor["labor_cost_pct"]),
             exception_count=sum(int(r["n"]) for r in flags),
         ),
         "severity_counts": _severity(flags),
@@ -369,9 +369,9 @@ def _build_store(repo: GroceryRepository, store_id: int) -> dict[str, Any]:
         "totals": StoreTotals(
             total_sales=money(sum(float(r["total_sales"]) for r in current)),
             total_transactions=sum(int(r["transaction_count"]) for r in current),
-            avg_labor_cost_pct=_labor(
-                sum(float(r["labor_sum"]) for r in current),
-                sum(int(r["labor_n"]) for r in current),
+            avg_labor_cost_pct=_labor_between(
+                repo.store_labor(RowFilter(store_id=store_id)),
+                Period(date(year, 1, 1), date(year, 12, 31)),
             ),
         ),
         "exception_count": len(anomalies),

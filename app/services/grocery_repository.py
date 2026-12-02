@@ -66,8 +66,9 @@ FLAG_ORDER = ("date", "store_id", "rule_id")
 # Grouping keys the department aggregate accepts.
 DEPARTMENT_GROUPS = frozenset({"date", "store_id", "department_id"})
 
-DAILY_COLUMNS = ("date", "total_sales", "transaction_count", "labor_sum", "labor_n")
-STORE_TOTAL_COLUMNS = ("store_id", "total_sales", "transaction_count", "labor_sum", "labor_n")
+DAILY_COLUMNS = ("date", "total_sales", "transaction_count")
+STORE_TOTAL_COLUMNS = ("store_id", "total_sales", "transaction_count")
+LABOR_COLUMNS = ("date", "labor_cost_pct")
 FLAG_COUNT_COLUMNS = ("date", "store_id", "rule_id", "severity_level", "n")
 DEPARTMENT_SUM_COLUMNS = ("net_sales", "transactions", "units_sold", "margin_weighted", "rows")
 OVERVIEW_COLUMNS = (
@@ -110,6 +111,8 @@ class GroceryRepository(Protocol):
     def store_daily(self, f: RowFilter) -> pd.DataFrame: ...
 
     def store_totals(self, f: RowFilter) -> pd.DataFrame: ...
+
+    def store_labor(self, f: RowFilter) -> pd.DataFrame: ...
 
     def flag_counts(self, f: RowFilter) -> pd.DataFrame: ...
 
@@ -205,8 +208,6 @@ class FileRepository:
         out = df.groupby("date", sort=True).agg(
             total_sales=("total_sales", "sum"),
             transaction_count=("transaction_count", "sum"),
-            labor_sum=("labor_cost_pct", "sum"),
-            labor_n=("labor_cost_pct", "count"),
         )
         return out.reset_index().loc[:, list(DAILY_COLUMNS)]
 
@@ -217,10 +218,13 @@ class FileRepository:
         out = df.groupby("store_id", sort=True).agg(
             total_sales=("total_sales", "sum"),
             transaction_count=("transaction_count", "sum"),
-            labor_sum=("labor_cost_pct", "sum"),
-            labor_n=("labor_cost_pct", "count"),
         )
         return out.reset_index().loc[:, list(STORE_TOTAL_COLUMNS)]
+
+    def store_labor(self, f: RowFilter) -> pd.DataFrame:
+        df = _frame_filter(load_store_metrics_df(), f)
+        ordered = df.sort_values(list(STORE_ORDER), kind="stable")
+        return labor_frame(list(ordered["date"]), list(ordered["labor_cost_pct"]))
 
     def flag_counts(self, f: RowFilter) -> pd.DataFrame:
         df = _frame_filter(load_anomaly_flags_df(), f)
@@ -278,6 +282,32 @@ def _overview(totals: pd.DataFrame, pairs: pd.DataFrame) -> pd.DataFrame:
     stores = pairs.groupby("department_id").size().rename("store_count").reset_index()
     out = totals.merge(stores, on="department_id", how="left")
     return out.loc[:, list(OVERVIEW_COLUMNS)]
+
+
+def labor_frame(dates: list[Any], values: list[Any]) -> pd.DataFrame:
+    """Store-day labor values in (date, store_id) order as float64, NULL
+    as NaN, so both sources hand the mean the same array."""
+    return pd.DataFrame(
+        {
+            "date": pd.Series(dates, dtype="object"),
+            "labor_cost_pct": pd.Series(
+                [float("nan") if v is None else float(v) for v in values], dtype="float64"
+            ),
+        }
+    )
+
+
+def labor_mean(values: pd.Series) -> float | None:
+    """Mean of the store-day labor values, rounded to 6 decimals; None when
+    every value is missing.
+
+    The mean often ends in a 5 at the 7th decimal, so the rounding depends
+    on the last bit of the float sum. Taking the pandas mean of the same
+    float64 values in the same (date, store_id) order makes it identical
+    for both sources and equal to what the file-only API returned."""
+    if int(values.count()) == 0:
+        return None
+    return round(float(values.mean(skipna=True)), 6)
 
 
 def _check_groups(by: Sequence[str]) -> None:
@@ -376,8 +406,6 @@ class DatabaseRepository:
                 t.c[key],
                 func.sum(t.c.total_sales),
                 func.sum(t.c.transaction_count),
-                func.coalesce(func.sum(t.c.labor_cost_pct), 0.0),
-                func.count(t.c.labor_cost_pct),
             )
             .where(*_conditions(t, f))
             .group_by(t.c[key])
@@ -388,6 +416,17 @@ class DatabaseRepository:
 
     def store_daily(self, f: RowFilter) -> pd.DataFrame:
         return self._store_sums("date", f, DAILY_COLUMNS)
+
+    def store_labor(self, f: RowFilter) -> pd.DataFrame:
+        t = store_daily_metrics
+        stmt = (
+            select(t.c.date, t.c.labor_cost_pct)
+            .where(*_conditions(t, f))
+            .order_by(t.c.date, t.c.store_id, t.c.line_no)
+        )
+        with self.engine.connect() as conn:
+            rows = conn.execute(stmt).all()
+        return labor_frame([r[0] for r in rows], [r[1] for r in rows])
 
     def store_totals(self, f: RowFilter) -> pd.DataFrame:
         return self._store_sums("store_id", f, STORE_TOTAL_COLUMNS)

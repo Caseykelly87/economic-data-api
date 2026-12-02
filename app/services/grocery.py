@@ -32,7 +32,7 @@ from app.services.grocery_files import (  # noqa: F401  # re-exported for caller
     probe_files,
     require_file,
 )
-from app.services.grocery_repository import GroceryRepository, Record, RowFilter
+from app.services.grocery_repository import GroceryRepository, Record, RowFilter, labor_mean
 from app.services.grocery_source import DataState
 
 SEVERITY_LEVELS = ("info", "warning", "critical")
@@ -180,6 +180,7 @@ def get_dashboard_summary(*, start_date: date, end_date: date) -> DashboardSumma
 
     def build(repo: GroceryRepository, _state: DataState) -> DashboardSummaryOut:
         daily = repo.store_daily(f)
+        labor = repo.store_labor(f)
         stores = repo.store_totals(f)
         flags = repo.flag_counts(f)
 
@@ -192,10 +193,7 @@ def get_dashboard_summary(*, start_date: date, end_date: date) -> DashboardSumma
         else:
             total_sales = round(float(daily["total_sales"].sum()), 2)
             total_transactions = int(daily["transaction_count"].sum())
-            labor_n = int(daily["labor_n"].sum())
-            avg_labor = (
-                None if labor_n == 0 else round(float(daily["labor_sum"].sum()) / labor_n, 6)
-            )
+            avg_labor = labor_mean(labor["labor_cost_pct"])
             ranked = sorted(
                 ((int(r["store_id"]), float(r["total_sales"])) for r in stores.to_dict("records")),
                 key=lambda pair: (-pair[1], pair[0]),

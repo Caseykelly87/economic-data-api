@@ -127,7 +127,7 @@ def _expect_frames_equal(a, b):
     assert len(a) == len(b)
     for column in a.columns:
         left, right = list(a[column]), list(b[column])
-        if column in {"total_sales", "labor_sum", "net_sales", "margin_weighted"}:
+        if column in {"total_sales", "net_sales", "margin_weighted"}:
             assert left == pytest.approx(right, rel=1e-12)
         else:
             assert [_plain(v) for v in left] == [_plain(v) for v in right]
@@ -147,8 +147,28 @@ def test_aggregate_reads_agree(use_database, f):
     store_f = RowFilter(start_date=f.start_date, store_id=f.store_id)
     _expect_frames_equal(db.store_daily(store_f), files.store_daily(store_f))
     _expect_frames_equal(db.store_totals(store_f), files.store_totals(store_f))
+    db_labor, file_labor = db.store_labor(store_f), files.store_labor(store_f)
+    assert list(db_labor["date"]) == list(file_labor["date"])
+    assert db_labor["labor_cost_pct"].tolist() == file_labor["labor_cost_pct"].tolist()
     _expect_frames_equal(db.flag_counts(store_f), files.flag_counts(store_f))
     for by in (["department_id"], ["date"], ["department_id", "store_id"]):
         _expect_frames_equal(db.department_totals(by, f), files.department_totals(by, f))
     assert db.window("department_daily_metrics") == files.window("department_daily_metrics")
 
+
+
+def test_dashboard_summary_agrees_on_every_day_and_month(use_database, monkeypatch):
+    """Single days and single months are where a mean ends in a 5 at the
+    7th decimal; both sources must round it the same way."""
+    from app.services import grocery as svc
+    from tests.test_labor_mean import RANGES
+
+    from_db = [svc.get_dashboard_summary(start_date=s, end_date=e) for s, e in RANGES]
+    with monkeypatch.context() as m:
+        _fixture_mode(m)
+        from_files = [svc.get_dashboard_summary(start_date=s, end_date=e) for s, e in RANGES]
+    assert grocery_source.resolve_state().is_database
+    mismatched = [
+        (s, e) for (s, e), a, b in zip(RANGES, from_db, from_files, strict=True) if a != b
+    ]
+    assert mismatched == []
