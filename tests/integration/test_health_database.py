@@ -50,3 +50,18 @@ def test_health_and_freshness_never_carry_the_connection_details(client, use_dat
         assert url.host not in text
         assert url.database not in text
         assert url.username not in text
+
+
+def test_run_times_are_utc_whatever_the_session_time_zone(client, use_database, monkeypatch):
+    """libpq sets the session time zone from PGTZ; the API must still
+    return UTC, as the contract says."""
+    from app.db import session as session_module
+    from app.services import grocery_source
+
+    monkeypatch.setenv("PGTZ", "America/Chicago")
+    session_module.get_engine().dispose()
+    session_module.get_engine.cache_clear()
+    grocery_source.reset()
+    run = client.get("/freshness").json()["last_run"]
+    assert run["started_at"].endswith(("+00:00", "Z"))
+    assert run["finished_at"].endswith(("+00:00", "Z"))

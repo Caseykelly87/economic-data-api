@@ -21,7 +21,7 @@ import threading
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import date, datetime
+from datetime import UTC, date, datetime
 from typing import Any, TypeVar
 
 import structlog
@@ -147,6 +147,11 @@ def _file_state(reason: str) -> DataState:
     )
 
 
+def _utc(value: datetime | None) -> datetime | None:
+    """A timestamptz in UTC, whatever the session time zone was."""
+    return None if value is None else value.astimezone(UTC)
+
+
 def _database_state() -> DataState | None:
     """The database's state, or None when it has no grocery rows."""
     engine = get_engine()
@@ -175,7 +180,7 @@ def _database_state() -> DataState | None:
                 .limit(1)
             ).first()
             if row is not None:
-                last_run = RunInfo(int(row[0]), str(row[1]), row[2], row[3])
+                last_run = RunInfo(int(row[0]), str(row[1]), _utc(row[2]), _utc(row[3]))
     token: tuple[Any, ...] = (
         "database",
         data_through,
