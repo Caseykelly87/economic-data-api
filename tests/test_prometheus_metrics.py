@@ -32,3 +32,24 @@ class TestMetricsEndpoint:
 
         assert "grocery_data_source_total" in body
         assert "service_call_total" in body
+
+
+def _counter(name: str, **labels: str) -> float:
+    from prometheus_client import REGISTRY
+
+    return REGISTRY.get_sample_value(name, labels) or 0.0
+
+
+def test_detection_quality_counts_as_a_grocery_request(client):
+    """Every grocery endpoint, the detection report included, adds one to
+    grocery_data_source_total under the source that served it."""
+    before = _counter("grocery_data_source_total", source="fixture")
+    assert client.get("/insights/detection-quality").status_code == 200
+    assert _counter("grocery_data_source_total", source="fixture") == before + 1
+
+
+def test_row_and_summary_endpoints_count_their_source(client):
+    before = _counter("grocery_data_source_total", source="fixture")
+    client.get("/store-metrics", params={"limit": 1})
+    client.get("/summary/stores")
+    assert _counter("grocery_data_source_total", source="fixture") == before + 2

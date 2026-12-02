@@ -185,7 +185,7 @@ The middleware accepts an incoming `X-Request-ID` only if it is a lowercase cano
 | `http_requests_total` | Counter | `method`, `handler`, `status` | From prometheus-fastapi-instrumentator |
 | `http_request_duration_seconds` | Histogram | `method`, `handler` | From the instrumentator |
 | `http_requests_inprogress` | Gauge | `method`, `handler` | From the instrumentator |
-| `grocery_data_source_total` | Counter | `source` | One per grocery request; `source` is the overall grocery mode (`live`, `fixture` or `mixed`) |
+| `grocery_data_source_total` | Counter | `source` | One per grocery request, detection report included; `source` is `database`, or for the files the mode (`live`, `fixture` or `mixed`); the detection report counts under its own file's source |
 | `service_call_total` | Counter | `service` | One per grocery service call (`get_store_metrics`, `get_anomalies`, `get_dashboard_summary`, `get_department_metrics`, `get_dim_stores`, `get_detection_quality`) |
 
 The counters live in the default `prometheus_client` registry, which is per process. With `WORKERS` above 1 each scrape sees one worker's numbers; multiprocess mode is not set up.
