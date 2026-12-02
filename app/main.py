@@ -9,6 +9,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from prometheus_fastapi_instrumentator import Instrumentator
 from sqlalchemy import text
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 from starlette.middleware.base import BaseHTTPMiddleware
 
@@ -253,6 +254,20 @@ async def service_unavailable_handler(
         reason=exc.reason,
     )
     return JSONResponse(status_code=503, content={"detail": exc.reason})
+
+
+@app.exception_handler(SQLAlchemyError)
+async def database_error_handler(request: Request, exc: SQLAlchemyError) -> JSONResponse:
+    """A database error that reached a route (the macro endpoints; the
+    grocery endpoints fall back to the files themselves). The driver's
+    message names the host, so neither it nor the traceback is logged."""
+    logger.warning(
+        "database_unavailable",
+        method=request.method,
+        path=str(request.url.path),
+        error_type=type(exc).__name__,
+    )
+    return JSONResponse(status_code=503, content={"detail": "The database is not available."})
 
 
 @app.exception_handler(Exception)
