@@ -82,6 +82,10 @@ class Settings(BaseSettings):
     DB_POOL_SIZE: int = 2
     DB_MAX_OVERFLOW: int = 1
     DB_POOL_RECYCLE_SECONDS: int = 300
+    # Seconds a request waits for a free pooled connection before it is
+    # answered with 503. Cloud Run's per-instance concurrency (8 in the
+    # deploy workflow) bounds how many requests can be waiting.
+    DB_POOL_TIMEOUT: int = 10
     # After a failed database check the grocery endpoints serve the
     # bundled files and do not try the database again for this long.
     DB_RETRY_AFTER_SECONDS: int = 30

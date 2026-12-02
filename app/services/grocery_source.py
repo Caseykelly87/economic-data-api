@@ -26,9 +26,11 @@ from typing import Any, TypeVar
 
 import structlog
 from sqlalchemy import func, select, text
-from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.exc import DBAPIError, InterfaceError, OperationalError, SQLAlchemyError
+from sqlalchemy.exc import TimeoutError as PoolTimeoutError
 
 from app.core.config import get_settings
+from app.core.errors import ServiceUnavailableError
 from app.db.session import get_engine
 from app.models.grocery import pipeline_runs, store_daily_metrics
 from app.services.grocery_files import files_token, load_store_metrics_df
@@ -45,6 +47,43 @@ T = TypeVar("T")
 REASON_NOT_CONFIGURED = "not_configured"
 REASON_UNREACHABLE = "unreachable"
 REASON_EMPTY = "empty"
+
+RETRY_AFTER_SECONDS = 5
+BUSY_MESSAGE = "The database is busy. Retry shortly."
+
+# Server error codes that mean "busy", not "gone": the statement was
+# cancelled (statement_timeout), a lock was not available, or the server
+# is starting up.
+_BUSY_CODES = frozenset({"57014", "55P03", "57P03"})
+
+
+def classify(exc: SQLAlchemyError) -> str:
+    """"busy" (pool wait or server-side timeout: answer 503 and stay on
+    the database), "connection" (the connection could not be made or was
+    lost: serve the files) or "other"."""
+    if isinstance(exc, PoolTimeoutError):
+        return "busy"
+    if isinstance(exc, DBAPIError):
+        code = getattr(exc.orig, "pgcode", None)
+        if code in _BUSY_CODES:
+            return "busy"
+        if exc.connection_invalidated:
+            return "connection"
+        if isinstance(exc, (OperationalError, InterfaceError)) and code is None:
+            return "connection"
+    return "other"
+
+
+class DatabaseBusyError(ServiceUnavailableError):
+    """The database is reachable but did not answer in time."""
+
+    def __init__(self) -> None:
+        super().__init__(BUSY_MESSAGE, retry_after=RETRY_AFTER_SECONDS)
+
+
+def _busy(exc: SQLAlchemyError) -> DatabaseBusyError:
+    logger.warning("grocery_database_busy", error_type=type(exc).__name__)
+    return DatabaseBusyError()
 
 
 @dataclass(frozen=True)
@@ -162,6 +201,8 @@ def resolve_state() -> DataState:
     try:
         state = _database_state()
     except SQLAlchemyError as exc:
+        if classify(exc) == "busy":
+            raise _busy(exc) from None
         mark_database_failed(exc)
         return _file_state(REASON_UNREACHABLE)
     if state is None:
@@ -177,15 +218,20 @@ def repository_for(state: DataState) -> GroceryRepository:
 
 def run(read: Callable[[GroceryRepository, DataState], T]) -> tuple[T, DataState]:
     """Resolve the source and run ``read`` against it. If the database
-    fails part way, record the failure and answer from the files, so a
-    request that started in database mode still gets a full response
-    from one source."""
+    connection fails part way, record the failure and answer from the
+    files, so a request that started in database mode still gets a full
+    response from one source. A busy database (pool wait or statement
+    timeout) is a 503 with Retry-After instead: it is still there, and
+    switching the public API to the frozen files under load would be
+    wrong."""
     state = resolve_state()
     if not state.is_database:
         return read(FileRepository(), state), state
     try:
         return read(repository_for(state), state), state
     except SQLAlchemyError as exc:
+        if classify(exc) == "busy":
+            raise _busy(exc) from None
         mark_database_failed(exc)
         fallback = _file_state(REASON_UNREACHABLE)
         return read(FileRepository(), fallback), fallback

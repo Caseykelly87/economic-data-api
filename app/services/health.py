@@ -57,6 +57,8 @@ def grocery_health() -> dict[str, Any]:
         try:
             datasets = _database_datasets(DatabaseRepository(get_engine()))
         except SQLAlchemyError as exc:
+            if grocery_source.classify(exc) == "busy":
+                raise grocery_source.DatabaseBusyError() from None
             grocery_source.mark_database_failed(exc)
             state = grocery_source.resolve_state()
     if datasets is None:

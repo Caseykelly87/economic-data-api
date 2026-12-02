@@ -8,6 +8,8 @@ class ServiceUnavailableError(Exception):
     shown to clients, so it must not contain secrets or filesystem paths.
     """
 
-    def __init__(self, reason: str) -> None:
+    def __init__(self, reason: str, retry_after: int | None = None) -> None:
         super().__init__(reason)
         self.reason = reason
+        # Seconds for the Retry-After header; None sends no header.
+        self.retry_after = retry_after

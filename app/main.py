@@ -253,7 +253,8 @@ async def service_unavailable_handler(
         path=str(request.url.path),
         reason=exc.reason,
     )
-    return JSONResponse(status_code=503, content={"detail": exc.reason})
+    headers = None if exc.retry_after is None else {"Retry-After": str(exc.retry_after)}
+    return JSONResponse(status_code=503, content={"detail": exc.reason}, headers=headers)
 
 
 @app.exception_handler(SQLAlchemyError)
