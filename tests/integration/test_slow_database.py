@@ -30,13 +30,18 @@ def client() -> Iterator[TestClient]:
 def slow_role(grocery_engine, monkeypatch):
     """A read-only role with a 300 ms statement_timeout, the setting
     docs/deploy.md asks for on the API's role (at a test-sized value)."""
+    # The role logs in with the test database's own password: a server that
+    # asks for one over TCP (the CI service container) refuses a role without.
+    password = grocery_engine.url.password
+    quoted = (password or "").replace("'", "''")
+    password_clause = f" PASSWORD '{quoted}'" if password else ""
     with grocery_engine.begin() as conn:
         conn.execute(text(f"DROP ROLE IF EXISTS {ROLE}"))
-        conn.execute(text(f"CREATE ROLE {ROLE} LOGIN"))
+        conn.execute(text(f"CREATE ROLE {ROLE} LOGIN{password_clause}"))
         conn.execute(text(f"ALTER ROLE {ROLE} SET statement_timeout = '300ms'"))
         conn.execute(text(f"GRANT USAGE ON SCHEMA grocery, ops TO {ROLE}"))
         conn.execute(text(f"GRANT SELECT ON ALL TABLES IN SCHEMA grocery, ops TO {ROLE}"))
-    url = grocery_engine.url.set(username=ROLE, password=None)
+    url = grocery_engine.url.set(username=ROLE)
     monkeypatch.setattr(
         settings, "DATABASE_URL", SecretStr(url.render_as_string(hide_password=False))
     )

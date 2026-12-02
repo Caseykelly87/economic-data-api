@@ -196,12 +196,17 @@ def test_a_mart_without_a_grant_falls_back_for_that_aggregate_only(
 
     from app.db import session as session_module
 
+    # The role logs in with the test database's own password: a server that
+    # asks for one over TCP (the CI service container) refuses a role without.
+    password = grocery_engine.url.password
+    quoted = (password or "").replace("'", "''")
+    password_clause = f" PASSWORD '{quoted}'" if password else ""
     with grocery_engine.begin() as conn:
         conn.execute(text(f"DROP ROLE IF EXISTS {GRANTLESS}"))
-        conn.execute(text(f"CREATE ROLE {GRANTLESS} LOGIN"))
+        conn.execute(text(f"CREATE ROLE {GRANTLESS} LOGIN{password_clause}"))
         conn.execute(text(f"GRANT USAGE ON SCHEMA grocery, ops, marts TO {GRANTLESS}"))
         conn.execute(text(f"GRANT SELECT ON ALL TABLES IN SCHEMA grocery, ops TO {GRANTLESS}"))
-    url = grocery_engine.url.set(username=GRANTLESS, password=None)
+    url = grocery_engine.url.set(username=GRANTLESS)
     monkeypatch.setattr(
         settings, "DATABASE_URL", SecretStr(url.render_as_string(hide_password=False))
     )
