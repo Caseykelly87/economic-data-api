@@ -6,6 +6,8 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-11-29
+
 ### Added
 - Integration tests that run the macro service and routes against a real PostgreSQL database
   (`tests/integration/`). They cover series listing with stable pagination, observations with
