@@ -21,7 +21,7 @@ def list_store_metrics(
         default=None, description="Filter rows on or before this date (YYYY-MM-DD)"
     ),
     store_id: int | None = Query(
-        default=None, ge=1, le=8, description="Filter to a single store (1-8)"
+        default=None, ge=1, description="Filter to a single store"
     ),
     limit: int = Query(
         default=50, ge=1, le=200, description="Number of rows to return (1-200)"

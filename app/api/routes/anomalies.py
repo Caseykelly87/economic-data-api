@@ -37,7 +37,7 @@ def list_anomalies(
         default=None, description="Filter rows on or before this date (YYYY-MM-DD)"
     ),
     store_id: int | None = Query(
-        default=None, ge=1, le=8, description="Filter to a single store (1-8)"
+        default=None, ge=1, description="Filter to a single store"
     ),
     severity_level: SeverityLiteral | None = Query(
         default=None,
