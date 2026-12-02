@@ -89,7 +89,7 @@ The macro database counts as configured when `DATABASE_URL` is set, or `DB_HOST`
 The source is decided on every request:
 
 1. **Database.** `DATABASE_URL` is set and `grocery.store_daily_metrics` has rows. Store, department, flag and store dimension data come from the landing tables the ETL writes (schema in `app/models/grocery.py`). Filters, ordering and pagination run in SQL; ties are broken by `line_no`, the row's position in the ETL's output, so pages match the files exactly. The departments summary reads the dbt mart `marts.department_summary` when it exists and covers the latest loaded date, and computes the same figures from the landing tables otherwise.
-2. **Files.** Anything else: no usable `DATABASE_URL`, a database whose connection fails, missing tables or no rows. `/health` and `/freshness` give the reason (`not_configured`, `unreachable`, `empty`). After a failed connection the files are served for `DB_RETRY_AFTER_SECONDS` before the database is tried again, and a request whose connection fails part way is answered from the files.
+2. **Files.** Anything else: no usable `DATABASE_URL`, a database whose connection fails, missing tables or no rows. `/health` and `/freshness` give the reason (`not_configured`, `unreachable`, `error`, `empty`). `error` means the database answered with an error, such as a missing grant, rather than not answering. After a failed connection the files are served for `DB_RETRY_AFTER_SECONDS` before the database is tried again, and a request whose connection fails part way is answered from the files.
 
 A database that is reachable but busy is not a reason to switch: when no pooled connection is free within `DB_POOL_TIMEOUT`, or the server cancels a statement (`statement_timeout`), the request gets 503 with `Retry-After: 5` and the next one reads the database again. A department mart the API's role cannot read affects only the departments summary, which is then computed from the landing tables.
 
@@ -181,7 +181,7 @@ Every response, including 500s, carries an `X-Request-ID` header, and the CORS h
 
 (An example of the shape; the values are illustrative.)
 
-- `grocery_pipeline.mode` is `database`, or in file mode `live` (all five files live), `fixture` (all bundled) or `mixed`. `reason` says why the files are served when a database is configured: `unreachable` or `empty`; `not_configured` without `DATABASE_URL`.
+- `grocery_pipeline.mode` is `database`, or in file mode `live` (all five files live), `fixture` (all bundled) or `mixed`. `reason` says why the files are served when a database is configured: `unreachable`, `error` or `empty`; `not_configured` without `DATABASE_URL`.
 - `data_through` is the latest date in the store daily metrics; `last_run` is the latest row of `ops.pipeline_runs` (null in file mode); `stale` is true in database mode when `data_through` is more than 2 days before today's date in America/Chicago.
 - `datasets.*.readable` is a real read: a query in database mode; in file mode the parquet footer or the JSON document is parsed. A missing or truncated file is `false`.
 - `grocery_pipeline.status` is `healthy` when every data set is readable, `unavailable` otherwise.

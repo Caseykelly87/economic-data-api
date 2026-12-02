@@ -63,7 +63,7 @@ A `422` example, for `/store-metrics?store_id=0` (ids start at 1; an id above th
 - Grocery endpoints whose file does not exist: `"Grocery data file store_daily_metrics is not available."`
 - `/health` when a grocery data set cannot be read (see section 4.1).
 
-A grocery database that is down is not an error for clients: the grocery endpoints answer from the bundled files and `freshness.reason` says `unreachable`.
+A grocery database that is down is not an error for clients: the grocery endpoints answer from the bundled files and `freshness.reason` says `unreachable` (or `error` when the database answered with an error).
 
 ---
 
@@ -125,7 +125,7 @@ Fixture mode, no database configured:
 | HTTP status | `200` for `healthy` and `degraded`, `503` for `unhealthy` |
 | `grocery_pipeline.status` | `healthy` when every data set is readable, else `unavailable` |
 | `grocery_pipeline.mode` | `database`; or for the files `live` (every file from its configured live path), `fixture` (every file from the bundled copies) or `mixed` |
-| `grocery_pipeline.reason` | why the files are served: `not_configured`, `unreachable` or `empty`; `null` in database mode |
+| `grocery_pipeline.reason` | why the files are served: `not_configured`, `unreachable`, `error` or `empty`; `null` in database mode |
 | `grocery_pipeline.data_through` | latest date in the store daily metrics |
 | `grocery_pipeline.last_run` | `{run_id, status, started_at, finished_at}` of the latest pipeline run, or `null` |
 | `grocery_pipeline.stale` | database mode: `data_through` is more than 2 days before today's date in America/Chicago. Always `false` in file mode |
@@ -481,7 +481,7 @@ Each `/summary/*` endpoint returns what one portal page shows in one response, o
 | Field | Meaning |
 |---|---|
 | `source` | `database` or `fixture` |
-| `reason` | `null` in database mode; `not_configured`, `unreachable` or `empty` when the files are served |
+| `reason` | `null` in database mode; `not_configured`, `unreachable`, `error` or `empty` when the files are served |
 | `data_through` | latest date in the store daily metrics |
 | `last_run` | latest pipeline run `{run_id, status, started_at, finished_at}`, or `null` |
 | `stale` | database mode: `data_through` more than 2 days before today's America/Chicago date |

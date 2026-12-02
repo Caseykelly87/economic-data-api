@@ -86,3 +86,58 @@ def test_the_failure_log_names_neither_host_nor_password(unreachable):
     assert any(entry["event"] == "grocery_database_unavailable" for entry in logs)
     assert "127.0.0.1" not in text
     assert "hunter2" not in text
+
+
+class _PrivilegeError(Exception):
+    """Stands in for the driver's error: SQLSTATE 42501, and a message
+    that names the host and the user, as a real one does."""
+
+    pgcode = "42501"
+
+    def __str__(self) -> str:
+        return (
+            "permission denied for table anomaly_flags "
+            "(host 127.0.0.1, user reader, password hunter2)"
+        )
+
+
+@pytest.fixture
+def privilege_error(unreachable):
+    from sqlalchemy.exc import ProgrammingError
+
+    failure = ProgrammingError("SELECT 1", {}, _PrivilegeError())
+    with patch.object(grocery_source, "_database_state", side_effect=failure):
+        yield
+
+
+def test_a_database_error_is_reported_as_error_not_unreachable(privilege_error):
+    state = grocery_source.resolve_state()
+    assert state.source == "fixture"
+    assert state.reason == "error"
+    # Still the reason while the database is being left alone.
+    assert grocery_source.resolve_state().reason == "error"
+
+
+def test_a_database_error_log_has_class_and_sqlstate_only(privilege_error):
+    with structlog.testing.capture_logs() as logs:
+        grocery_source.resolve_state()
+    entry = next(e for e in logs if e["event"] == "grocery_database_unavailable")
+    assert entry["error_type"] == "ProgrammingError"
+    assert entry["sqlstate"] == "42501"
+    text = repr(logs)
+    for leaked in ("permission denied", "anomaly_flags", "127.0.0.1", "reader", "hunter2"):
+        assert leaked not in text
+
+
+def test_health_says_error_for_a_database_error(privilege_error, bare_client):
+    resp = bare_client.get("/health")
+    assert resp.status_code == 200
+    grocery = resp.json()["grocery_pipeline"]
+    assert (grocery["mode"], grocery["reason"]) == ("fixture", "error")
+    assert bare_client.get("/freshness").json()["reason"] == "error"
+    assert "hunter2" not in resp.text and "127.0.0.1" not in resp.text
+
+
+def test_a_lost_connection_is_still_unreachable(unreachable):
+    state = grocery_source.resolve_state()
+    assert state.reason == "unreachable"

@@ -24,8 +24,10 @@ class FreshnessOut(BaseModel):
     source: Literal["database", "fixture"] = Field(
         description="Where this response's grocery data came from."
     )
-    reason: Literal["not_configured", "unreachable", "empty"] | None = Field(
-        description="Why the bundled files are served; null in database mode."
+    reason: Literal["not_configured", "unreachable", "error", "empty"] | None = Field(
+        description="Why the bundled files are served; null in database mode. "
+        "'error' means the database answered with an error (a missing grant or a "
+        "bad query), not that it was unreachable."
     )
     data_through: date | None = Field(description="Latest date in the store daily metrics.")
     last_run: LastRunOut | None = Field(

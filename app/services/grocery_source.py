@@ -46,6 +46,7 @@ T = TypeVar("T")
 
 REASON_NOT_CONFIGURED = "not_configured"
 REASON_UNREACHABLE = "unreachable"
+REASON_ERROR = "error"
 REASON_EMPTY = "empty"
 
 RETRY_AFTER_SECONDS = 5
@@ -72,6 +73,13 @@ def classify(exc: SQLAlchemyError) -> str:
         if isinstance(exc, (OperationalError, InterfaceError)) and code is None:
             return "connection"
     return "other"
+
+
+def failure_reason(exc: SQLAlchemyError) -> str:
+    """The reason to report when ``exc`` sends the service to the files:
+    "unreachable" for a lost or missing connection, "error" when the
+    database answered with an error (a missing grant, a bad query)."""
+    return REASON_UNREACHABLE if classify(exc) == "connection" else REASON_ERROR
 
 
 class DatabaseBusyError(ServiceUnavailableError):
@@ -109,24 +117,35 @@ class DataState:
 
 _lock = threading.Lock()
 _retry_after: float = 0.0
+_failure_reason: str = REASON_UNREACHABLE
 
 
 def reset() -> None:
     """Forget a recorded database failure and the one-time URL warning.
     For tests and for settings changes at runtime."""
-    global _retry_after, _url_warning_logged
+    global _retry_after, _failure_reason, _url_warning_logged
     with _lock:
         _retry_after = 0.0
+        _failure_reason = REASON_UNREACHABLE
         _url_warning_logged = False
 
 
 def mark_database_failed(exc: BaseException) -> None:
     """Record a failed database call: serve the files and do not try the
-    database again for DB_RETRY_AFTER_SECONDS."""
-    global _retry_after
+    database again for DB_RETRY_AFTER_SECONDS. The log carries the
+    exception class and the SQLSTATE, never the message."""
+    global _retry_after, _failure_reason
+    reason = failure_reason(exc) if isinstance(exc, SQLAlchemyError) else REASON_UNREACHABLE
     with _lock:
         _retry_after = time.monotonic() + get_settings().DB_RETRY_AFTER_SECONDS
-    logger.warning("grocery_database_unavailable", error_type=type(exc).__name__)
+        _failure_reason = reason
+    sqlstate = getattr(getattr(exc, "orig", None), "pgcode", None)
+    logger.warning(
+        "grocery_database_unavailable",
+        error_type=type(exc).__name__,
+        sqlstate=sqlstate,
+        reason=reason,
+    )
 
 
 def _file_state(reason: str) -> DataState:
@@ -216,15 +235,16 @@ def resolve_state() -> DataState:
         return _file_state(REASON_NOT_CONFIGURED)
     with _lock:
         waiting = time.monotonic() < _retry_after
+        waiting_reason = _failure_reason
     if waiting:
-        return _file_state(REASON_UNREACHABLE)
+        return _file_state(waiting_reason)
     try:
         state = _database_state()
     except SQLAlchemyError as exc:
         if classify(exc) == "busy":
             raise _busy(exc) from None
         mark_database_failed(exc)
-        return _file_state(REASON_UNREACHABLE)
+        return _file_state(failure_reason(exc))
     if state is None:
         return _file_state(REASON_EMPTY)
     return state
@@ -253,5 +273,5 @@ def run(read: Callable[[GroceryRepository, DataState], T]) -> tuple[T, DataState
         if classify(exc) == "busy":
             raise _busy(exc) from None
         mark_database_failed(exc)
-        fallback = _file_state(REASON_UNREACHABLE)
+        fallback = _file_state(failure_reason(exc))
         return read(FileRepository(), fallback), fallback
