@@ -15,7 +15,8 @@ from pathlib import Path
 
 import structlog
 
-from app.core.metrics import service_call_total
+from app.core.config import settings
+from app.core.metrics import grocery_data_source_total, service_call_total
 from app.schemas.insights import (
     AnomalyTypeStatsOut,
     ContractOut,
@@ -26,7 +27,7 @@ from app.schemas.insights import (
     ScoredRuleOut,
     UnscoredRuleOut,
 )
-from app.services.grocery import require_file
+from app.services.grocery_files import require_file
 
 # Detection pass thresholds, copied from CONTRACT_GLOBAL_RECALL and
 # CONTRACT_FPR in the ETL's scripts/evaluate_detection.py. The copy is
@@ -123,6 +124,8 @@ def get_detection_quality() -> DetectionQualityOut:
     path = require_file("detection_quality")
     logger.info("service_call_started", service="get_detection_quality")
     service_call_total.labels(service="get_detection_quality").inc()
+    # The report is always a file, so its own source is the label.
+    grocery_data_source_total.labels(source=settings.grocery_file("detection_quality")[1]).inc()
 
     stat = Path(path).stat()
     raw = _load_detection_quality_cached(path, stat.st_mtime_ns, stat.st_size)

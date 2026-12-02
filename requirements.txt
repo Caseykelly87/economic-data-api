@@ -16,3 +16,8 @@ prometheus-client==0.26.0
 # Parquet IO for grocery endpoints (read-only, served via app/services/grocery.py)
 pandas==2.2.3
 pyarrow==26.0.1
+
+# IANA time zone data for zoneinfo (the stale rule uses America/Chicago).
+# pandas already depends on it; pinned so the slim image never relies on
+# the operating system's zone files.
+tzdata==2026.6

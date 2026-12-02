@@ -1,0 +1,90 @@
+# Deploying to Cloud Run
+
+`.github/workflows/deploy.yml` is designed to build this repository's image, push it to Artifact Registry and deploy a new revision to Cloud Run in project `knot-shore`, region `us-central1`. It runs after the Tests workflow passes for a push to this repository's `main`, or by hand from the Actions tab on `main`. Runs started by pull requests or forks never reach the job: it requires the triggering run to be a `push` to `main` in this repository. Until the repository variable `GCP_PROJECT_ID` is set, the job is skipped, so merging it before the cloud setup produces no failed run.
+
+GitHub authenticates to Google Cloud with workload identity federation. No service account key is stored in GitHub or in this repository.
+
+## Repository variables (GitHub, Settings > Secrets and variables > Actions > Variables)
+
+| Name | Required | Used for |
+|---|---|---|
+| `GCP_PROJECT_ID` | yes | the project; also the switch that turns the workflow on |
+| `GCP_WORKLOAD_IDENTITY_PROVIDER` | yes | full resource name of the workload identity provider (below) |
+| `GCP_DEPLOY_SERVICE_ACCOUNT` | yes | the account the workflow acts as |
+| `GCP_RUNTIME_SERVICE_ACCOUNT` | yes | the account the Cloud Run service runs as |
+| `PORTAL_URL` | yes | the portal's origin, the only origin allowed by CORS (`CORS_ORIGINS`) |
+| `GCP_REGION` | no | defaults to `us-central1` |
+| `ARTIFACT_REGISTRY_REPOSITORY` | no | Docker repository in Artifact Registry; defaults to `knot-shore` |
+| `CLOUD_RUN_SERVICE` | no | service name; defaults to `economic-data-api` |
+
+No GitHub secrets are needed.
+
+## Roles
+
+| Account | Role | Scope | Why |
+|---|---|---|---|
+| deploy account | `roles/run.developer` | the Cloud Run service | deploy revisions; it cannot change who may invoke the service |
+| deploy account | `roles/artifactregistry.writer` | the Artifact Registry repository | push images |
+| deploy account | `roles/iam.serviceAccountUser` | the runtime account only | deploy a service that runs as the runtime account |
+| deploy account | `roles/iam.workloadIdentityUser` | granted to the provider's principal for this repository | let the workflow act as the deploy account |
+| runtime account | `roles/secretmanager.secretAccessor` | the `DATABASE_URL` secret only | read the connection string at start |
+| `allUsers` | `roles/run.invoker` | the Cloud Run service | public, unauthenticated reads (granted once, by a person, not by the workflow) |
+
+Neither account has a project-wide role.
+
+## One-time setup
+
+Run once by a person with project owner rights, in this order. The commands are named; the values are the names above and your own.
+
+1. Enable the APIs: `gcloud services enable` for `run`, `artifactregistry`, `secretmanager`, `iamcredentials` and `sts`.
+2. Create the two service accounts: `gcloud iam service-accounts create` (deploy, runtime).
+3. Create the Docker repository: `gcloud artifacts repositories create` with `--repository-format=docker` in the region.
+4. Create the workload identity pool and an OIDC provider for `https://token.actions.githubusercontent.com`: `gcloud iam workload-identity-pools create`, then `gcloud iam workload-identity-pools providers create-oidc` with an attribute mapping for `repository` and `ref` and an attribute condition that accepts only this repository and its main branch: `assertion.repository == '<owner>/economic-data-api' && assertion.ref == 'refs/heads/main'`. Tokens from forks, pull requests or other branches are then refused by Google Cloud as well as by the workflow.
+5. Let the provider act as the deploy account: `gcloud iam service-accounts add-iam-policy-binding` on the deploy account, role `roles/iam.workloadIdentityUser`, member the provider's `principalSet` for `attribute.repository/<owner>/economic-data-api`.
+6. Grant the deploy account its roles: `gcloud artifacts repositories add-iam-policy-binding` (writer) and `gcloud iam service-accounts add-iam-policy-binding` on the runtime account (`roles/iam.serviceAccountUser`).
+7. Create the secret and its first version: `gcloud secrets create DATABASE_URL`, `gcloud secrets versions add DATABASE_URL --data-file=-`, then `gcloud secrets add-iam-policy-binding DATABASE_URL` for the runtime account (`roles/secretmanager.secretAccessor`).
+8. Create the service once, so its IAM can be set before the first workflow run: `gcloud run deploy <service>` with the public placeholder image `us-docker.pkg.dev/cloudrun/container/hello`, `--no-allow-unauthenticated`, `--service-account=<runtime account>`.
+9. Make it public: `gcloud run services add-iam-policy-binding <service>` with member `allUsers` and role `roles/run.invoker`. Grant the deploy account `roles/run.developer` on the same service the same way.
+10. Set the repository variables. The next push to `main` that passes Tests deploys; so does a manual run.
+
+## Database role for the API
+
+The API only reads. In Postgres, as the database owner, create one role for it and use the pooled connection string for that role as the `DATABASE_URL` secret (with `sslmode=require`):
+
+- `CREATE ROLE <api role> LOGIN PASSWORD ...`
+- `GRANT USAGE ON SCHEMA grocery, ops, raw, public_analytics TO <api role>`
+- `GRANT SELECT ON ALL TABLES IN SCHEMA grocery, ops, raw, public_analytics TO <api role>`
+- `ALTER DEFAULT PRIVILEGES FOR ROLE <role that runs migrations and dbt> IN SCHEMA grocery, ops, raw, public_analytics GRANT SELECT ON TABLES TO <api role>`.
+- `ALTER ROLE <api role> SET statement_timeout = '5s'`. A query stuck behind a lock or a cold compute is cancelled after 5 s; the API answers it with 503 and `Retry-After: 5` and keeps reading the database for the next request. The setting is per role because a pooled connection cannot carry session options.
+
+The `marts` schema does not exist until the first `dbt build` has run, so grant it afterwards, in the same way, as the owner:
+
+- `GRANT USAGE ON SCHEMA marts TO <api role>`
+- `GRANT SELECT ON ALL TABLES IN SCHEMA marts TO <api role>`
+- `ALTER DEFAULT PRIVILEGES FOR ROLE <role that runs migrations and dbt> IN SCHEMA marts GRANT SELECT ON TABLES TO <api role>`. dbt rebuilds the mart tables by dropping and recreating them; without default privileges each rebuild removes the grant. The API survives that (it computes the department summary from the landing tables when the mart cannot be read) but loses the mart's speed.
+
+The pipeline job and the migrations use a different, direct connection string (`DATABASE_URL_DIRECT`) for a role that can write; this service never sees it.
+
+## What the service is configured with
+
+| Setting | Value | Why |
+|---|---|---|
+| min / max instances | 0 / 1 | scales to zero when idle; one instance is enough for a portfolio portal that caches its pages |
+| CPU / memory | 1 / 512 MiB | the bundled files and a cache of at most 32 summaries fit |
+| concurrency | 8 | each request holds one database connection at a time and the pool has 3 (`DB_POOL_SIZE` 2 + `DB_MAX_OVERFLOW` 1); 8 concurrent requests keep the wait for a connection well inside `DB_POOL_TIMEOUT` (10 s) |
+| timeout | 30 s | |
+| `LOG_FORMAT` | `json` | one JSON object per line for Cloud Logging |
+| `CORS_ORIGINS` | `PORTAL_URL` | browsers on other origins cannot call the API |
+| ingress | public, unauthenticated (step 9) | read-only synthetic data; `/health` is used by the workflow's final check |
+
+Other connection settings: pre-ping on every checkout, `DB_POOL_RECYCLE_SECONDS=300`, `DB_CONNECT_TIMEOUT=5`. How the API treats database trouble:
+
+- a connection that cannot be made or is lost: the grocery endpoints serve the bundled files, `/health` and `/freshness` say `reason: unreachable`, and the database is tried again after `DB_RETRY_AFTER_SECONDS` (30);
+- an error from the database itself, such as a missing grant on a landing table or a bad query: the same fallback, with `reason: error`. The log line `grocery_database_unavailable` carries the exception class and the SQLSTATE (for example `42501` for a missing privilege), never the message, host or user;
+- no free pooled connection within `DB_POOL_TIMEOUT`, or a statement cancelled by `statement_timeout`: 503 with `Retry-After: 5`, and the next request reads the database again;
+- no grocery rows yet: the bundled files with `reason: empty`;
+- a `DATABASE_URL` that cannot be parsed: the bundled files with `reason: not_configured`, and one warning in the log that does not repeat the value.
+
+## After a deploy
+
+The workflow's last step calls `/health` on the new revision and prints the grocery mode, the reason and the data-through date. `mode: database` with a recent `data_through` means the service reads the pipeline's tables; `mode: fixture` with `reason: empty` means the tables exist but have not been loaded yet.

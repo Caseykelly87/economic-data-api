@@ -345,28 +345,28 @@ def test_load_store_metrics_df_caches_across_calls():
     parquet from disk. The assertion is on the underlying pd.read_parquet
     call count, that the public loader's signature still returns a
     DataFrame is covered elsewhere."""
-    with patch("app.services.grocery.pd.read_parquet", wraps=pd.read_parquet) as mock_read:
+    with patch("app.services.grocery_files.pd.read_parquet", wraps=pd.read_parquet) as mock_read:
         svc.load_store_metrics_df()
         svc.load_store_metrics_df()
         assert mock_read.call_count == 1
 
 
 def test_load_anomaly_flags_df_caches_across_calls():
-    with patch("app.services.grocery.pd.read_parquet", wraps=pd.read_parquet) as mock_read:
+    with patch("app.services.grocery_files.pd.read_parquet", wraps=pd.read_parquet) as mock_read:
         svc.load_anomaly_flags_df()
         svc.load_anomaly_flags_df()
         assert mock_read.call_count == 1
 
 
 def test_load_department_metrics_df_caches_across_calls():
-    with patch("app.services.grocery.pd.read_parquet", wraps=pd.read_parquet) as mock_read:
+    with patch("app.services.grocery_files.pd.read_parquet", wraps=pd.read_parquet) as mock_read:
         svc.load_department_metrics_df()
         svc.load_department_metrics_df()
         assert mock_read.call_count == 1
 
 
 def test_load_dim_stores_df_caches_across_calls():
-    with patch("app.services.grocery.pd.read_parquet", wraps=pd.read_parquet) as mock_read:
+    with patch("app.services.grocery_files.pd.read_parquet", wraps=pd.read_parquet) as mock_read:
         svc.load_dim_stores_df()
         svc.load_dim_stores_df()
         assert mock_read.call_count == 1
@@ -377,7 +377,7 @@ def test_clear_grocery_caches_forces_reload():
     loader call must re-read from disk. Without this guarantee the
     fixture-vs-live mode-flip tests would silently serve stale cached
     DataFrames when the resolved path stays the same string."""
-    with patch("app.services.grocery.pd.read_parquet", wraps=pd.read_parquet) as mock_read:
+    with patch("app.services.grocery_files.pd.read_parquet", wraps=pd.read_parquet) as mock_read:
         svc.load_store_metrics_df()
         assert mock_read.call_count == 1
         svc._clear_grocery_caches()
@@ -392,7 +392,7 @@ def test_load_caches_keyed_on_resolved_path(monkeypatch, tmp_path):
     test that flips STORE_METRICS_PATH would keep getting the prior
     DataFrame even though the underlying file is different."""
     # First read against the bundled fixture path.
-    with patch("app.services.grocery.pd.read_parquet", wraps=pd.read_parquet) as mock_read:
+    with patch("app.services.grocery_files.pd.read_parquet", wraps=pd.read_parquet) as mock_read:
         svc.load_store_metrics_df()
         assert mock_read.call_count == 1
 
@@ -461,7 +461,7 @@ def test_unchanged_live_file_is_read_once(monkeypatch, tmp_path):
     live = tmp_path / "store_daily_metrics.parquet"
     _write_store_metrics(live, total_sales=1.0)
     monkeypatch.setattr(svc.settings, "STORE_METRICS_PATH", str(live), raising=False)
-    with patch("app.services.grocery.pd.read_parquet", wraps=pd.read_parquet) as mock_read:
+    with patch("app.services.grocery_files.pd.read_parquet", wraps=pd.read_parquet) as mock_read:
         svc.get_store_metrics()
         svc.get_store_metrics()
     assert mock_read.call_count == 1

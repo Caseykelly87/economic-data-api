@@ -7,6 +7,54 @@ All notable changes to this project are recorded here. The format follows
 ## [Unreleased]
 
 ### Added
+- Database mode for the grocery endpoints. With `DATABASE_URL` set and rows in
+  `grocery.store_daily_metrics`, filters, ordering and pagination run in SQL over the ETL's
+  landing tables; otherwise the bundled files are served as before. Ties are ordered by
+  `line_no`, so both sources return identical pages on the same data. A database that is
+  unreachable, empty or missing its tables falls back to the files, says why, and is retried
+  after `DB_RETRY_AFTER_SECONDS`.
+- Read models for the grocery landing tables, `ops.pipeline_runs` and
+  `marts.department_summary`, checked against a pinned copy of the ETL's schema document.
+- Page summary endpoints: `/summary/dashboard`, `/summary/stores`, `/summary/stores/{id}`,
+  `/summary/departments`, `/summary/departments/{id}` and `/summary/exceptions`, each with a
+  freshness block, and `/freshness` on its own. Margins are weighted by net sales and department
+  figures drop exact duplicate rows first and report how many. The departments index uses the
+  dbt mart when it is present and current.
+- An in-process cache for the summaries, keyed on the latest pipeline run or on the files'
+  identity.
+- `DATABASE_URL`, accepted as `postgresql://`, `postgres://` or `postgresql+psycopg2://`, and
+  pool settings for a pooled serverless database (`DB_POOL_SIZE`, `DB_MAX_OVERFLOW`,
+  `DB_POOL_RECYCLE_SECONDS`).
+- PostgreSQL tests that load the bundled files into the landing tables and compare every row
+  and summary endpoint across both sources.
+- A Cloud Run deploy workflow that does nothing until `GCP_PROJECT_ID` is set, and
+  `docs/deploy.md` with the variables and the secret it expects.
+- `scripts/generate_smoke_sql.py`, which writes `scripts/smoke_init.sql` from the models.
+- `DB_POOL_TIMEOUT`. A busy database (no free pooled connection in time, or a statement
+  cancelled by `statement_timeout`) answers 503 with `Retry-After: 5` and leaves database mode on;
+  only a failed connection switches to the bundled files.
+
+### Changed
+- `/health` reports per data set `source`, `readable` and `data_through`, plus `reason`,
+  `last_run` and `stale`; `files` is now `datasets`.
+- `store_id` and `department_id` accept any positive integer; unknown ids return an empty page
+  instead of 422.
+- Database errors on the macro endpoints answer 503 instead of 500, and no log line carries a
+  database error message, a host or a file path.
+- `/insights/detection-quality` adds to `grocery_data_source_total`.
+- The image installs wheels only, listens on `$PORT`, logs JSON and checks its health with
+  Python instead of curl. `DB_CONNECT_TIMEOUT` defaults to 5 seconds.
+- The testing notes describe the checks CI runs and the database tests.
+- Average labor cost is the pandas mean of the store-day values in (date, store_id) order in both
+  sources, so database and file mode round it the same way on every range.
+- A department mart the API cannot read is skipped for that summary only.
+- A `DATABASE_URL` that cannot be parsed counts as not configured instead of failing every request.
+- Only the unfiltered `/summary/exceptions` set is cached, and the cache holds at most 32 entries.
+- Pipeline run times are returned in UTC whatever the database session's time zone.
+
+## [1.1.0] - 2026-11-29
+
+### Added
 - Integration tests that run the macro service and routes against a real PostgreSQL database
   (`tests/integration/`). They cover series listing with stable pagination, observations with
   date filters, the summary endpoint, an empty database and the macro component of `/health`.

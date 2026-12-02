@@ -1,0 +1,107 @@
+name: Deploy
+
+# Builds the image, pushes it to Artifact Registry and deploys it to
+# Cloud Run after the Tests workflow passes for a push to this
+# repository's main branch, or on demand from main. Code from forks or
+# pull requests never reaches the steps that hold cloud credentials: the
+# job requires the triggering run to be a push to main in this
+# repository. Authentication is workload identity federation, and the
+# provider accepts only this repository's main branch (docs/deploy.md).
+# Every job is skipped until the repository variable GCP_PROJECT_ID is
+# set, so a merge before the cloud setup produces no failed run.
+
+on:
+  workflow_run:
+    workflows: [Tests]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: deploy-cloud-run
+  cancel-in-progress: false
+
+env:
+  REGION: ${{ vars.GCP_REGION || 'us-central1' }}
+  SERVICE: ${{ vars.CLOUD_RUN_SERVICE || 'economic-data-api' }}
+  REPOSITORY: ${{ vars.ARTIFACT_REGISTRY_REPOSITORY || 'knot-shore' }}
+
+jobs:
+  deploy:
+    if: >-
+      vars.GCP_PROJECT_ID != '' &&
+      ((github.event_name == 'workflow_dispatch' &&
+        github.ref == 'refs/heads/main') ||
+       (github.event_name == 'workflow_run' &&
+        github.event.workflow_run.conclusion == 'success' &&
+        github.event.workflow_run.event == 'push' &&
+        github.event.workflow_run.head_branch == 'main' &&
+        github.event.workflow_run.head_repository.full_name == github.repository))
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - name: Check out the tested commit
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+
+      - name: Authenticate to Google Cloud
+        uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ vars.GCP_DEPLOY_SERVICE_ACCOUNT }}
+
+      - name: Set up gcloud
+        uses: google-github-actions/setup-gcloud@v2
+
+      - name: Build and push the image
+        id: image
+        env:
+          PROJECT_ID: ${{ vars.GCP_PROJECT_ID }}
+          COMMIT: ${{ github.event.workflow_run.head_sha || github.sha }}
+        run: |
+          image="${REGION}-docker.pkg.dev/${PROJECT_ID}/${REPOSITORY}/${SERVICE}:${COMMIT}"
+          gcloud auth configure-docker "${REGION}-docker.pkg.dev" --quiet
+          docker build --tag "${image}" .
+          docker push "${image}"
+          echo "uri=${image}" >> "$GITHUB_OUTPUT"
+
+      - name: Deploy to Cloud Run
+        id: deploy
+        uses: google-github-actions/deploy-cloudrun@v2
+        with:
+          service: ${{ env.SERVICE }}
+          region: ${{ env.REGION }}
+          image: ${{ steps.image.outputs.uri }}
+          # The pooled, read-only connection string, read from Secret
+          # Manager by name at each instance start.
+          secrets: |
+            DATABASE_URL=DATABASE_URL:latest
+          env_vars: |
+            CORS_ORIGINS=${{ vars.PORTAL_URL }}
+            LOG_FORMAT=json
+          # Public access is granted once during setup (docs/deploy.md);
+          # the deploy account cannot change IAM. Concurrency 8 per
+          # instance keeps the requests waiting for the 3 pooled database
+          # connections (DB_POOL_SIZE + DB_MAX_OVERFLOW) few enough to be
+          # served within DB_POOL_TIMEOUT.
+          flags: >-
+            --min-instances=0
+            --max-instances=1
+            --cpu=1
+            --memory=512Mi
+            --concurrency=8
+            --timeout=30
+            --service-account=${{ vars.GCP_RUNTIME_SERVICE_ACCOUNT }}
+
+      - name: Check the deployed service
+        env:
+          URL: ${{ steps.deploy.outputs.url }}
+        run: |
+          curl --fail --silent --show-error --max-time 60 "${URL}/health" > health.json
+          python3 -c "import json; g = json.load(open('health.json'))['grocery_pipeline']; print('grocery mode:', g['mode'], 'reason:', g['reason'], 'data through:', g['data_through'])"

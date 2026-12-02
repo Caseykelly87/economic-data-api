@@ -2,23 +2,27 @@
 
 How this repository's test suite is organized and what counts as a good test here. For engineers extending the suite, and for the portal, which consumes the HTTP responses these tests pin.
 
-The pipeline runs sim engine -> ETL -> this API -> portal. The test vocabulary below is shared with the sim engine's and ETL's `__TESTING_NOTES.md`.
+The pipeline runs sim engine -> ETL -> this API -> portal. The test vocabulary below is shared with the sim engine's [testing notes](https://github.com/Caseykelly87/Knot-shore-grocery-simulation-engine/blob/main/docs/testing.md) and the ETL's [`__TESTING_NOTES.md`](https://github.com/Caseykelly87/economic-data-etl/blob/main/__TESTING_NOTES.md).
 
 ## Running
 
 ```bash
 ruff check app scripts tests
+mypy
 python -m pytest -q --cov=app --cov-report=term-missing --cov-fail-under=90
 ```
 
-These are the two checks CI runs on Python 3.12. `python -m pytest --collect-only -q` prints the current test count. The suite needs no database, no network and no environment variables.
+These are the checks CI runs on Python 3.12, followed by `pip-audit`. `python -m pytest --collect-only -q` prints the current test count.
+
+The tests in `tests/integration/` need PostgreSQL. They run when `TEST_DATABASE_URL` names a database whose name ends in `_test` or starts with `test_`, for example `postgresql+psycopg2://postgres:postgres@localhost:5432/economic_test`, and are skipped otherwise. CI runs them against a `postgres:16` service container, so a CI run executes the whole suite; a local run without the variable needs no database, no network and no environment variables. The coverage gate holds both ways.
 
 ## Conventions
 
 - Plain pytest functions and classes, no custom framework.
 - `tests/conftest.py` provides `client`: a FastAPI `TestClient` with both database dependencies (`get_db` and `get_optional_db`) overridden by a `MagicMock` session, and `mock_db`, that session.
 - Route tests patch the service with `unittest.mock.patch`; settings are changed with `patch.object` or `monkeypatch.setattr` on the shared `settings` object.
-- Tests that change grocery paths clear the read caches with `svc._clear_grocery_caches()` (an autouse fixture in the grocery and contract modules).
+- Tests that change grocery paths clear the read caches with `svc._clear_grocery_caches()` (an autouse fixture in the grocery and contract modules). Tests of the page summaries clear the response cache with `response_cache.clear()`.
+- `tests/integration/conftest.py` adds `grocery_engine` (the landing tables filled from the bundled files once per session by `tests/integration/grocery_db.py`), `use_database` (points `DATABASE_URL` at it for one test) and `restore_canonical` (reloads the files after a test that changes the tables).
 - A test that needs the 500 path builds its own `TestClient(app, raise_server_exceptions=False)` so it sees the response a real client would get.
 
 ## Grading tests
@@ -42,9 +46,25 @@ Two techniques recur in the business-correctness tests:
 - Department rows that are not unique: `test_department_duplicates.py` pins that the 29 injected exact duplicate rows are served as they are, that summing a duplicated store-day overstates the store total while dropping exact duplicates recovers it, that detection flags those days, and that paging through a store returns every row once despite ties on the sort key. The cross-grain reconciliation test uses a store-day without duplicates.
 - Identifier coercion: `test_etl_contract.py::test_api_dim_stores_enforces_string_identifier_schema` runs the int-to-string `zip` and `county_fips` coercion against the real parquet.
 
+**Database mode and parity**
+
+- `tests/integration/test_grocery_loader.py` proves the test loader follows the database contract: `ORDER BY date, line_no` gives back each file's rows in the file's order.
+- `tests/integration/test_grocery_parity.py` calls every row endpoint and `/dashboard-summary` across a spread of filters and pages in database mode and in fixture mode and asserts identical payloads; it also walks every `/store-metrics` page and compares whole tables row by row through both repositories, duplicates included.
+- `tests/integration/test_summary_parity.py` does the same for every `/summary/*` endpoint, with and without the department mart, and checks that a new pipeline run, or a run that finishes, makes the next request recompute.
+- `tests/integration/test_grocery_database_states.py` covers empty and missing landing tables (fixtures, reason `empty`), no run yet, data after 2025, replace-per-date, and a database failure part way through a request (answered from the files).
+- `test_grocery_source.py` covers the cases without a database: no URL, a refused connection, the wait before the next try. `test_no_secrets_in_logs.py` calls every endpoint against a refusing database and asserts that neither the host nor the password appears in a response or a log event.
+- `test_database_busy.py` and `tests/integration/test_slow_database.py` separate a busy database from a missing one: a role with a short `statement_timeout` held up by a table lock, and an exhausted one-connection pool, both answer 503 with `Retry-After` and leave database mode on. `test_malformed_database_url.py` covers a `DATABASE_URL` that cannot be parsed. `test_summary_parity.py` also covers a mart the role cannot read.
+- `test_labor_mean.py` checks average labor cost on every day, every month and the whole window against the formula the file-only API used, and the parity test checks both sources on the same ranges.
+- `test_grocery_read_models.py` parses the pinned copy of the ETL's schema document (`tests/contracts/etl_database_schema.md`) and compares it with the read models.
+
+**Page summaries**
+
+- `test_summaries.py` recomputes each summary figure from the parquet files with pandas: whole-window totals, period KPIs, top stores, trade areas, the store year against the year before, department shares after dropping exact duplicates, margins weighted by net sales (and that they differ from the simple mean), exceptions newest first and the 1000-row cap. `test_periods.py` states the comparison-period rule case by case, and the stale rule is tested against the America/Chicago date with a fixed clock.
+
 **Macro read path**
 
 - `test_economic_service.py` runs `app/services/economic.py` against an in-memory SQLite database with `raw` and `public_analytics` attached as schemas and a few seeded rows. It covers inclusive date bounds, skipped unparseable observation dates, the latest observation per series, the `series_id` filter, and `/series` pages that neither overlap nor skip a series. The seed rows are inserted out of `series_id` order, so a query without `ORDER BY` fails the ordering tests.
+- `tests/integration/test_macro_service_postgres.py` and `test_macro_routes_postgres.py` run the same service and routes against PostgreSQL, with no dependency override.
 - `test_database_optional.py` covers a deployment with no database settings: the app starts, grocery endpoints serve data, macro endpoints return 503 with the missing variable names, `/health` reports `not_configured` and stays `healthy`, and the engine sets a connect timeout.
 
 **Detection quality**
@@ -54,7 +74,7 @@ Two techniques recur in the business-correctness tests:
 
 **Health**
 
-- `test_health.py`: overall status and HTTP code for each combination of grocery and macro state; per-file `source` and overall `mode` (`live`, `fixture`, `mixed`) including a live path that is set but missing; a truncated copy of each of the five files making the probe fail; and no filesystem paths in the payload.
+- `test_health.py`: overall status and HTTP code for each combination of grocery and macro state; per data set `source`, `readable` and `data_through`, overall `mode` (`live`, `fixture`, `mixed`) including a live path that is set but missing; a truncated copy of each of the five files making the probe fail; an unreachable database reported as `reason: unreachable`; and no filesystem paths in the payload. `tests/integration/test_health_database.py` covers database mode, the stale flag and the absence of connection details.
 
 **Cross-cutting**
 
@@ -77,5 +97,5 @@ When the ETL regenerates its canonical files, copy them into `app/fixtures/`, up
 - Route modules for the grocery and macro endpoints are mostly structural, because the service is mocked; served values are covered by the service, contract and SQLite tests instead.
 - `test_metrics.py` has paired `*_returns_200` and `*_returns_list` tests that overlap.
 - The concurrency test in `test_resilience.py` passes whether or not the services copy the cached frame first, because boolean indexing already builds new frames. It guards against a future in-place operation, not the current code.
-- The macro tests use SQLite, not Postgres. Postgres-only behaviour (for example row order without `ORDER BY`) is reasoned about, not executed.
+- The integration tests build the landing tables from the API's read models, not from the ETL's migrations, and the department mart from a SQL copy of its definition. The read-model test keeps the columns in step with the ETL's schema document; differences in constraints or in the dbt model itself are not executed here.
 - The container smoke test (`scripts/smoke_test_container.sh`) is not run in CI.

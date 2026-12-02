@@ -1,0 +1,564 @@
+"""Page summaries: everything one portal page needs in one response.
+
+Every builder reads through the repository of the request's data source
+(app.services.grocery_source), so the database and the files give the
+same payload on the same data. Results are cached per data token
+(app.services.response_cache); the freshness block is computed on every
+response because it depends on the clock.
+
+Rounding: money to 2 decimals, ratios to 6, applied once to the final
+figure. SQL and pandas can differ in the last bits of a float sum; the
+rounding is what makes the two sources agree.
+"""
+from __future__ import annotations
+
+from collections.abc import Callable, Hashable
+from datetime import UTC, date, datetime
+from typing import Any, TypeVar
+from zoneinfo import ZoneInfo
+
+import pandas as pd
+
+from app.schemas.grocery import AnomalyFlagOut, StoreDimensionOut
+from app.schemas.summaries import (
+    DailyPoint,
+    DashboardOut,
+    DashboardTotals,
+    DateWindow,
+    Deduplication,
+    DepartmentDailyPoint,
+    DepartmentDetailOut,
+    DepartmentIndexEntry,
+    DepartmentPeriodKpis,
+    DepartmentPeriods,
+    DepartmentsOut,
+    DepartmentStoreEntry,
+    DepartmentTotals,
+    ExceptionRowOut,
+    ExceptionsOut,
+    FreshnessOut,
+    LastRunOut,
+    SeverityCounts,
+    StoreDepartmentShare,
+    StoreDetailOut,
+    StoreIndexEntry,
+    StorePeriodKpis,
+    StorePeriods,
+    StoresOut,
+    StoreTotals,
+    TopStore,
+    TradeAreaSummary,
+    YoyPoint,
+)
+from app.services import response_cache
+from app.services.grocery import read, store_dimension
+from app.services.grocery_repository import GroceryRepository, RowFilter, labor_mean
+from app.services.grocery_source import DataState
+from app.services.periods import Period, compute_periods
+
+T = TypeVar("T")
+
+CHICAGO = ZoneInfo("America/Chicago")
+STALE_AFTER_DAYS = 2
+EXCEPTIONS_ROW_CAP = 1000
+TOP_STORES = 5
+TRADE_AREA_ORDER = ("suburban-family", "urban-dense", "value-market")
+# Internal read size for "all rows of one store"; far above any real count.
+ALL_ROWS = 1_000_000
+
+
+class NotFound(LookupError):
+    """The requested store or department does not exist in the data."""
+
+
+def now() -> datetime:
+    """The current time. Tests replace it to move the clock."""
+    return datetime.now(UTC)
+
+
+def money(value: Any) -> float:
+    return round(float(value), 2)
+
+
+def ratio(value: Any) -> float:
+    return round(float(value), 6)
+
+
+def _share(part: float, whole: float) -> float:
+    return 0.0 if whole == 0 else ratio(part / whole)
+
+
+def _labor_between(labor: pd.DataFrame, period: Period) -> float | None:
+    mask = (labor["date"] >= period.start) & (labor["date"] <= period.end)
+    return labor_mean(labor.loc[mask, "labor_cost_pct"])
+
+
+def freshness(state: DataState) -> FreshnessOut:
+    stale = False
+    if state.is_database and state.data_through is not None:
+        today = now().astimezone(CHICAGO).date()
+        stale = (today - state.data_through).days > STALE_AFTER_DAYS
+    run = state.last_run
+    return FreshnessOut(
+        source="database" if state.is_database else "fixture",
+        reason=state.reason,  # type: ignore[arg-type]
+        data_through=state.data_through,
+        last_run=None
+        if run is None
+        else LastRunOut(
+            run_id=run.run_id,
+            status=run.status,
+            started_at=run.started_at,
+            finished_at=run.finished_at,
+        ),
+        stale=stale,
+        as_of=now(),
+    )
+
+
+def get_freshness() -> FreshnessOut:
+    from app.services import grocery_source
+
+    return freshness(grocery_source.resolve_state())
+
+
+def _cached(
+    service: str,
+    args: Hashable,
+    build: Callable[[GroceryRepository], dict[str, Any]],
+) -> tuple[dict[str, Any], FreshnessOut]:
+    def run(repo: GroceryRepository, state: DataState) -> dict[str, Any]:
+        return response_cache.get_or_build((service, args, state.token), lambda: build(repo))
+
+    body, state = read(service, run)
+    return body, freshness(state)
+
+
+def _records(df: pd.DataFrame) -> list[dict[str, Any]]:
+    return [{str(k): v for k, v in r.items()} for r in df.to_dict("records")]
+
+
+def _window(first: Any, last: Any) -> DateWindow | None:
+    return None if first is None or last is None else DateWindow(start=first, end=last)
+
+
+def _between(rows: list[dict[str, Any]], period: Period) -> list[dict[str, Any]]:
+    return [r for r in rows if period.start <= r["date"] <= period.end]
+
+
+def _severity(counts: list[dict[str, Any]]) -> SeverityCounts:
+    totals = {"info": 0, "warning": 0, "critical": 0}
+    for r in counts:
+        level = str(r["severity_level"])
+        if level in totals:
+            totals[level] += int(r["n"])
+    return SeverityCounts(**totals)
+
+
+def _store_names(dims: list[StoreDimensionOut]) -> dict[int, str]:
+    return {d.store_id: d.store_name for d in dims}
+
+
+# ---------------------------------------------------------------------------
+# /summary/dashboard
+# ---------------------------------------------------------------------------
+
+def _store_period(
+    daily: list[dict[str, Any]],
+    labor: pd.DataFrame,
+    flags: list[dict[str, Any]],
+    period: Period,
+) -> StorePeriodKpis:
+    days = _between(daily, period)
+    return StorePeriodKpis(
+        start=period.start,
+        end=period.end,
+        total_sales=money(sum(float(r["total_sales"]) for r in days)),
+        total_transactions=sum(int(r["transaction_count"]) for r in days),
+        avg_labor_cost_pct=_labor_between(labor, period),
+        exception_count=sum(int(r["n"]) for r in _between(flags, period)),
+    )
+
+
+def _build_dashboard(repo: GroceryRepository) -> dict[str, Any]:
+    daily = _records(repo.store_daily(RowFilter()))
+    dims = [store_dimension(r) for r in repo.dim_store_rows()]
+    names = _store_names(dims)
+    if not daily:
+        return {
+            "window": None,
+            "totals": DashboardTotals(
+                total_sales=0.0, total_transactions=0, avg_labor_cost_pct=None, exception_count=0
+            ),
+            "severity_counts": SeverityCounts(),
+            "daily_trend": [],
+            "top_stores": [],
+            "periods": None,
+            "trade_areas": [],
+        }
+    first, last = daily[0]["date"], daily[-1]["date"]
+    labor = repo.store_labor(RowFilter())
+    flags = _records(repo.flag_counts(RowFilter(start_date=first, end_date=last)))
+    stores = _records(repo.store_totals(RowFilter()))
+
+    ranked = sorted(stores, key=lambda r: (-float(r["total_sales"]), int(r["store_id"])))
+    top = [
+        TopStore(
+            store_id=int(r["store_id"]),
+            store_name=names.get(int(r["store_id"]), f"Store {int(r['store_id'])}"),
+            total_sales=money(r["total_sales"]),
+        )
+        for r in ranked[:TOP_STORES]
+    ]
+
+    periods = compute_periods(first, last)
+    store_periods = None
+    if periods is not None:
+        store_periods = StorePeriods(
+            recent=_store_period(daily, labor, flags, periods.recent),
+            pop=None if periods.pop is None else _store_period(daily, labor, flags, periods.pop),
+            yoy=None if periods.yoy is None else _store_period(daily, labor, flags, periods.yoy),
+        )
+
+    sales_by_store = {int(r["store_id"]): float(r["total_sales"]) for r in stores}
+    flags_by_store: dict[int, int] = {}
+    for r in flags:
+        sid = int(r["store_id"])
+        flags_by_store[sid] = flags_by_store.get(sid, 0) + int(r["n"])
+    profiles: dict[str, list[int]] = {}
+    for d in dims:
+        profiles.setdefault(d.trade_area_profile, []).append(d.store_id)
+    order = [p for p in TRADE_AREA_ORDER if p in profiles] + sorted(
+        p for p in profiles if p not in TRADE_AREA_ORDER
+    )
+    trade_areas = []
+    for profile in order:
+        members = profiles[profile]
+        sales = sum(sales_by_store.get(s, 0.0) for s in members)
+        trade_areas.append(
+            TradeAreaSummary(
+                trade_area_profile=profile,
+                store_count=len(members),
+                total_sales=money(sales),
+                avg_sales_per_store=money(sales / len(members)),
+                exception_count=sum(flags_by_store.get(s, 0) for s in members),
+            )
+        )
+
+    return {
+        "window": DateWindow(start=first, end=last),
+        "totals": DashboardTotals(
+            total_sales=money(sum(float(r["total_sales"]) for r in daily)),
+            total_transactions=sum(int(r["transaction_count"]) for r in daily),
+            avg_labor_cost_pct=labor_mean(labor["labor_cost_pct"]),
+            exception_count=sum(int(r["n"]) for r in flags),
+        ),
+        "severity_counts": _severity(flags),
+        "daily_trend": [
+            DailyPoint(
+                date=r["date"],
+                total_sales=money(r["total_sales"]),
+                transaction_count=int(r["transaction_count"]),
+            )
+            for r in daily
+        ],
+        "top_stores": top,
+        "periods": store_periods,
+        "trade_areas": trade_areas,
+    }
+
+
+def get_dashboard() -> DashboardOut:
+    body, fresh = _cached("summary_dashboard", (), _build_dashboard)
+    return DashboardOut(**body, freshness=fresh)
+
+
+# ---------------------------------------------------------------------------
+# /summary/stores
+# ---------------------------------------------------------------------------
+
+def _build_stores(repo: GroceryRepository) -> dict[str, Any]:
+    dims = [store_dimension(r) for r in repo.dim_store_rows()]
+    totals = {int(r["store_id"]): r for r in _records(repo.store_totals(RowFilter()))}
+    flags = _records(repo.flag_counts(RowFilter()))
+    first, last = repo.window("store_daily_metrics")
+    entries = []
+    for d in dims:
+        own = [r for r in flags if int(r["store_id"]) == d.store_id]
+        counts = _severity(own)
+        row = totals.get(d.store_id)
+        entries.append(
+            StoreIndexEntry(
+                store_id=d.store_id,
+                store_name=d.store_name,
+                trade_area_profile=d.trade_area_profile,
+                total_sales=money(row["total_sales"]) if row else 0.0,
+                total_transactions=int(row["transaction_count"]) if row else 0,
+                exception_count=counts.info + counts.warning + counts.critical,
+                severity_counts=counts,
+            )
+        )
+    return {"window": _window(first, last), "stores": entries}
+
+
+def get_stores() -> StoresOut:
+    body, fresh = _cached("summary_stores", (), _build_stores)
+    return StoresOut(**body, freshness=fresh)
+
+
+# ---------------------------------------------------------------------------
+# /summary/stores/{store_id}
+# ---------------------------------------------------------------------------
+
+def _prior_day(d: date) -> date | None:
+    try:
+        return d.replace(year=d.year - 1)
+    except ValueError:  # 29 February
+        return None
+
+
+def _build_store(repo: GroceryRepository, store_id: int) -> dict[str, Any]:
+    dims = [store_dimension(r) for r in repo.dim_store_rows()]
+    store = next((d for d in dims if d.store_id == store_id), None)
+    if store is None:
+        raise NotFound(f"Store {store_id} not found.")
+    daily = _records(repo.store_daily(RowFilter(store_id=store_id)))
+    _total, flag_rows = repo.flag_rows(RowFilter(store_id=store_id), ALL_ROWS, 0)
+    anomalies = [AnomalyFlagOut.model_validate(r) for r in flag_rows]
+
+    if not daily:
+        return {
+            "store": store,
+            "current_year": None,
+            "prior_year": None,
+            "current_year_window": None,
+            "totals": StoreTotals(total_sales=0.0, total_transactions=0, avg_labor_cost_pct=None),
+            "exception_count": len(anomalies),
+            "yoy_trend": [],
+            "departments": [],
+            "deduplication": Deduplication(exact_duplicate_rows_dropped=0),
+            "anomalies": anomalies,
+        }
+
+    year = daily[-1]["date"].year
+    current = [r for r in daily if r["date"].year == year]
+    prior = {r["date"]: float(r["total_sales"]) for r in daily if r["date"].year == year - 1}
+    year_filter = RowFilter(
+        store_id=store_id, start_date=date(year, 1, 1), end_date=date(year, 12, 31)
+    )
+    departments = _records(repo.department_totals(["department_id"], year_filter))
+    department_sales = sum(float(r["net_sales"]) for r in departments)
+
+    yoy = []
+    for r in current:
+        before = _prior_day(r["date"])
+        prior_sales = prior.get(before) if before is not None else None
+        yoy.append(
+            YoyPoint(
+                date=r["date"],
+                total_sales=money(r["total_sales"]),
+                prior_year_total_sales=None if prior_sales is None else money(prior_sales),
+            )
+        )
+
+    return {
+        "store": store,
+        "current_year": year,
+        "prior_year": year - 1,
+        "current_year_window": DateWindow(start=current[0]["date"], end=current[-1]["date"]),
+        "totals": StoreTotals(
+            total_sales=money(sum(float(r["total_sales"]) for r in current)),
+            total_transactions=sum(int(r["transaction_count"]) for r in current),
+            avg_labor_cost_pct=_labor_between(
+                repo.store_labor(RowFilter(store_id=store_id)),
+                Period(date(year, 1, 1), date(year, 12, 31)),
+            ),
+        ),
+        "exception_count": len(anomalies),
+        "yoy_trend": yoy,
+        "departments": [
+            StoreDepartmentShare(
+                department_id=int(r["department_id"]),
+                net_sales=money(r["net_sales"]),
+                revenue_share=_share(float(r["net_sales"]), department_sales),
+            )
+            for r in departments
+        ],
+        "deduplication": Deduplication(
+            exact_duplicate_rows_dropped=repo.department_duplicate_rows(year_filter)
+        ),
+        "anomalies": anomalies,
+    }
+
+
+def get_store(store_id: int) -> StoreDetailOut:
+    body, fresh = _cached(
+        "summary_store", store_id, lambda repo: _build_store(repo, store_id)
+    )
+    return StoreDetailOut(**body, freshness=fresh)
+
+
+# ---------------------------------------------------------------------------
+# /summary/departments
+# ---------------------------------------------------------------------------
+
+def _margin(weighted: Any, sales: Any) -> float | None:
+    return None if float(sales) == 0 else ratio(float(weighted) / float(sales))
+
+
+def _build_departments(repo: GroceryRepository) -> dict[str, Any]:
+    overview, duplicates = repo.department_overview()
+    rows = _records(overview)
+    all_sales = sum(float(r["net_sales"]) for r in rows)
+    first, last = repo.window("department_daily_metrics")
+    return {
+        "window": _window(first, last),
+        "departments": [
+            DepartmentIndexEntry(
+                department_id=int(r["department_id"]),
+                net_sales=money(r["net_sales"]),
+                transactions=int(r["transactions"]),
+                units_sold=int(r["units_sold"]),
+                store_count=int(r["store_count"]),
+                gross_margin_pct=_margin(r["margin_weighted"], r["net_sales"]),
+                revenue_share=_share(float(r["net_sales"]), all_sales),
+            )
+            for r in rows
+        ],
+        "deduplication": Deduplication(exact_duplicate_rows_dropped=duplicates),
+    }
+
+
+def get_departments() -> DepartmentsOut:
+    body, fresh = _cached("summary_departments", (), _build_departments)
+    return DepartmentsOut(**body, freshness=fresh)
+
+
+# ---------------------------------------------------------------------------
+# /summary/departments/{department_id}
+# ---------------------------------------------------------------------------
+
+def _department_period(
+    own: list[dict[str, Any]], every: list[dict[str, Any]], period: Period
+) -> DepartmentPeriodKpis:
+    days = _between(own, period)
+    sales = sum(float(r["net_sales"]) for r in days)
+    all_sales = sum(float(r["net_sales"]) for r in _between(every, period))
+    return DepartmentPeriodKpis(
+        start=period.start,
+        end=period.end,
+        net_sales=money(sales),
+        transactions=sum(int(r["transactions"]) for r in days),
+        avg_daily_sales=money(sales / len(days)) if days else 0.0,
+        revenue_share=_share(sales, all_sales),
+    )
+
+
+def _build_department(repo: GroceryRepository, department_id: int) -> dict[str, Any]:
+    own_filter = RowFilter(department_id=department_id)
+    own = _records(repo.department_totals(["date"], own_filter))
+    if not own:
+        raise NotFound(f"Department {department_id} not found.")
+    every = _records(repo.department_totals(["date"], RowFilter()))
+    by_store = _records(repo.department_totals(["store_id"], own_filter))
+    dims = [store_dimension(r) for r in repo.dim_store_rows()]
+    dim_by_id = {d.store_id: d for d in dims}
+
+    sales = sum(float(r["net_sales"]) for r in own)
+    all_sales = sum(float(r["net_sales"]) for r in every)
+    data_first, data_last = every[0]["date"], every[-1]["date"]
+    periods = compute_periods(data_first, data_last)
+    department_periods = None
+    if periods is not None:
+        department_periods = DepartmentPeriods(
+            recent=_department_period(own, every, periods.recent),
+            pop=None if periods.pop is None else _department_period(own, every, periods.pop),
+            yoy=None if periods.yoy is None else _department_period(own, every, periods.yoy),
+        )
+
+    stores = sorted(by_store, key=lambda r: (-float(r["net_sales"]), int(r["store_id"])))
+    return {
+        "department_id": department_id,
+        "window": DateWindow(start=own[0]["date"], end=own[-1]["date"]),
+        "data_window": DateWindow(start=data_first, end=data_last),
+        "totals": DepartmentTotals(
+            net_sales=money(sales),
+            transactions=sum(int(r["transactions"]) for r in own),
+            units_sold=sum(int(r["units_sold"]) for r in own),
+            gross_margin_pct=_margin(sum(float(r["margin_weighted"]) for r in own), sales),
+            avg_daily_sales=money(sales / len(own)),
+            revenue_share=_share(sales, all_sales),
+            store_count=len(by_store),
+            total_stores=len(dims),
+        ),
+        "periods": department_periods,
+        "by_store": [
+            DepartmentStoreEntry(
+                store_id=int(r["store_id"]),
+                store_name=dim_by_id[int(r["store_id"])].store_name
+                if int(r["store_id"]) in dim_by_id
+                else f"Store {int(r['store_id'])}",
+                trade_area_profile=dim_by_id[int(r["store_id"])].trade_area_profile
+                if int(r["store_id"]) in dim_by_id
+                else "unknown",
+                net_sales=money(r["net_sales"]),
+                transactions=int(r["transactions"]),
+            )
+            for r in stores
+        ],
+        "daily_trend": [
+            DepartmentDailyPoint(date=r["date"], net_sales=money(r["net_sales"])) for r in own
+        ],
+        "deduplication": Deduplication(
+            exact_duplicate_rows_dropped=repo.department_duplicate_rows(own_filter)
+        ),
+    }
+
+
+def get_department(department_id: int) -> DepartmentDetailOut:
+    body, fresh = _cached(
+        "summary_department", department_id, lambda repo: _build_department(repo, department_id)
+    )
+    return DepartmentDetailOut(**body, freshness=fresh)
+
+
+# ---------------------------------------------------------------------------
+# /summary/exceptions
+# ---------------------------------------------------------------------------
+
+def _build_exceptions(
+    repo: GroceryRepository, start_date: date | None, end_date: date | None
+) -> dict[str, Any]:
+    f = RowFilter(start_date=start_date, end_date=end_date)
+    total, rows = repo.flag_rows(f, EXCEPTIONS_ROW_CAP, 0, newest_first=True)
+    counts = _records(repo.flag_counts(f))
+    names = _store_names([store_dimension(r) for r in repo.dim_store_rows()])
+    dates = [r["date"] for r in counts]
+    return {
+        "window": _window(min(dates), max(dates)) if dates else None,
+        "total": total,
+        "returned": len(rows),
+        "truncated": total > len(rows),
+        "severity_counts": _severity(counts),
+        "rule_ids": sorted({str(r["rule_id"]) for r in counts}),
+        "store_ids": sorted({int(r["store_id"]) for r in counts}),
+        "items": [
+            ExceptionRowOut(**r, store_name=names.get(int(r["store_id"]))) for r in rows
+        ],
+    }
+
+
+def get_exceptions(start_date: date | None = None, end_date: date | None = None) -> ExceptionsOut:
+    """The whole set is cached. A date-filtered request is computed each
+    time: every distinct range would otherwise be a cache entry of up to
+    1000 rows, and anyone can send many ranges."""
+    if start_date is None and end_date is None:
+        body, fresh = _cached(
+            "summary_exceptions", (), lambda repo: _build_exceptions(repo, None, None)
+        )
+    else:
+        body, state = read(
+            "summary_exceptions", lambda repo, _s: _build_exceptions(repo, start_date, end_date)
+        )
+        fresh = freshness(state)
+    return ExceptionsOut(**body, freshness=fresh)

@@ -1,0 +1,131 @@
+"""Load the bundled grocery files into the landing tables, the way the
+ETL's database sink writes them.
+
+The schema comes from the API's read models (app/models/grocery.py),
+which tests/test_grocery_read_models.py holds to the ETL's pinned
+schema. Rows keep the files' order; ``line_no`` is each row's 0-based
+position within its date and ``load_id`` is the run that wrote it, as
+the database contract defines. dim_stores gets text zip and county_fips
+(zero padded) and a date open_date.
+"""
+from __future__ import annotations
+
+from datetime import UTC, date, datetime
+from pathlib import Path
+from typing import Any
+
+import pandas as pd
+from sqlalchemy import delete, insert, text
+from sqlalchemy.engine import Connection, Engine
+
+from app.models.grocery import (
+    anomaly_flags,
+    department_daily_metrics,
+    dim_stores,
+    grocery_metadata,
+    pipeline_runs,
+    store_daily_metrics,
+)
+
+FIXTURES = Path(__file__).resolve().parents[2] / "app" / "fixtures"
+
+DAILY_TABLES = {
+    "store_daily_metrics": store_daily_metrics,
+    "department_daily_metrics": department_daily_metrics,
+    "anomaly_flags": anomaly_flags,
+}
+
+
+# The ETL's migrations create these; the marts come from dbt and are
+# created by the tests that need them.
+TABLES = [store_daily_metrics, department_daily_metrics, anomaly_flags, dim_stores, pipeline_runs]
+
+
+def create_schema(engine: Engine) -> None:
+    with engine.begin() as conn:
+        conn.execute(text("CREATE SCHEMA IF NOT EXISTS grocery"))
+        conn.execute(text("CREATE SCHEMA IF NOT EXISTS ops"))
+    grocery_metadata.create_all(engine, tables=TABLES)
+
+
+def drop_schema(engine: Engine) -> None:
+    grocery_metadata.drop_all(engine, tables=TABLES)
+
+
+def truncate(engine: Engine) -> None:
+    tables = ", ".join(f"{t.schema}.{t.name}" for t in TABLES)
+    with engine.begin() as conn:
+        # CASCADE: the ETL's own schema has more tables referencing the run log.
+        conn.execute(text(f"TRUNCATE {tables} RESTART IDENTITY CASCADE"))
+
+
+def with_line_numbers(df: pd.DataFrame, load_id: int) -> pd.DataFrame:
+    """Add line_no (position within the date, in file order) and load_id."""
+    out = df.reset_index(drop=True).copy()
+    out["line_no"] = out.groupby("date", sort=False).cumcount().astype(int)
+    out["load_id"] = load_id
+    return out
+
+
+def _rows(df: pd.DataFrame) -> list[dict[str, Any]]:
+    records = df.to_dict(orient="records")
+    return [{k: (v.item() if hasattr(v, "item") else v) for k, v in r.items()} for r in records]
+
+
+def insert_daily(conn: Connection, name: str, df: pd.DataFrame, load_id: int) -> int:
+    """Replace the dates present in ``df`` for one daily table, as the
+    sink does: delete those dates, insert the rows."""
+    table = DAILY_TABLES[name]
+    if df.empty:
+        return 0
+    dates = sorted(set(df["date"]))
+    conn.execute(delete(table).where(table.c.date.in_(dates)))
+    rows = _rows(with_line_numbers(df, load_id))
+    conn.execute(insert(table), rows)
+    return len(rows)
+
+
+def insert_dim_stores(conn: Connection) -> None:
+    df = pd.read_parquet(FIXTURES / "dim_stores.parquet")
+    df["zip"] = df["zip"].map(lambda v: f"{int(v):05d}")
+    df["county_fips"] = df["county_fips"].map(lambda v: f"{int(v):05d}")
+    df["open_date"] = df["open_date"].map(lambda v: date.fromisoformat(str(v)))
+    conn.execute(delete(dim_stores))
+    conn.execute(insert(dim_stores), _rows(df))
+
+
+def record_run(
+    conn: Connection,
+    *,
+    status: str = "succeeded",
+    date_from: date | None = None,
+    date_to: date | None = None,
+    finished: bool = True,
+) -> int:
+    now = datetime.now(UTC)
+    result = conn.execute(
+        insert(pipeline_runs)
+        .values(
+            started_at=now,
+            finished_at=now if finished else None,
+            status=status,
+            business_date_from=date_from,
+            business_date_to=date_to,
+            macro_status="skipped",
+        )
+        .returning(pipeline_runs.c.run_id)
+    )
+    return int(result.scalar_one())
+
+
+def load_canonical(engine: Engine) -> int:
+    """Truncate everything and load the four bundled files as one run.
+    Returns the run id."""
+    truncate(engine)
+    with engine.begin() as conn:
+        run_id = record_run(conn, date_from=date(2024, 1, 1), date_to=date(2025, 12, 31))
+        for name in DAILY_TABLES:
+            df = pd.read_parquet(FIXTURES / f"{name}.parquet")
+            insert_daily(conn, name, df, run_id)
+        insert_dim_stores(conn)
+    return run_id

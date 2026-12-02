@@ -16,6 +16,7 @@ from datetime import date
 
 import pytest
 from fastapi.testclient import TestClient
+from pydantic import SecretStr
 from sqlalchemy import create_engine, text
 from sqlalchemy.engine import Engine, make_url
 from sqlalchemy.orm import Session
@@ -32,6 +33,8 @@ from app.models.economic import (
     MartInflation,
     MartLaborMarket,
 )
+from app.services import grocery_source
+from tests.integration import grocery_db
 
 SCHEMAS = ("raw", "public_analytics")
 
@@ -185,3 +188,46 @@ def pg_client(seeded_db: Engine, monkeypatch: pytest.MonkeyPatch) -> Iterator[Te
 @pytest.fixture
 def empty_pg_client(empty_db: Engine, monkeypatch: pytest.MonkeyPatch) -> Iterator[TestClient]:
     yield from _client_for(empty_db, monkeypatch)
+
+
+# ---------------------------------------------------------------------------
+# Grocery landing tables
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture(scope="session")
+def grocery_engine() -> Iterator[Engine]:
+    """The disposable database with the landing tables holding the
+    bundled files (one run). Tests that change the data restore it."""
+    engine = create_engine(_test_url())
+    grocery_db.create_schema(engine)
+    grocery_db.load_canonical(engine)
+    yield engine
+    grocery_db.drop_schema(engine)
+    engine.dispose()
+
+
+def _reset_grocery_state() -> None:
+    session_module.get_engine.cache_clear()
+    session_module.get_sessionmaker.cache_clear()
+    grocery_source.reset()
+
+
+@pytest.fixture
+def use_database(grocery_engine: Engine, monkeypatch: pytest.MonkeyPatch) -> Iterator[Engine]:
+    """Point DATABASE_URL at the test database for one test."""
+    url = grocery_engine.url.render_as_string(hide_password=False)
+    monkeypatch.setattr(settings, "DATABASE_URL", SecretStr(url))
+    _reset_grocery_state()
+    yield grocery_engine
+    if session_module.get_engine.cache_info().currsize:
+        session_module.get_engine().dispose()
+    _reset_grocery_state()
+
+
+@pytest.fixture
+def restore_canonical(grocery_engine: Engine) -> Iterator[Engine]:
+    """For tests that change the landing tables: reload the bundled
+    files afterwards."""
+    yield grocery_engine
+    grocery_db.load_canonical(grocery_engine)

@@ -2,8 +2,10 @@ from functools import lru_cache
 from pathlib import Path
 from typing import NamedTuple
 
+from pydantic import SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
-from sqlalchemy.engine import URL
+from sqlalchemy.engine import URL, make_url
+from sqlalchemy.exc import ArgumentError
 
 
 class GroceryFile(NamedTuple):
@@ -25,22 +27,70 @@ GROCERY_FILES: dict[str, GroceryFile] = {
 }
 
 
+_ACCEPTED_SCHEMES = {
+    "postgresql": "postgresql+psycopg2",
+    "postgres": "postgresql+psycopg2",
+    "postgresql+psycopg2": "postgresql+psycopg2",
+}
+
+
+def normalise_database_url(raw: str) -> URL:
+    """Parse a DATABASE_URL and move it onto the psycopg2 driver.
+
+    Accepts ``postgresql://``, ``postgres://`` and
+    ``postgresql+psycopg2://``. The query string (``sslmode`` and the
+    like) is kept as given. Errors never repeat the URL, because it holds
+    the password and the host."""
+    scheme = raw.split("://", 1)[0].lower() if "://" in raw else ""
+    driver = _ACCEPTED_SCHEMES.get(scheme)
+    if driver is None:
+        raise ValueError(
+            "DATABASE_URL must start with postgresql://, postgres:// or postgresql+psycopg2://"
+        )
+    try:
+        url = make_url(driver + raw[len(scheme):])
+        # The port is parsed lazily; reading it surfaces a bad one here.
+        _ = url.port
+    except (ArgumentError, ValueError):
+        raise ValueError("DATABASE_URL could not be parsed") from None
+    return url
+
+
 class Settings(BaseSettings):
     # extra="ignore": a .env file may hold variables for other tools
     # (PORT, WORKERS) without failing validation.
     model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
 
-    # Macro database (optional). The grocery endpoints never touch it, so
-    # a grocery-only deployment leaves these unset; the macro endpoints
-    # then answer 503 and /health reports the macro pipeline as
-    # not_configured.
+    # Database (optional). DATABASE_URL is the one connection string for
+    # a deployment: the grocery landing tables and the macro tables live
+    # in the same database. When it is set and grocery.store_daily_metrics
+    # has rows, the grocery endpoints read the database; otherwise they
+    # serve the bundled files. The DB_* fields are the older way to point
+    # the macro endpoints at a database and are used only when
+    # DATABASE_URL is unset. With neither, the macro endpoints answer 503
+    # and /health reports the macro pipeline as not_configured.
+    DATABASE_URL: SecretStr | None = None
     DB_HOST: str | None = None
     DB_PORT: int = 5432
     DB_NAME: str | None = None
     DB_USER: str | None = None
     DB_PASSWORD: str | None = None
     # Seconds to wait for a TCP connection before giving up.
-    DB_CONNECT_TIMEOUT: int = 3
+    DB_CONNECT_TIMEOUT: int = 5
+    # Connection pool. Cloud Run runs one small instance against a pooled
+    # serverless Postgres, so the pool stays small, every checkout is
+    # tested first (the server closes idle connections) and connections
+    # are replaced after a few minutes.
+    DB_POOL_SIZE: int = 2
+    DB_MAX_OVERFLOW: int = 1
+    DB_POOL_RECYCLE_SECONDS: int = 300
+    # Seconds a request waits for a free pooled connection before it is
+    # answered with 503. Cloud Run's per-instance concurrency (8 in the
+    # deploy workflow) bounds how many requests can be waiting.
+    DB_POOL_TIMEOUT: int = 10
+    # After a failed database check the grocery endpoints serve the
+    # bundled files and do not try the database again for this long.
+    DB_RETRY_AFTER_SECONDS: int = 30
 
     # API
     API_TITLE: str = "Economic Data API"
@@ -65,26 +115,54 @@ class Settings(BaseSettings):
         return [o.strip() for o in self.CORS_ORIGINS.split(",") if o.strip()]
 
     @property
+    def database_url_problem(self) -> str | None:
+        """Why a DATABASE_URL that is set cannot be used, or None. The
+        message never repeats the value."""
+        if not (self.DATABASE_URL and self.DATABASE_URL.get_secret_value()):
+            return None
+        try:
+            normalise_database_url(self.DATABASE_URL.get_secret_value())
+        except ValueError as exc:
+            return str(exc)
+        return None
+
+    @property
+    def grocery_database_configured(self) -> bool:
+        """True when DATABASE_URL is set and can be parsed: the grocery
+        endpoints may read the database. A URL that cannot be parsed counts
+        as not configured. The DB_* fields alone never switch grocery data."""
+        has_url = bool(self.DATABASE_URL and self.DATABASE_URL.get_secret_value())
+        return has_url and self.database_url_problem is None
+
+    @property
     def missing_database_settings(self) -> list[str]:
-        """Required database variables that are unset or empty."""
+        """Required DB_* variables that are unset or empty."""
         required = {"DB_HOST": self.DB_HOST, "DB_NAME": self.DB_NAME, "DB_USER": self.DB_USER}
         return [name for name, value in required.items() if not value]
 
     @property
     def database_configured(self) -> bool:
-        """True when DB_HOST, DB_NAME and DB_USER are all set. DB_PASSWORD
-        is optional because some servers authenticate without one."""
-        return not self.missing_database_settings
+        """True when DATABASE_URL is set, or DB_HOST, DB_NAME and DB_USER
+        are all set. DB_PASSWORD is optional because some servers
+        authenticate without one."""
+        return self.grocery_database_configured or not self.missing_database_settings
 
     @property
     def database_not_configured_reason(self) -> str:
         missing = ", ".join(self.missing_database_settings)
-        return f"Macro database is not configured: set {missing}."
+        problem = self.database_url_problem
+        if problem is not None:
+            return f"Macro database is not configured: {problem}; or set {missing}."
+        return f"Macro database is not configured: set DATABASE_URL, or {missing}."
 
     @property
     def database_url(self) -> URL:
-        """Connection URL. Built with URL.create so special characters in
-        the password are escaped."""
+        """Connection URL: DATABASE_URL when set, otherwise built from the
+        DB_* fields with URL.create so special characters in the password
+        are escaped."""
+        if self.grocery_database_configured:
+            assert self.DATABASE_URL is not None
+            return normalise_database_url(self.DATABASE_URL.get_secret_value())
         return URL.create(
             "postgresql+psycopg2",
             username=self.DB_USER,

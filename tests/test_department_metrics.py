@@ -88,14 +88,9 @@ def test_department_metrics_passes_filters_to_service(client):
     assert kwargs["offset"] == 10
 
 
-def test_department_metrics_rejects_store_id_out_of_range(client):
-    resp = client.get("/department-metrics", params={"store_id": 99})
-    assert resp.status_code == 422
-
-
-def test_department_metrics_rejects_department_id_out_of_range(client):
-    resp = client.get("/department-metrics", params={"department_id": 99})
-    assert resp.status_code == 422
+def test_department_metrics_rejects_ids_below_one(client):
+    for params in ({"store_id": 0}, {"department_id": 0}):
+        assert client.get("/department-metrics", params=params).status_code == 422
 
 
 def test_department_metrics_rejects_negative_offset(client):

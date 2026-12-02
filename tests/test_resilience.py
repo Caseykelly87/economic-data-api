@@ -34,7 +34,7 @@ def test_data_source_failure_returns_clean_500(client):
     response the client would actually see is asserted, rather than the
     re-raised exception."""
     with patch(
-        "app.services.grocery.load_store_metrics_df",
+        "app.services.grocery_repository.load_store_metrics_df",
         side_effect=RuntimeError("parquet read failed mid-request"),
     ):
         with TestClient(app, raise_server_exceptions=False) as safe_client:

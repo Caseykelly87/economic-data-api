@@ -78,7 +78,7 @@ def test_repeated_reads_hit_cache_single_disk_read(client):
     cleared first so the count starts from a known-cold state."""
     svc._clear_grocery_caches()
     with patch(
-        "app.services.grocery.pd.read_parquet", wraps=pd.read_parquet
+        "app.services.grocery_files.pd.read_parquet", wraps=pd.read_parquet
     ) as mock_read:
         for _ in range(20):
             resp = client.get("/store-metrics?limit=10")
