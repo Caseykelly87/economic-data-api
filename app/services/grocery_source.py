@@ -112,11 +112,12 @@ _retry_after: float = 0.0
 
 
 def reset() -> None:
-    """Forget a recorded database failure. For tests and for settings
-    changes at runtime."""
-    global _retry_after
+    """Forget a recorded database failure and the one-time URL warning.
+    For tests and for settings changes at runtime."""
+    global _retry_after, _url_warning_logged
     with _lock:
         _retry_after = 0.0
+        _url_warning_logged = False
 
 
 def mark_database_failed(exc: BaseException) -> None:
@@ -189,10 +190,24 @@ def _database_state() -> DataState | None:
     )
 
 
+_url_warning_logged = False
+
+
+def _warn_invalid_url(problem: str) -> None:
+    """Log once per process that DATABASE_URL is set but unusable."""
+    global _url_warning_logged
+    if not _url_warning_logged:
+        _url_warning_logged = True
+        logger.warning("database_url_invalid", problem=problem, serving="bundled files")
+
+
 def resolve_state() -> DataState:
     """Decide the source for this request."""
     settings = get_settings()
     if not settings.grocery_database_configured:
+        problem = settings.database_url_problem
+        if problem is not None:
+            _warn_invalid_url(problem)
         return _file_state(REASON_NOT_CONFIGURED)
     with _lock:
         waiting = time.monotonic() < _retry_after

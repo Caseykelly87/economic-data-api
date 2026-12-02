@@ -49,7 +49,9 @@ def normalise_database_url(raw: str) -> URL:
         )
     try:
         url = make_url(driver + raw[len(scheme):])
-    except ArgumentError:
+        # The port is parsed lazily; reading it surfaces a bad one here.
+        _ = url.port
+    except (ArgumentError, ValueError):
         raise ValueError("DATABASE_URL could not be parsed") from None
     return url
 
@@ -113,10 +115,24 @@ class Settings(BaseSettings):
         return [o.strip() for o in self.CORS_ORIGINS.split(",") if o.strip()]
 
     @property
+    def database_url_problem(self) -> str | None:
+        """Why a DATABASE_URL that is set cannot be used, or None. The
+        message never repeats the value."""
+        if not (self.DATABASE_URL and self.DATABASE_URL.get_secret_value()):
+            return None
+        try:
+            normalise_database_url(self.DATABASE_URL.get_secret_value())
+        except ValueError as exc:
+            return str(exc)
+        return None
+
+    @property
     def grocery_database_configured(self) -> bool:
-        """True when DATABASE_URL is set: the grocery endpoints may read
-        the database. The DB_* fields alone never switch grocery data."""
-        return bool(self.DATABASE_URL and self.DATABASE_URL.get_secret_value())
+        """True when DATABASE_URL is set and can be parsed: the grocery
+        endpoints may read the database. A URL that cannot be parsed counts
+        as not configured. The DB_* fields alone never switch grocery data."""
+        has_url = bool(self.DATABASE_URL and self.DATABASE_URL.get_secret_value())
+        return has_url and self.database_url_problem is None
 
     @property
     def missing_database_settings(self) -> list[str]:
@@ -134,6 +150,9 @@ class Settings(BaseSettings):
     @property
     def database_not_configured_reason(self) -> str:
         missing = ", ".join(self.missing_database_settings)
+        problem = self.database_url_problem
+        if problem is not None:
+            return f"Macro database is not configured: {problem}; or set {missing}."
         return f"Macro database is not configured: set DATABASE_URL, or {missing}."
 
     @property
