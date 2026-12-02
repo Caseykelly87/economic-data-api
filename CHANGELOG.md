@@ -30,6 +30,9 @@ All notable changes to this project are recorded here. The format follows
 - A Cloud Run deploy workflow that does nothing until `GCP_PROJECT_ID` is set, and
   `docs/deploy.md` with the variables and the secret it expects.
 - `scripts/generate_smoke_sql.py`, which writes `scripts/smoke_init.sql` from the models.
+- `DB_POOL_TIMEOUT`. A busy database (no free pooled connection in time, or a statement
+  cancelled by `statement_timeout`) answers 503 with `Retry-After: 5` and leaves database mode on;
+  only a failed connection switches to the bundled files.
 
 ### Changed
 - `/health` reports per data set `source`, `readable` and `data_through`, plus `reason`,
@@ -42,6 +45,12 @@ All notable changes to this project are recorded here. The format follows
 - The image installs wheels only, listens on `$PORT`, logs JSON and checks its health with
   Python instead of curl. `DB_CONNECT_TIMEOUT` defaults to 5 seconds.
 - The testing notes describe the checks CI runs and the database tests.
+- Average labor cost is the pandas mean of the store-day values in (date, store_id) order in both
+  sources, so database and file mode round it the same way on every range.
+- A department mart the API cannot read is skipped for that summary only.
+- A `DATABASE_URL` that cannot be parsed counts as not configured instead of failing every request.
+- Only the unfiltered `/summary/exceptions` set is cached, and the cache holds at most 32 entries.
+- Pipeline run times are returned in UTC whatever the database session's time zone.
 
 ## [1.1.0] - 2026-11-29
 

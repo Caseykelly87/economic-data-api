@@ -56,7 +56,7 @@ Settings are read from environment variables, or from a `.env` file in the worki
 
 | Variable | Default | Description |
 |---|---|---|
-| `DATABASE_URL` | unset | Postgres connection string for both halves. `postgresql://`, `postgres://` and `postgresql+psycopg2://` are accepted; query parameters such as `sslmode` are kept. Never logged or returned. |
+| `DATABASE_URL` | unset | Postgres connection string for both halves. `postgresql://`, `postgres://` and `postgresql+psycopg2://` are accepted; query parameters such as `sslmode` are kept. A value that cannot be parsed counts as unset and is reported once in the log. Never logged or returned. |
 | `DB_HOST` | unset | Postgres host for the macro side, used only when `DATABASE_URL` is unset. |
 | `DB_PORT` | `5432` | Postgres port. |
 | `DB_NAME` | unset | Database name. |
@@ -66,7 +66,8 @@ Settings are read from environment variables, or from a `.env` file in the worki
 | `DB_POOL_SIZE` | `2` | Connections kept in the pool. |
 | `DB_MAX_OVERFLOW` | `1` | Extra connections allowed above the pool size. |
 | `DB_POOL_RECYCLE_SECONDS` | `300` | Connections older than this are replaced. Every checkout is also tested first. |
-| `DB_RETRY_AFTER_SECONDS` | `30` | After a failed database call, how long the grocery endpoints serve the bundled files before trying the database again. |
+| `DB_POOL_TIMEOUT` | `10` | Seconds a request waits for a free pooled connection; after that it gets 503 with `Retry-After`. |
+| `DB_RETRY_AFTER_SECONDS` | `30` | After a failed database connection, how long the grocery endpoints serve the bundled files before trying the database again. |
 | `API_TITLE` | `Economic Data API` | Title in the OpenAPI docs. |
 | `API_VERSION` | `1.0.0` | Version in the OpenAPI docs and in `/health`. |
 | `LOG_LEVEL` | `INFO` | `DEBUG`, `INFO`, `WARNING`, `ERROR` or `CRITICAL` (case-insensitive). Anything else means `INFO`. |
@@ -88,7 +89,9 @@ The macro database counts as configured when `DATABASE_URL` is set, or `DB_HOST`
 The source is decided on every request:
 
 1. **Database.** `DATABASE_URL` is set and `grocery.store_daily_metrics` has rows. Store, department, flag and store dimension data come from the landing tables the ETL writes (schema in `app/models/grocery.py`). Filters, ordering and pagination run in SQL; ties are broken by `line_no`, the row's position in the ETL's output, so pages match the files exactly. The departments summary reads the dbt mart `marts.department_summary` when it exists and covers the latest loaded date, and computes the same figures from the landing tables otherwise.
-2. **Files.** Anything else: no `DATABASE_URL`, a database that does not answer, missing tables or no rows. `/health` and `/freshness` give the reason (`not_configured`, `unreachable`, `empty`). After a failed database call the files are served for `DB_RETRY_AFTER_SECONDS` before the database is tried again, and a request whose database read fails part way is answered from the files.
+2. **Files.** Anything else: no usable `DATABASE_URL`, a database whose connection fails, missing tables or no rows. `/health` and `/freshness` give the reason (`not_configured`, `unreachable`, `empty`). After a failed connection the files are served for `DB_RETRY_AFTER_SECONDS` before the database is tried again, and a request whose connection fails part way is answered from the files.
+
+A database that is reachable but busy is not a reason to switch: when no pooled connection is free within `DB_POOL_TIMEOUT`, or the server cancels a statement (`statement_timeout`), the request gets 503 with `Retry-After: 5` and the next one reads the database again. A department mart the API's role cannot read affects only the departments summary, which is then computed from the landing tables.
 
 All grocery data sets switch together, so one request never mixes sources. The detection report is always a file. In file mode, each of the five files resolves on its own:
 
@@ -99,7 +102,7 @@ So a deployment that sets only some of the paths serves those files live and the
 
 Files are cached in memory, keyed on path, modification time and size. When the ETL rewrites a live file at the same path, the next request reads the new contents; no restart is needed.
 
-Summary responses are cached in memory per process, keyed on the latest `ops.pipeline_runs` row (id, status, finish time) in database mode and on the files' identity in file mode. A new or finished run is visible on the next request. Row endpoints are not cached.
+Summary responses are cached in memory per process, keyed on the latest `ops.pipeline_runs` row (id, status, finish time) in database mode and on the files' identity in file mode. A new or finished run is visible on the next request. The cache holds at most 32 entries; row endpoints and date-filtered `/summary/exceptions` requests are not cached.
 
 ---
 
@@ -147,7 +150,7 @@ All endpoints are `GET`. Paginated endpoints take `limit` (1 to 200, default 50)
 | `404` | `/series/{series_id}` for an unknown series; `/summary/stores/{id}` and `/summary/departments/{id}` for an unknown store or department. |
 | `422` | A query parameter fails validation (bad date, an id below 1, unknown `rule_id`). |
 | `500` | Unhandled error. Body is always `{"detail": "An internal server error occurred."}`; details go to the log. |
-| `503` | A dependency is missing: a macro endpoint with no database configured or a database that does not answer, or a grocery file that does not exist. `detail` says which, without hosts or paths. Also `/health` when a grocery data set cannot be read. |
+| `503` | A dependency is missing: a macro endpoint with no database configured or a database that does not answer, or a grocery file that does not exist. `detail` says which, without hosts or paths. Also `/health` when a grocery data set cannot be read, and any grocery endpoint while the database is busy (with `Retry-After: 5`). |
 
 Every response, including 500s, carries an `X-Request-ID` header, and the CORS headers when the request sends an `Origin` header.
 
@@ -291,7 +294,7 @@ docker run -p 8000:8000 -e DATABASE_URL='postgresql://<user>:<password>@<host>/<
 
 `PORT` and `WORKERS` set the uvicorn port and worker count inside the container. File mode with live paths still works: mount the ETL's canonical directory and set the `*_PATH` variables.
 
-The repository is designed to deploy to Cloud Run (min 0, max 1 instances) from GitHub Actions with workload identity federation, reading `DATABASE_URL` from Secret Manager. The workflow does nothing until its repository variables are set; [docs/deploy.md](docs/deploy.md) lists them.
+The repository is designed to deploy to Cloud Run (min 0, max 1 instances, concurrency 8) from GitHub Actions with workload identity federation, reading `DATABASE_URL` from Secret Manager. Only pushes to this repository's `main` deploy. The workflow does nothing until its repository variables are set; [docs/deploy.md](docs/deploy.md) lists them, the roles each account needs, the one-time setup and the database role (grants, default privileges, `statement_timeout`).
 
 ### Smoke test
 
