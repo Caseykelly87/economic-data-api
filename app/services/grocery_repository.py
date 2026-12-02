@@ -26,6 +26,7 @@ import pandas as pd
 import structlog
 from sqlalchemy import Table, func, select, text
 from sqlalchemy.engine import Engine
+from sqlalchemy.exc import ProgrammingError
 from sqlalchemy.sql.elements import ColumnElement
 from sqlalchemy.sql.selectable import Subquery
 
@@ -492,6 +493,23 @@ class DatabaseRepository:
         return _overview(totals, pairs), self.department_duplicate_rows(RowFilter())
 
     def _current_department_mart(self) -> tuple[pd.DataFrame, int] | None:
+        """The mart's figures, or None to compute them from the landing
+        tables. A mart the role cannot read (dbt rebuilt it without
+        default privileges) or one dropped between the check and the read
+        raises ProgrammingError; that affects this aggregate only, so it
+        is answered from the landing tables instead of failing the
+        request or switching the service to the files."""
+        try:
+            return self._read_department_mart()
+        except ProgrammingError as exc:
+            logger.warning(
+                "department_mart_unreadable",
+                error_type=type(exc.orig).__name__,
+                pgcode=getattr(exc.orig, "pgcode", None),
+            )
+            return None
+
+    def _read_department_mart(self) -> tuple[pd.DataFrame, int] | None:
         m = department_summary
         whole = m.c.period_grain == "window"
         with self.engine.connect() as conn:

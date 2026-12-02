@@ -180,3 +180,43 @@ def test_a_finished_run_invalidates_even_with_the_same_id(client, use_database, 
     body = client.get("/summary/stores").json()
     assert response_cache.stats()["misses"] == misses + 1
     assert body["freshness"]["last_run"]["status"] == "succeeded"
+
+
+GRANTLESS = "api_no_mart_grant_test"
+
+
+def test_a_mart_without_a_grant_falls_back_for_that_aggregate_only(
+    client, grocery_engine, department_mart, monkeypatch
+):
+    """dbt rebuilds the mart table, which drops its grants unless default
+    privileges are set. The departments summary must then come from the
+    landing tables, and nothing else may switch to the files."""
+    from pydantic import SecretStr
+
+    from app.db import session as session_module
+
+    with grocery_engine.begin() as conn:
+        conn.execute(text(f"DROP ROLE IF EXISTS {GRANTLESS}"))
+        conn.execute(text(f"CREATE ROLE {GRANTLESS} LOGIN"))
+        conn.execute(text(f"GRANT USAGE ON SCHEMA grocery, ops, marts TO {GRANTLESS}"))
+        conn.execute(text(f"GRANT SELECT ON ALL TABLES IN SCHEMA grocery, ops TO {GRANTLESS}"))
+    url = grocery_engine.url.set(username=GRANTLESS, password=None)
+    monkeypatch.setattr(
+        settings, "DATABASE_URL", SecretStr(url.render_as_string(hide_password=False))
+    )
+    session_module.get_engine.cache_clear()
+    grocery_source.reset()
+    try:
+        from_db = client.get("/summary/departments").json()
+        stores = client.get("/summary/stores").json()
+    finally:
+        session_module.get_engine().dispose()
+        session_module.get_engine.cache_clear()
+        grocery_source.reset()
+        with grocery_engine.begin() as conn:
+            conn.execute(text(f"DROP OWNED BY {GRANTLESS}"))
+            conn.execute(text(f"DROP ROLE {GRANTLESS}"))
+    assert from_db["freshness"]["source"] == "database"
+    assert stores["freshness"]["source"] == "database"
+    from_files = _from_files(client, monkeypatch, "/summary/departments")
+    assert _without_freshness(from_db) == _without_freshness(from_files)
