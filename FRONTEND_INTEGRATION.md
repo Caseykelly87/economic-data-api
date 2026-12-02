@@ -2,7 +2,7 @@
 
 The contract between this API and any client. Field names, types and status codes here are what the code returns; the running service also publishes them at `/openapi.json`, `/docs` and `/redoc`.
 
-Grocery examples below were produced against the bundled fixtures in `app/fixtures/`. Macro examples use the rows seeded in `tests/test_economic_service.py`, because there is no bundled macro data.
+Grocery examples below were produced against the bundled fixtures in `app/fixtures/`; in database mode the same requests return the same payloads for the same dates, and the data extends past 2025. Macro examples use the rows seeded in `tests/test_economic_service.py`, because there is no bundled macro data.
 
 ---
 
@@ -29,22 +29,27 @@ Grocery examples below were produced against the bundled fixtures in `app/fixtur
 | Code | Body | When |
 |---|---|---|
 | `400` | `{"detail": "start_date must be on or before end_date."}` | `start_date` after `end_date` on any endpoint that takes both |
-| `404` | `{"detail": "Series 'XYZ' not found."}` | `/series/{series_id}` with an unknown id |
+| `404` | `{"detail": "Series 'XYZ' not found."}` | `/series/{series_id}` with an unknown id; `/summary/stores/{id}` and `/summary/departments/{id}` with an unknown store or department |
 | `422` | `{"detail": [{"type", "loc", "msg", "input", "ctx"?}]}` | A parameter fails validation |
 | `500` | `{"detail": "An internal server error occurred."}` | Unhandled error; no details are sent |
 | `503` | `{"detail": "<reason>"}` | A dependency is missing; see below |
 
-A `422` example, for `/store-metrics?store_id=9`:
+A `422` example, for `/store-metrics?store_id=0` (ids start at 1; an id above the highest one in the data is not an error and returns an empty page):
 
 ```json
 {
   "detail": [
     {
-      "type": "less_than_equal",
-      "loc": ["query", "store_id"],
-      "msg": "Input should be less than or equal to 8",
-      "input": "9",
-      "ctx": {"le": 8}
+      "type": "greater_than_equal",
+      "loc": [
+        "query",
+        "store_id"
+      ],
+      "msg": "Input should be greater than or equal to 1",
+      "input": "0",
+      "ctx": {
+        "ge": 1
+      }
     }
   ]
 }
@@ -52,17 +57,20 @@ A `422` example, for `/store-metrics?store_id=9`:
 
 `503` reasons:
 
-- Macro endpoints with no database configured: `"Macro database is not configured: set DB_HOST, DB_NAME, DB_USER."` (the list names only the missing variables).
+- Macro endpoints with no database configured: `"Macro database is not configured: set DATABASE_URL, or DB_HOST, DB_NAME, DB_USER."` (the list names only the missing variables).
+- Macro endpoints when the database does not answer: `"The database is not available."`
 - Grocery endpoints whose file does not exist: `"Grocery data file store_daily_metrics is not available."`
-- `/health` when any grocery file cannot be read (see section 4.1).
+- `/health` when a grocery data set cannot be read (see section 4.1).
 
-A macro database that is configured but down makes the macro endpoints answer `500`.
+A grocery database that is down is not an error for clients: the grocery endpoints answer from the bundled files and `freshness.reason` says `unreachable`.
 
 ---
 
 ## 4. Endpoints
 
 ### 4.1 `GET /health`
+
+Fixture mode, no database configured:
 
 ```json
 {
@@ -71,17 +79,41 @@ A macro database that is configured but down makes the macro endpoints answer `5
   "grocery_pipeline": {
     "status": "healthy",
     "mode": "fixture",
-    "files": {
-      "store_daily_metrics": {"source": "fixture", "readable": true},
-      "department_daily_metrics": {"source": "fixture", "readable": true},
-      "anomaly_flags": {"source": "fixture", "readable": true},
-      "dim_stores": {"source": "fixture", "readable": true},
-      "detection_quality": {"source": "fixture", "readable": true}
+    "reason": "not_configured",
+    "data_through": "2025-12-31",
+    "last_run": null,
+    "stale": false,
+    "datasets": {
+      "store_daily_metrics": {
+        "source": "fixture",
+        "readable": true,
+        "data_through": "2025-12-31"
+      },
+      "department_daily_metrics": {
+        "source": "fixture",
+        "readable": true,
+        "data_through": "2025-12-31"
+      },
+      "anomaly_flags": {
+        "source": "fixture",
+        "readable": true,
+        "data_through": "2025-12-31"
+      },
+      "dim_stores": {
+        "source": "fixture",
+        "readable": true,
+        "data_through": null
+      },
+      "detection_quality": {
+        "source": "fixture",
+        "readable": true,
+        "data_through": null
+      }
     }
   },
   "macro_pipeline": {
     "status": "not_configured",
-    "reason": "Macro database is not configured: set DB_HOST, DB_NAME, DB_USER."
+    "reason": "Macro database is not configured: set DATABASE_URL, or DB_HOST, DB_NAME, DB_USER."
   }
 }
 ```
@@ -90,13 +122,18 @@ A macro database that is configured but down makes the macro endpoints answer `5
 |---|---|
 | `status` | `healthy`, `degraded` (macro `unavailable`, grocery fine) or `unhealthy` (grocery unavailable) |
 | HTTP status | `200` for `healthy` and `degraded`, `503` for `unhealthy` |
-| `grocery_pipeline.status` | `healthy` when all five files are readable, else `unavailable` |
-| `grocery_pipeline.mode` | `live` (every file from its configured live path), `fixture` (every file from the bundled copies) or `mixed` |
-| `grocery_pipeline.files.<name>.source` | `live` or `fixture`: where that file is actually read from |
-| `grocery_pipeline.files.<name>.readable` | `true` if the file exists and parses |
+| `grocery_pipeline.status` | `healthy` when every data set is readable, else `unavailable` |
+| `grocery_pipeline.mode` | `database`; or for the files `live` (every file from its configured live path), `fixture` (every file from the bundled copies) or `mixed` |
+| `grocery_pipeline.reason` | why the files are served: `not_configured`, `unreachable` or `empty`; `null` in database mode |
+| `grocery_pipeline.data_through` | latest date in the store daily metrics |
+| `grocery_pipeline.last_run` | `{run_id, status, started_at, finished_at}` of the latest pipeline run, or `null` |
+| `grocery_pipeline.stale` | database mode: `data_through` is more than 2 days before today's date in America/Chicago. Always `false` in file mode |
+| `grocery_pipeline.datasets.<name>.source` | `database`, `live` or `fixture` |
+| `grocery_pipeline.datasets.<name>.readable` | `true` if the data set can be read |
+| `grocery_pipeline.datasets.<name>.data_through` | latest date for the three daily data sets, `null` for the others |
 | `macro_pipeline.status` | `healthy`, `unavailable` (with `reason: "database unreachable"`) or `not_configured` (with a `reason` naming the missing settings) |
 
-The payload never contains filesystem paths. The data shapes of the other endpoints are the same in every mode, so a client has nothing to switch on; `mode` is there for operators checking a deployment.
+The payload never contains filesystem paths, hosts or credentials. The data shapes of the other endpoints are the same in every mode, so a client has nothing to switch on.
 
 ### 4.2 `GET /store-metrics`
 
@@ -105,7 +142,7 @@ Store-day rows from `store_daily_metrics`, sorted by `date`, then `store_id`.
 | Param | Type | Description |
 |---|---|---|
 | `start_date`, `end_date` | date | Inclusive bounds |
-| `store_id` | int 1-8 | One store |
+| `store_id` | int, 1 or more | One store; an unknown id returns an empty page |
 | `limit`, `offset` | int | Pagination |
 
 `/store-metrics?store_id=1&start_date=2025-07-01&end_date=2025-07-31&limit=1`:
@@ -135,8 +172,8 @@ Store-day-department rows from `department_daily_metrics`, sorted by `date`, `st
 | Param | Type | Description |
 |---|---|---|
 | `start_date`, `end_date` | date | Inclusive bounds |
-| `store_id` | int 1-8 | One store |
-| `department_id` | int 1-10 | One department |
+| `store_id` | int, 1 or more | One store; an unknown id returns an empty page |
+| `department_id` | int, 1 or more | One department; an unknown id returns an empty page |
 | `limit`, `offset` | int | Pagination |
 
 `/department-metrics?store_id=3&start_date=2025-07-01&end_date=2025-07-31&limit=1`:
@@ -169,7 +206,7 @@ Detection flags from `anomaly_flags`, sorted by `date`, `store_id`, `rule_id`.
 | Param | Type | Description |
 |---|---|---|
 | `start_date`, `end_date` | date | Inclusive bounds |
-| `store_id` | int 1-8 | One store |
+| `store_id` | int, 1 or more | One store; an unknown id returns an empty page |
 | `severity_level` | `info`, `warning`, `critical` | One severity |
 | `rule_id` | `revenue_band`, `labor_pct_band`, `avg_ticket_band`, `transactions_band`, `yoy_comp`, `revenue_zscore_28d`, `department_coverage`, `gross_margin_band`, `department_reconciliation` | One rule; any other value is a 422 |
 | `limit`, `offset` | int | Pagination |
@@ -423,7 +460,458 @@ One array entry per series in `public_analytics.mart_inflation`, `mart_labor_mar
 ]
 ```
 
-### 4.12 `GET /metrics`
+### 4.12 Page summaries and `GET /freshness`
+
+Each `/summary/*` endpoint returns what one portal page shows in one response, over the whole loaded window. Money is rounded to 2 decimals and ratios to 6. Margins are weighted by net sales: `sum(net_sales * gross_margin_pct) / sum(net_sales)`. Department figures are computed after dropping exact duplicate rows, and `deduplication.exact_duplicate_rows_dropped` says how many. Every summary carries `freshness`, the same object `/freshness` returns. Arrays in the examples are shortened to two items.
+
+`GET /freshness`:
+
+```json
+{
+  "source": "fixture",
+  "reason": "not_configured",
+  "data_through": "2025-12-31",
+  "last_run": null,
+  "stale": false,
+  "as_of": "2026-12-02T15:00:00.000000Z"
+}
+```
+
+| Field | Meaning |
+|---|---|
+| `source` | `database` or `fixture` |
+| `reason` | `null` in database mode; `not_configured`, `unreachable` or `empty` when the files are served |
+| `data_through` | latest date in the store daily metrics |
+| `last_run` | latest pipeline run `{run_id, status, started_at, finished_at}`, or `null` |
+| `stale` | database mode: `data_through` more than 2 days before today's America/Chicago date |
+| `as_of` | when the block was computed |
+
+`GET /summary/dashboard`: totals, the daily trend, the top five stores by sales, flag counts, KPIs for the recent, prior (`pop`) and year-earlier (`yoy`) periods and trade-area totals. `recent` is the latest three complete months; `pop` the three before; `yoy` the same months a year earlier; a comparison that would start before the data is `null`. `avg_labor_cost_pct` is the mean of the store-day values.
+
+```json
+{
+  "window": {
+    "start": "2024-01-01",
+    "end": "2025-12-31"
+  },
+  "totals": {
+    "total_sales": 456705957.38,
+    "total_transactions": 13476137,
+    "avg_labor_cost_pct": 0.11852,
+    "exception_count": 476
+  },
+  "severity_counts": {
+    "info": 135,
+    "warning": 272,
+    "critical": 69
+  },
+  "daily_trend": [
+    {
+      "date": "2024-01-01",
+      "total_sales": 511974.07,
+      "transaction_count": 15569
+    },
+    {
+      "date": "2024-01-02",
+      "total_sales": 533233.17,
+      "transaction_count": 16095
+    }
+  ],
+  "top_stores": [
+    {
+      "store_id": 2,
+      "store_name": "Knot Shore - Chesterfield",
+      "total_sales": 85310677.48
+    },
+    {
+      "store_id": 1,
+      "store_name": "Knot Shore - Kirkwood",
+      "total_sales": 73619182.82
+    }
+  ],
+  "periods": {
+    "recent": {
+      "start": "2025-10-01",
+      "end": "2025-12-31",
+      "total_sales": 61843916.77,
+      "total_transactions": 1796384,
+      "avg_labor_cost_pct": 0.121794,
+      "exception_count": 87
+    },
+    "pop": {
+      "start": "2025-07-01",
+      "end": "2025-09-30",
+      "total_sales": 58860288.24,
+      "total_transactions": 1711750,
+      "avg_labor_cost_pct": 0.120389,
+      "exception_count": 54
+    },
+    "yoy": {
+      "start": "2024-10-01",
+      "end": "2024-12-31",
+      "total_sales": 59588308.58,
+      "total_transactions": 1766532,
+      "avg_labor_cost_pct": 0.1172,
+      "exception_count": 62
+    }
+  },
+  "trade_areas": [
+    {
+      "trade_area_profile": "suburban-family",
+      "store_count": 3,
+      "total_sales": 224925609.11,
+      "avg_sales_per_store": 74975203.04,
+      "exception_count": 159
+    },
+    {
+      "trade_area_profile": "urban-dense",
+      "store_count": 3,
+      "total_sales": 146721569.67,
+      "avg_sales_per_store": 48907189.89,
+      "exception_count": 153
+    }
+  ],
+  "freshness": {
+    "source": "fixture",
+    "reason": "not_configured",
+    "data_through": "2025-12-31",
+    "last_run": null,
+    "stale": false,
+    "as_of": "2026-12-02T15:00:00.000000Z"
+  }
+}
+```
+
+`GET /summary/stores`: every store in `dim_stores`, by `store_id`.
+
+```json
+{
+  "window": {
+    "start": "2024-01-01",
+    "end": "2025-12-31"
+  },
+  "stores": [
+    {
+      "store_id": 1,
+      "store_name": "Knot Shore - Kirkwood",
+      "trade_area_profile": "suburban-family",
+      "total_sales": 73619182.82,
+      "total_transactions": 1891066,
+      "exception_count": 42,
+      "severity_counts": {
+        "info": 10,
+        "warning": 26,
+        "critical": 6
+      }
+    },
+    {
+      "store_id": 2,
+      "store_name": "Knot Shore - Chesterfield",
+      "trade_area_profile": "suburban-family",
+      "total_sales": 85310677.48,
+      "total_transactions": 2186616,
+      "exception_count": 63,
+      "severity_counts": {
+        "info": 13,
+        "warning": 40,
+        "critical": 10
+      }
+    }
+  ],
+  "freshness": {
+    "source": "fixture",
+    "reason": "not_configured",
+    "data_through": "2025-12-31",
+    "last_run": null,
+    "stale": false,
+    "as_of": "2026-12-02T15:00:00.000000Z"
+  }
+}
+```
+
+`GET /summary/stores/{store_id}`: the store's latest calendar year (`current_year`) against the year before. `yoy_trend` has one point per date of the current year with the prior year's value for the same month and day (`null` when there is none, including 29 February). `departments` is the current year's mix by `department_id`. `exception_count` and `anomalies` cover every flag for the store, oldest first.
+
+```json
+{
+  "store": {
+    "store_id": 3,
+    "store_name": "Knot Shore - Oakville",
+    "address": "5740 Telegraph Rd",
+    "city": "Oakville",
+    "zip": "63129",
+    "county_fips": "29189",
+    "trade_area_profile": "suburban-family",
+    "sqft": 42000,
+    "open_date": "2013-03-10",
+    "base_daily_revenue": 85000.0
+  },
+  "current_year": 2025,
+  "prior_year": 2024,
+  "current_year_window": {
+    "start": "2025-01-01",
+    "end": "2025-12-31"
+  },
+  "totals": {
+    "total_sales": 33446585.53,
+    "total_transactions": 848344,
+    "avg_labor_cost_pct": 0.112491
+  },
+  "exception_count": 54,
+  "yoy_trend": [
+    {
+      "date": "2025-01-01",
+      "total_sales": 80495.28,
+      "prior_year_total_sales": 73020.29
+    },
+    {
+      "date": "2025-01-02",
+      "total_sales": 83862.68,
+      "prior_year_total_sales": 75340.92
+    }
+  ],
+  "departments": [
+    {
+      "department_id": 1,
+      "net_sales": 3945792.41,
+      "revenue_share": 0.117972
+    },
+    {
+      "department_id": 2,
+      "net_sales": 4728342.66,
+      "revenue_share": 0.141369
+    }
+  ],
+  "deduplication": {
+    "exact_duplicate_rows_dropped": 3
+  },
+  "anomalies": [
+    {
+      "date": "2024-01-04",
+      "store_id": 3,
+      "rule_id": "avg_ticket_band",
+      "actual_value": 35.93223913043478,
+      "expected_low": 36.2421,
+      "expected_high": 41.6979,
+      "distance_from_band": 0.3098608695652203,
+      "severity_score": 0.11358952658280007,
+      "severity_level": "info"
+    },
+    {
+      "date": "2024-01-13",
+      "store_id": 3,
+      "rule_id": "gross_margin_band",
+      "actual_value": -0.2185,
+      "expected_low": -0.11099999999999999,
+      "expected_high": 0.591,
+      "distance_from_band": 0.10750000000000001,
+      "severity_score": 0.3062678062678063,
+      "severity_level": "info"
+    }
+  ],
+  "freshness": {
+    "source": "fixture",
+    "reason": "not_configured",
+    "data_through": "2025-12-31",
+    "last_run": null,
+    "stale": false,
+    "as_of": "2026-12-02T15:00:00.000000Z"
+  }
+}
+```
+
+`GET /summary/departments`: departments with at least one row, by id. `revenue_share` is the share of all departments' sales.
+
+```json
+{
+  "window": {
+    "start": "2024-01-01",
+    "end": "2025-12-31"
+  },
+  "departments": [
+    {
+      "department_id": 1,
+      "net_sales": 51214572.31,
+      "transactions": 1502545,
+      "units_sold": 4807680,
+      "store_count": 8,
+      "gross_margin_pct": 0.453733,
+      "revenue_share": 0.112139
+    },
+    {
+      "department_id": 2,
+      "net_sales": 60563010.47,
+      "transactions": 1770650,
+      "units_sold": 3185727,
+      "store_count": 8,
+      "gross_margin_pct": 0.30094,
+      "revenue_share": 0.132609
+    }
+  ],
+  "deduplication": {
+    "exact_duplicate_rows_dropped": 29
+  },
+  "freshness": {
+    "source": "fixture",
+    "reason": "not_configured",
+    "data_through": "2025-12-31",
+    "last_run": null,
+    "stale": false,
+    "as_of": "2026-12-02T15:00:00.000000Z"
+  }
+}
+```
+
+`GET /summary/departments/{department_id}`: `window` is the department's own first and last date, `data_window` the window of all departments, which the periods are derived from. `avg_daily_sales` is net sales over the dates with a row. `by_store` is sorted by sales, largest first.
+
+```json
+{
+  "department_id": 4,
+  "window": {
+    "start": "2024-01-01",
+    "end": "2025-12-31"
+  },
+  "data_window": {
+    "start": "2024-01-01",
+    "end": "2025-12-31"
+  },
+  "totals": {
+    "net_sales": 18908104.22,
+    "transactions": 565579,
+    "units_sold": 905082,
+    "gross_margin_pct": 0.525014,
+    "avg_daily_sales": 25866.08,
+    "revenue_share": 0.041401,
+    "store_count": 8,
+    "total_stores": 8
+  },
+  "periods": {
+    "recent": {
+      "start": "2025-10-01",
+      "end": "2025-12-31",
+      "net_sales": 2753765.22,
+      "transactions": 81296,
+      "avg_daily_sales": 29932.23,
+      "revenue_share": 0.044527
+    },
+    "pop": {
+      "start": "2025-07-01",
+      "end": "2025-09-30",
+      "net_sales": 2331206.54,
+      "transactions": 68719,
+      "avg_daily_sales": 25339.2,
+      "revenue_share": 0.039606
+    },
+    "yoy": {
+      "start": "2024-10-01",
+      "end": "2024-12-31",
+      "net_sales": 2783412.27,
+      "transactions": 83548,
+      "avg_daily_sales": 30254.48,
+      "revenue_share": 0.046711
+    }
+  },
+  "by_store": [
+    {
+      "store_id": 2,
+      "store_name": "Knot Shore - Chesterfield",
+      "trade_area_profile": "suburban-family",
+      "net_sales": 3416063.11,
+      "transactions": 87966
+    },
+    {
+      "store_id": 1,
+      "store_name": "Knot Shore - Kirkwood",
+      "trade_area_profile": "suburban-family",
+      "net_sales": 2956054.18,
+      "transactions": 76223
+    }
+  ],
+  "daily_trend": [
+    {
+      "date": "2024-01-01",
+      "net_sales": 21263.64
+    },
+    {
+      "date": "2024-01-02",
+      "net_sales": 21550.46
+    }
+  ],
+  "deduplication": {
+    "exact_duplicate_rows_dropped": 6
+  },
+  "freshness": {
+    "source": "fixture",
+    "reason": "not_configured",
+    "data_through": "2025-12-31",
+    "last_run": null,
+    "stale": false,
+    "as_of": "2026-12-02T15:00:00.000000Z"
+  }
+}
+```
+
+`GET /summary/exceptions`: optional `start_date` and `end_date` (400 when inverted). Flags newest first (date descending, then `store_id`, `rule_id`), each with its `store_name`. At most 1000 rows; `truncated` is `true` when `total` is larger. `severity_counts`, `rule_ids` and `store_ids` cover all `total` flags.
+
+```json
+{
+  "window": {
+    "start": "2025-12-02",
+    "end": "2025-12-31"
+  },
+  "total": 23,
+  "returned": 23,
+  "truncated": false,
+  "severity_counts": {
+    "info": 12,
+    "warning": 7,
+    "critical": 4
+  },
+  "rule_ids": [
+    "avg_ticket_band",
+    "department_coverage"
+  ],
+  "store_ids": [
+    1,
+    2
+  ],
+  "items": [
+    {
+      "date": "2025-12-31",
+      "store_id": 6,
+      "rule_id": "avg_ticket_band",
+      "actual_value": 30.811424134871338,
+      "expected_low": 26.61417,
+      "expected_high": 30.80583,
+      "distance_from_band": 0.0055941348713375305,
+      "severity_score": 0.0026691739651295817,
+      "severity_level": "info",
+      "store_name": "Knot Shore - Tower Grove"
+    },
+    {
+      "date": "2025-12-27",
+      "store_id": 7,
+      "rule_id": "department_coverage",
+      "actual_value": 9.0,
+      "expected_low": 10.0,
+      "expected_high": 10.0,
+      "distance_from_band": 1.0,
+      "severity_score": 1.0,
+      "severity_level": "warning",
+      "store_name": "Knot Shore - North County"
+    }
+  ],
+  "freshness": {
+    "source": "fixture",
+    "reason": "not_configured",
+    "data_through": "2025-12-31",
+    "last_run": null,
+    "stale": false,
+    "as_of": "2026-12-02T15:00:00.000000Z"
+  }
+}
+```
+
+### 4.13 `GET /metrics`
 
 Prometheus metrics in text format, for scrapers rather than UI clients. It shares the `/metrics` prefix with the macro routes above but is a separate endpoint.
 
@@ -432,9 +920,10 @@ Prometheus metrics in text format, for scrapers rather than UI clients. It share
 ## 5. Request patterns
 
 - Check `/health` first. `unhealthy` means grocery data cannot be served; `macro_pipeline.status` other than `healthy` means the macro endpoints will fail.
-- Loading a whole grocery dataset means paging with `limit=200` until `offset + limit >= total`. Filter by `store_id` and dates where the view allows it, and prefer `/dashboard-summary` for totals.
+- Prefer the `/summary/*` endpoints: one request per page. Loading a whole grocery dataset through the row endpoints means paging with `limit=200` until `offset + limit >= total`.
+- Show `freshness.data_through`, and a stale badge when `freshness.stale` is `true`.
 - Ignore unknown fields in responses, so an added optional field does not break the client.
 
 ## 6. Data modes
 
-The grocery endpoints read each file from its configured live path, or from the copy bundled with the API when no live path is set. The bundled copies are the ETL's canonical output for a two-year run of the simulation engine: synthetic data for eight stores and ten departments. Response shapes are identical in both cases; switching to live data is a server setting and needs no client change.
+In database mode the grocery endpoints read the ETL's tables in Postgres, which the pipeline is designed to extend by one day per run. Otherwise they read each file from its configured live path, or from the copy bundled with the API when no live path is set. The bundled copies are the ETL's canonical output for a two-year run of the simulation engine (2024-01-01 to 2025-12-31): synthetic data for eight stores and ten departments. Response shapes are identical in every mode, and on the same dates so are the values; switching is a server setting and needs no client change.
