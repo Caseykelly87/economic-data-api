@@ -24,11 +24,9 @@ services:
     build: .
     image: economic-data-api
     environment:
-      DB_HOST: postgres
-      DB_PORT: "5432"
-      DB_NAME: knotshore
-      DB_USER: knotshore
-      DB_PASSWORD: knotshore_smoke
+      # Empty landing tables: the grocery endpoints serve the bundled
+      # files and /health says why (reason "empty").
+      DATABASE_URL: postgresql://knotshore:knotshore_smoke@postgres:5432/knotshore
       LOG_LEVEL: INFO
     ports:
       - "8000:8000"

@@ -275,7 +275,7 @@ docker run -p 8000:8000 \
 
 ### Smoke test
 
-`docker-compose.smoke.yml` starts the image next to a throwaway `postgres:16-alpine` seeded by `scripts/smoke_init.sql` with empty `raw` and `public_analytics` tables. `scripts/smoke_test_container.sh` builds the image, brings the stack up, polls `/health`, checks `/health`, `/metrics/inflation` and `/anomalies?limit=1`, and tears the stack down. With `API_URL=http://host:port` set it only runs the checks against that URL. The smoke test is not part of CI.
+`docker-compose.smoke.yml` starts the image next to a throwaway `postgres:16-alpine` seeded by `scripts/smoke_init.sql` with empty macro tables and empty grocery landing tables, so the grocery endpoints serve the bundled files. `scripts/smoke_init.sql` is generated from the models by `scripts/generate_smoke_sql.py`, and a test fails when the committed file is out of date. `scripts/smoke_test_container.sh` builds the image, brings the stack up, polls `/health`, checks `/health`, `/metrics/inflation` and `/anomalies?limit=1`, and tears the stack down. With `API_URL=http://host:port` set it only runs the checks against that URL. The smoke test is not part of CI.
 
 ---
 
@@ -304,7 +304,8 @@ app/
 scripts/
   check_etl_contract.py     compare the pinned ETL constants with an ETL checkout
   inspect_schema.py         print the schemas and macro table columns of the configured database
-  smoke_init.sql            empty macro tables for the smoke stack
+  generate_smoke_sql.py     writes smoke_init.sql from the models
+  smoke_init.sql            empty tables for the smoke stack (generated)
   smoke_test_container.sh   container smoke test
 tests/                      pytest suite; contracts/etl_contract.json holds the pinned ETL constants,
                             integration/ needs PostgreSQL
