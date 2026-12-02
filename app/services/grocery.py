@@ -1,10 +1,13 @@
-"""Service layer for grocery endpoints. Reads from parquet files
-configured via app.core.config.settings.resolved_*_path properties.
-"""
-from datetime import date
-from typing import cast
+"""Service layer for the grocery row endpoints and /dashboard-summary.
 
-import pandas as pd
+Each call resolves the data source for the request (database or files,
+see app.services.grocery_source) and reads through the matching
+repository. The response is the same whichever source answered.
+"""
+from collections.abc import Callable
+from datetime import date
+from typing import Any, TypeVar
+
 import structlog
 
 from app.core.config import settings
@@ -19,6 +22,7 @@ from app.schemas.grocery import (
     StoreMetricOut,
     StoreRevenueRank,
 )
+from app.services import grocery_source
 from app.services.grocery_files import (  # noqa: F401  # re-exported for callers and tests
     _clear_grocery_caches,
     load_anomaly_flags_df,
@@ -28,26 +32,42 @@ from app.services.grocery_files import (  # noqa: F401  # re-exported for caller
     probe_files,
     require_file,
 )
+from app.services.grocery_repository import GroceryRepository, Record, RowFilter
+from app.services.grocery_source import DataState
 
 SEVERITY_LEVELS = ("info", "warning", "critical")
 
 logger = structlog.get_logger(__name__)
 
+T = TypeVar("T")
 
-def _filter_dates(
-    df: pd.DataFrame,
-    start_date: date | None,
-    end_date: date | None,
-) -> pd.DataFrame:
-    if start_date is not None:
-        df = df[df["date"] >= start_date]
-    if end_date is not None:
-        df = df[df["date"] <= end_date]
-    return df
+
+def source_label(state: DataState) -> str:
+    """Label for grocery_data_source_total and the logs: "database", or
+    the file mode ("live", "fixture" or "mixed")."""
+    return "database" if state.is_database else settings.grocery_data_source
+
+
+def read(service: str, fn: Callable[[GroceryRepository, DataState], T]) -> tuple[T, DataState]:
+    """Run one service read, count it and label it with its source."""
+    service_call_total.labels(service=service).inc()
+    result, state = grocery_source.run(fn)
+    grocery_data_source_total.labels(source=source_label(state)).inc()
+    return result, state
+
+
+def _log_page(service: str, state: DataState, total: int, returned: int) -> None:
+    logger.info(
+        "service_call_completed",
+        service=service,
+        source=source_label(state),
+        total=total,
+        returned=returned,
+    )
 
 
 # ---------------------------------------------------------------------------
-# /store-metrics
+# Row endpoints
 # ---------------------------------------------------------------------------
 
 def get_store_metrics(
@@ -58,50 +78,16 @@ def get_store_metrics(
     limit: int = 50,
     offset: int = 0,
 ) -> tuple[int, list[StoreMetricOut]]:
-    """Return (total, page) of store_daily_metrics rows after filters."""
-    logger.info(
-        "service_call_started",
-        service="get_store_metrics",
-        start_date=str(start_date) if start_date else None,
-        end_date=str(end_date) if end_date else None,
-        store_id=store_id,
-        limit=limit,
-        offset=offset,
+    """Return (total, page) of store_daily_metrics rows after filters,
+    ordered by (date, store_id)."""
+    f = RowFilter(start_date=start_date, end_date=end_date, store_id=store_id)
+    (total, rows), state = read(
+        "get_store_metrics", lambda repo, _s: repo.store_rows(f, limit, offset)
     )
-    service_call_total.labels(service="get_store_metrics").inc()
-    grocery_data_source_total.labels(source=settings.grocery_data_source).inc()
-    # The loaders return a cached DataFrame shared across requests; the
-    # service must not mutate it. Take a defensive copy before filtering.
-    df = load_store_metrics_df().copy()
-    df = _filter_dates(df, start_date, end_date)
-    if store_id is not None:
-        df = df[df["store_id"] == store_id]
-
-    total = int(len(df))
-    if total == 0:
-        logger.info(
-            "service_call_completed",
-            service="get_store_metrics",
-            total=0,
-            returned=0,
-        )
-        return 0, []
-
-    df = df.sort_values(["date", "store_id"]).reset_index(drop=True)
-    page = df.iloc[offset : offset + limit]
-    items = [StoreMetricOut.model_validate(r) for r in page.to_dict(orient="records")]
-    logger.info(
-        "service_call_completed",
-        service="get_store_metrics",
-        total=total,
-        returned=len(items),
-    )
+    items = [StoreMetricOut.model_validate(r) for r in rows]
+    _log_page("get_store_metrics", state, total, len(items))
     return total, items
 
-
-# ---------------------------------------------------------------------------
-# /anomalies
-# ---------------------------------------------------------------------------
 
 def get_anomalies(
     *,
@@ -113,144 +99,22 @@ def get_anomalies(
     limit: int = 50,
     offset: int = 0,
 ) -> tuple[int, list[AnomalyFlagOut]]:
-    """Return (total, page) of anomaly_flags rows after filters."""
-    logger.info(
-        "service_call_started",
-        service="get_anomalies",
-        start_date=str(start_date) if start_date else None,
-        end_date=str(end_date) if end_date else None,
+    """Return (total, page) of anomaly_flags rows after filters, ordered
+    by (date, store_id, rule_id)."""
+    f = RowFilter(
+        start_date=start_date,
+        end_date=end_date,
         store_id=store_id,
         severity_level=severity_level,
         rule_id=rule_id,
-        limit=limit,
-        offset=offset,
     )
-    service_call_total.labels(service="get_anomalies").inc()
-    grocery_data_source_total.labels(source=settings.grocery_data_source).inc()
-    df = load_anomaly_flags_df().copy()
-    df = _filter_dates(df, start_date, end_date)
-    if store_id is not None:
-        df = df[df["store_id"] == store_id]
-    if severity_level is not None:
-        df = df[df["severity_level"] == severity_level]
-    if rule_id is not None:
-        df = df[df["rule_id"] == rule_id]
-
-    total = int(len(df))
-    if total == 0:
-        logger.info(
-            "service_call_completed",
-            service="get_anomalies",
-            total=0,
-            returned=0,
-        )
-        return 0, []
-
-    df = df.sort_values(["date", "store_id", "rule_id"]).reset_index(drop=True)
-    page = df.iloc[offset : offset + limit]
-    items = [AnomalyFlagOut.model_validate(r) for r in page.to_dict(orient="records")]
-    logger.info(
-        "service_call_completed",
-        service="get_anomalies",
-        total=total,
-        returned=len(items),
+    (total, rows), state = read(
+        "get_anomalies", lambda repo, _s: repo.flag_rows(f, limit, offset)
     )
+    items = [AnomalyFlagOut.model_validate(r) for r in rows]
+    _log_page("get_anomalies", state, total, len(items))
     return total, items
 
-
-# ---------------------------------------------------------------------------
-# /dashboard-summary
-# ---------------------------------------------------------------------------
-
-def get_dashboard_summary(
-    *,
-    start_date: date,
-    end_date: date,
-) -> DashboardSummaryOut:
-    """Compose KPI totals, top-store rankings, severity counts, and
-    daily sales trend into a single response."""
-    logger.info(
-        "service_call_started",
-        service="get_dashboard_summary",
-        start_date=str(start_date),
-        end_date=str(end_date),
-    )
-    service_call_total.labels(service="get_dashboard_summary").inc()
-    grocery_data_source_total.labels(source=settings.grocery_data_source).inc()
-    metrics = load_store_metrics_df().copy()
-    flags = load_anomaly_flags_df().copy()
-
-    metrics = _filter_dates(metrics, start_date, end_date)
-    flags = _filter_dates(flags, start_date, end_date)
-
-    if metrics.empty:
-        total_sales = 0.0
-        total_transactions = 0
-        avg_labor = None
-        top_stores: list[StoreRevenueRank] = []
-        trend: list[DailySalesPoint] = []
-    else:
-        total_sales = round(float(metrics["total_sales"].sum()), 2)
-        total_transactions = int(metrics["transaction_count"].sum())
-        labor_mean = metrics["labor_cost_pct"].mean(skipna=True)
-        avg_labor = None if pd.isna(labor_mean) else round(float(labor_mean), 6)
-
-        store_totals = (
-            metrics.groupby("store_id")["total_sales"].sum().sort_values(ascending=False)
-        )
-        top_stores = [
-            StoreRevenueRank(store_id=int(cast(int, sid)), total_sales=round(float(v), 2))
-            for sid, v in store_totals.head(5).items()
-        ]
-
-        daily = (
-            metrics.groupby("date")
-            .agg(total_sales=("total_sales", "sum"),
-                 transaction_count=("transaction_count", "sum"))
-            .sort_index()
-        )
-        trend = [
-            DailySalesPoint(
-                date=cast(date, d),
-                total_sales=round(float(row.total_sales), 2),
-                transaction_count=int(row.transaction_count),
-            )
-            for d, row in daily.iterrows()
-        ]
-
-    severity_counts = {lvl: 0 for lvl in SEVERITY_LEVELS}
-    if not flags.empty:
-        observed = flags["severity_level"].value_counts().to_dict()
-        for lvl, count in observed.items():
-            severity_counts[lvl] = int(count)
-    exception_counts = [
-        SeverityCount(severity_level=lvl, count=severity_counts[lvl])
-        for lvl in SEVERITY_LEVELS
-    ]
-
-    logger.info(
-        "service_call_completed",
-        service="get_dashboard_summary",
-        total_sales=total_sales,
-        total_transactions=total_transactions,
-        top_store_count=len(top_stores),
-        trend_points=len(trend),
-    )
-    return DashboardSummaryOut(
-        start_date=start_date,
-        end_date=end_date,
-        total_sales=total_sales,
-        total_transactions=total_transactions,
-        average_labor_cost_pct=avg_labor,
-        top_stores_by_revenue=top_stores,
-        exception_count_by_severity=exception_counts,
-        daily_sales_trend=trend,
-    )
-
-
-# ---------------------------------------------------------------------------
-# /department-metrics
-# ---------------------------------------------------------------------------
 
 def get_department_metrics(
     *,
@@ -261,89 +125,116 @@ def get_department_metrics(
     limit: int = 50,
     offset: int = 0,
 ) -> tuple[int, list[DepartmentMetricOut]]:
-    """Return (total, page) of department_daily_metrics rows after filters."""
-    logger.info(
-        "service_call_started",
-        service="get_department_metrics",
-        start_date=str(start_date) if start_date else None,
-        end_date=str(end_date) if end_date else None,
-        store_id=store_id,
-        department_id=department_id,
-        limit=limit,
-        offset=offset,
+    """Return (total, page) of department_daily_metrics rows after
+    filters, ordered by (date, store_id, department_id). Exact duplicate
+    rows are served as stored."""
+    f = RowFilter(
+        start_date=start_date, end_date=end_date, store_id=store_id, department_id=department_id
     )
-    service_call_total.labels(service="get_department_metrics").inc()
-    grocery_data_source_total.labels(source=settings.grocery_data_source).inc()
-    df = load_department_metrics_df().copy()
-    df = _filter_dates(df, start_date, end_date)
-    if store_id is not None:
-        df = df[df["store_id"] == store_id]
-    if department_id is not None:
-        df = df[df["department_id"] == department_id]
-
-    total = int(len(df))
-    if total == 0:
-        logger.info(
-            "service_call_completed",
-            service="get_department_metrics",
-            total=0,
-            returned=0,
-        )
-        return 0, []
-
-    df = df.sort_values(["date", "store_id", "department_id"]).reset_index(drop=True)
-    page = df.iloc[offset : offset + limit]
-    items = [DepartmentMetricOut.model_validate(r) for r in page.to_dict(orient="records")]
-    logger.info(
-        "service_call_completed",
-        service="get_department_metrics",
-        total=total,
-        returned=len(items),
+    (total, rows), state = read(
+        "get_department_metrics", lambda repo, _s: repo.department_rows(f, limit, offset)
     )
+    items = [DepartmentMetricOut.model_validate(r) for r in rows]
+    _log_page("get_department_metrics", state, total, len(items))
     return total, items
 
 
-# ---------------------------------------------------------------------------
-# /dim-stores
-# ---------------------------------------------------------------------------
+def store_dimension(row: Record) -> StoreDimensionOut:
+    """One dim_stores row as served. The files hold zip and county_fips
+    as integers and open_date as text; the database holds text and a
+    date. Both become 5-character zero-padded strings and a date."""
+    return StoreDimensionOut(
+        store_id=int(row["store_id"]),
+        store_name=str(row["store_name"]),
+        address=str(row["address"]),
+        city=str(row["city"]),
+        zip=_padded(row["zip"]),
+        county_fips=_padded(row["county_fips"]),
+        trade_area_profile=str(row["trade_area_profile"]),
+        sqft=int(row["sqft"]),
+        open_date=date.fromisoformat(str(row["open_date"])),
+        base_daily_revenue=float(row["base_daily_revenue"]),
+    )
+
+
+def _padded(value: Any) -> str:
+    return str(value).strip().zfill(5) if isinstance(value, str) else f"{int(value):05d}"
+
 
 def get_dim_stores() -> list[StoreDimensionOut]:
-    """Return all 8 store dimension rows.
+    """Return every store dimension row, by store_id."""
+    rows, state = read("get_dim_stores", lambda repo, _s: repo.dim_store_rows())
+    items = [store_dimension(r) for r in rows]
+    _log_page("get_dim_stores", state, len(items), len(items))
+    return items
 
-    Coerces zip and county_fips from the parquet's int64 storage to
-    5-character zero-padded strings (api consumers see them as
-    identifiers, not numbers; round-trips correctly for entries with
-    leading zeros). Coerces open_date from the parquet's string
-    storage to a typed date.
-    """
-    logger.info("service_call_started", service="get_dim_stores")
-    service_call_total.labels(service="get_dim_stores").inc()
-    grocery_data_source_total.labels(source=settings.grocery_data_source).inc()
 
-    df = load_dim_stores_df().copy()
-    df = df.sort_values("store_id").reset_index(drop=True)
+# ---------------------------------------------------------------------------
+# /dashboard-summary
+# ---------------------------------------------------------------------------
 
-    items: list[StoreDimensionOut] = []
-    for row in df.to_dict(orient="records"):
-        items.append(
-            StoreDimensionOut(
-                store_id=int(row["store_id"]),
-                store_name=str(row["store_name"]),
-                address=str(row["address"]),
-                city=str(row["city"]),
-                zip=f"{int(row['zip']):05d}",
-                county_fips=f"{int(row['county_fips']):05d}",
-                trade_area_profile=str(row["trade_area_profile"]),
-                sqft=int(row["sqft"]),
-                open_date=date.fromisoformat(str(row["open_date"])),
-                base_daily_revenue=float(row["base_daily_revenue"]),
+def get_dashboard_summary(*, start_date: date, end_date: date) -> DashboardSummaryOut:
+    """KPI totals, the top five stores by sales, flag counts by severity
+    and the daily sales trend for one date range."""
+    f = RowFilter(start_date=start_date, end_date=end_date)
+
+    def build(repo: GroceryRepository, _state: DataState) -> DashboardSummaryOut:
+        daily = repo.store_daily(f)
+        stores = repo.store_totals(f)
+        flags = repo.flag_counts(f)
+
+        if daily.empty:
+            total_sales = 0.0
+            total_transactions = 0
+            avg_labor = None
+            top_stores: list[StoreRevenueRank] = []
+            trend: list[DailySalesPoint] = []
+        else:
+            total_sales = round(float(daily["total_sales"].sum()), 2)
+            total_transactions = int(daily["transaction_count"].sum())
+            labor_n = int(daily["labor_n"].sum())
+            avg_labor = (
+                None if labor_n == 0 else round(float(daily["labor_sum"].sum()) / labor_n, 6)
             )
+            ranked = sorted(
+                ((int(r["store_id"]), float(r["total_sales"])) for r in stores.to_dict("records")),
+                key=lambda pair: (-pair[1], pair[0]),
+            )
+            top_stores = [
+                StoreRevenueRank(store_id=sid, total_sales=round(sales, 2))
+                for sid, sales in ranked[:5]
+            ]
+            trend = [
+                DailySalesPoint(
+                    date=r["date"],
+                    total_sales=round(float(r["total_sales"]), 2),
+                    transaction_count=int(r["transaction_count"]),
+                )
+                for r in daily.to_dict("records")
+            ]
+
+        counts = {lvl: 0 for lvl in SEVERITY_LEVELS}
+        for r in flags.to_dict("records"):
+            level = str(r["severity_level"])
+            counts[level] = counts.get(level, 0) + int(r["n"])
+        return DashboardSummaryOut(
+            start_date=start_date,
+            end_date=end_date,
+            total_sales=total_sales,
+            total_transactions=total_transactions,
+            average_labor_cost_pct=avg_labor,
+            top_stores_by_revenue=top_stores,
+            exception_count_by_severity=[
+                SeverityCount(severity_level=lvl, count=counts[lvl]) for lvl in SEVERITY_LEVELS
+            ],
+            daily_sales_trend=trend,
         )
 
+    summary, state = read("get_dashboard_summary", build)
     logger.info(
         "service_call_completed",
-        service="get_dim_stores",
-        total=len(items),
-        returned=len(items),
+        service="get_dashboard_summary",
+        source=source_label(state),
+        trend_points=len(summary.daily_sales_trend),
     )
-    return items
+    return summary
