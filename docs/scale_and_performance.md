@@ -57,8 +57,9 @@ count.
 
 ## Decision 2: In-memory pandas
 
-**Decision.** The grocery side loads each parquet file into a pandas
-DataFrame and does its filtering, grouping, and aggregation in pandas.
+**Decision.** In file mode the grocery side loads each parquet file into a
+pandas DataFrame and does its filtering, grouping, and aggregation in pandas.
+(Database mode is Decision 4.)
 
 **Why it is right at this scale.** Thousands to tens of thousands of rows is
 squarely in pandas' comfort zone. The largest frame is the 58,421-row
@@ -81,25 +82,47 @@ a problem to point it at.
 one-entry `lru_cache` keyed on the file's path, modification time and size.
 Requests share the cached frame. When the ETL rewrites a file, the key
 changes, the next request reads the new file, and the old frame is evicted.
-Every service function also takes a `.copy()` of the cached frame before
-filtering it.
+The file repository filters with boolean indexing and sorts into new frames,
+so it never changes the shared frame.
 
 **Why it is right at this scale.** Reading a parquet file on every request
 would cost more than the request itself; caching it costs one frame of memory
 per file. Keying on modification time and size, rather than on the path
-alone, means a nightly ETL run is picked up without a restart. The `.copy()`
-is insurance, not a current need: the services filter with boolean indexing
-and sort into new frames, so none of them mutates the shared object today.
-The copy keeps a future in-place operation from corrupting the frame for
-every later request, and at these row counts it costs a few milliseconds.
+alone, means a nightly ETL run is picked up without a restart. An in-place
+operation on a cached frame would corrupt it for every later request, so
+the repository has none; there is no defensive copy, because at 58,421 rows
+it would cost more than the filter.
 
 **The ceiling.** A rewrite that keeps the same size within one filesystem
 timestamp tick would not be noticed; for a nightly batch writer that is not a
-realistic case, and an atomic rename by the ETL would rule it out. At very
-large frames the per-request copy becomes worth removing: drop it and rely on
-pandas copy-on-write, or hand consumers read-only views. With more than one
-worker process, each worker holds its own cached copy, so memory grows with
-`WORKERS`.
+realistic case, and an atomic rename by the ETL would rule it out. With more
+than one worker process, each worker holds its own cached copy, so memory
+grows with `WORKERS`.
+
+## Decision 4: Push the work into Postgres, cache the summaries per run
+
+**Decision.** In database mode every read is one SQL statement over the
+landing tables: filters in `WHERE`, `ORDER BY` with `line_no` as the last
+key, `LIMIT` and `OFFSET`, and `GROUP BY` for the aggregates, with exact
+duplicate department rows removed by `SELECT DISTINCT` in a subquery. The
+page summaries are cached in the process, keyed on the latest pipeline run.
+
+**Why it is right at this scale.** The database grows by one day per run,
+about 80 department rows a day (58,421 over the
+731 days of the bundled data), and a Cloud Run instance with 512 MiB should
+not load the whole history to answer one page. The indexes on `(date)` and
+`(store_id, date)` cover the filters. The summaries change only when a run
+writes data, so the run id is an exact cache key: the cache is never stale
+and never needs a timer. The file path and the SQL path return the same
+payloads, which the parity tests check.
+
+**The ceiling.** Offset pagination reads and discards the skipped rows, so a
+deep page costs more than a shallow one; at millions of rows keyset
+pagination on `(date, store_id, ..., line_no)` would replace it. The
+aggregates scan the window they summarise; when that grows to years of data
+the dbt marts (already used for the departments index) would carry the
+other summaries too. Each instance has its own cache, which is fine at a
+maximum of one instance.
 
 ## Related
 
