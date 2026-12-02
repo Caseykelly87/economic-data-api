@@ -52,10 +52,16 @@ Run once by a person with project owner rights, in this order. The commands are 
 The API only reads. In Postgres, as the database owner, create one role for it and use the pooled connection string for that role as the `DATABASE_URL` secret (with `sslmode=require`):
 
 - `CREATE ROLE <api role> LOGIN PASSWORD ...`
-- `GRANT USAGE ON SCHEMA grocery, ops, marts, raw, public_analytics TO <api role>`
-- `GRANT SELECT ON ALL TABLES IN SCHEMA grocery, ops, marts, raw, public_analytics TO <api role>`
-- `ALTER DEFAULT PRIVILEGES FOR ROLE <role that runs migrations and dbt> IN SCHEMA grocery, ops, marts, raw, public_analytics GRANT SELECT ON TABLES TO <api role>`. dbt rebuilds the mart tables by dropping and recreating them; without default privileges each rebuild removes the grant. The API survives that (it computes the department summary from the landing tables when the mart cannot be read) but loses the mart's speed.
+- `GRANT USAGE ON SCHEMA grocery, ops, raw, public_analytics TO <api role>`
+- `GRANT SELECT ON ALL TABLES IN SCHEMA grocery, ops, raw, public_analytics TO <api role>`
+- `ALTER DEFAULT PRIVILEGES FOR ROLE <role that runs migrations and dbt> IN SCHEMA grocery, ops, raw, public_analytics GRANT SELECT ON TABLES TO <api role>`.
 - `ALTER ROLE <api role> SET statement_timeout = '5s'`. A query stuck behind a lock or a cold compute is cancelled after 5 s; the API answers it with 503 and `Retry-After: 5` and keeps reading the database for the next request. The setting is per role because a pooled connection cannot carry session options.
+
+The `marts` schema does not exist until the first `dbt build` has run, so grant it afterwards, in the same way, as the owner:
+
+- `GRANT USAGE ON SCHEMA marts TO <api role>`
+- `GRANT SELECT ON ALL TABLES IN SCHEMA marts TO <api role>`
+- `ALTER DEFAULT PRIVILEGES FOR ROLE <role that runs migrations and dbt> IN SCHEMA marts GRANT SELECT ON TABLES TO <api role>`. dbt rebuilds the mart tables by dropping and recreating them; without default privileges each rebuild removes the grant. The API survives that (it computes the department summary from the landing tables when the mart cannot be read) but loses the mart's speed.
 
 The pipeline job and the migrations use a different, direct connection string (`DATABASE_URL_DIRECT`) for a role that can write; this service never sees it.
 
@@ -74,6 +80,7 @@ The pipeline job and the migrations use a different, direct connection string (`
 Other connection settings: pre-ping on every checkout, `DB_POOL_RECYCLE_SECONDS=300`, `DB_CONNECT_TIMEOUT=5`. How the API treats database trouble:
 
 - a connection that cannot be made or is lost: the grocery endpoints serve the bundled files, `/health` and `/freshness` say `reason: unreachable`, and the database is tried again after `DB_RETRY_AFTER_SECONDS` (30);
+- an error from the database itself, such as a missing grant on a landing table or a bad query: the same fallback, with `reason: error`. The log line `grocery_database_unavailable` carries the exception class and the SQLSTATE (for example `42501` for a missing privilege), never the message, host or user;
 - no free pooled connection within `DB_POOL_TIMEOUT`, or a statement cancelled by `statement_timeout`: 503 with `Retry-After: 5`, and the next request reads the database again;
 - no grocery rows yet: the bundled files with `reason: empty`;
 - a `DATABASE_URL` that cannot be parsed: the bundled files with `reason: not_configured`, and one warning in the log that does not repeat the value.
