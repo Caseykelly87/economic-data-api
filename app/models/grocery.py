@@ -14,6 +14,7 @@ rows, so ``ORDER BY date, line_no`` reproduces the canonical file order.
 """
 from sqlalchemy import (
     BigInteger,
+    Boolean,
     Column,
     Date,
     DateTime,
@@ -247,6 +248,32 @@ dim_store = Table(
     schema="marts",
 )
 
-MART_TABLES = (dashboard_summary, store_summary, department_summary, exception_list, dim_store)
+# The incremental store-day mart. The summaries read only its newest
+# load_id: equal to the landing table's, it shows that the build after
+# the latest load has run, which a date comparison alone misses when an
+# old date is loaded again.
+store_day = Table(
+    "store_day",
+    grocery_metadata,
+    Column("date", Date),
+    Column("store_id", Integer),
+    Column("total_sales", Numeric(14, 2)),
+    Column("transaction_count", Integer),
+    Column("avg_basket_size", Double),
+    Column("labor_cost_pct", Numeric(9, 4)),
+    Column("trailing_28d_avg_sales", Numeric(14, 2)),
+    Column("trailing_28d_days", Integer),
+    Column("has_full_trailing_window", Boolean),
+    Column("flag_count", Integer),
+    Column("info_count", Integer),
+    Column("warning_count", Integer),
+    Column("critical_count", Integer),
+    Column("load_id", BigInteger),
+    schema="marts",
+)
+
+MART_TABLES = (
+    dashboard_summary, store_summary, department_summary, exception_list, dim_store, store_day,
+)
 
 LANDING_TABLES = (store_daily_metrics, department_daily_metrics, anomaly_flags, dim_stores)

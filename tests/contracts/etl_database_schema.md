@@ -165,3 +165,22 @@ dbt builds these after every load (`python run_dbt.py build`); each has an enfor
 | `square_feet` | integer | Sales floor area. |
 | `open_date` | date | Date the store opened. |
 | `base_daily_revenue` | numeric(14, 2) | The sim's baseline daily net sales for the store, dollars. |
+
+`marts.store_day`: one row per store-day, primary key `(date, store_id)`; incremental by date. The API reads only `max(load_id)`: equal to `max(load_id)` of `grocery.store_daily_metrics`, it shows that the build after the latest load has run.
+
+| Column | Type | Meaning |
+|---|---|---|
+| `date` | date | Trading day. |
+| `store_id` | integer | Store key. |
+| `total_sales` | numeric(14, 2) | Store net sales for the day, dollars. |
+| `transaction_count` | integer | Customer transactions. |
+| `avg_basket_size` | double precision | Net sales per transaction as landed; null on a day with no transactions. |
+| `labor_cost_pct` | numeric(9, 4) | Labor cost as a fraction of net sales; null on a day with no sales. |
+| `trailing_28d_avg_sales` | numeric(14, 2) | Mean daily net sales over the trailing window, rounded to cents. |
+| `trailing_28d_days` | integer | Days in the trailing window, 1 to 28. |
+| `has_full_trailing_window` | boolean | True when the trailing window holds all 28 days. |
+| `flag_count` | integer | Flags on the store-day. |
+| `info_count` | integer | Flags at info severity. |
+| `warning_count` | integer | Flags at warning severity. |
+| `critical_count` | integer | Flags at critical severity. |
+| `load_id` | bigint | The pipeline run that wrote the landed store row; the incremental watermark. |

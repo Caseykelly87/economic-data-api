@@ -28,6 +28,8 @@ _DOC_TYPES = {
     "text": "TEXT",
     "timestamptz": "TIMESTAMP WITH TIME ZONE",
     "numeric(14, 2)": "NUMERIC(14, 2)",
+    "numeric(9, 4)": "NUMERIC(9, 4)",
+    "boolean": "BOOLEAN",
 }
 _COLUMN = re.compile(r"`([a-z_]+) (bigserial|bigint|integer|double precision|timestamptz|date|text)"
                      r"( not null)?`")
@@ -54,7 +56,7 @@ def _mart(name: str) -> list[tuple[str, str]]:
     columns: list[tuple[str, str]] = []
     for line in section.splitlines()[2:]:
         cells = [c.strip() for c in line.strip("|").split("|")]
-        for col in re.findall(r"`([a-z_]+)`", cells[0]):
+        for col in re.findall(r"`([a-z_0-9]+)`", cells[0]):
             columns.append((col, _DOC_TYPES[cells[1]]))
     return columns
 
