@@ -80,6 +80,11 @@ jobs:
       - name: Run mypy
         run: mypy
 
+      # Clients generate their types from the committed openapi.json, so
+      # it must be exactly what the app serves.
+      - name: Check the committed OpenAPI document
+        run: python scripts/export_openapi.py --check
+
       - name: Run pytest
         run: python -m pytest -q --cov=app --cov-report=term-missing --cov-fail-under=90
 
