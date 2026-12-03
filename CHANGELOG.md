@@ -7,6 +7,23 @@ All notable changes to this project are recorded here. The format follows
 ## [Unreleased]
 
 ### Added
+- The `/summary/*` endpoints read the ETL's dbt serving marts in database mode, one statement
+  per request, and fall back to the landing tables when a mart is missing, unreadable, of an
+  older shape or behind the latest load (its last date, and the newest `load_id` in
+  `marts.store_day`, against the landing tables). Landing answers are not cached.
+- `served_from` (`mart`, `landing` or `fixture`) on every summary response, and
+  `grocery_pipeline.served_from` and `grocery_pipeline.marts` (readable, current, last date per
+  mart) on `/health`.
+- Named models for the `/health` payload in the OpenAPI document, and a committed `openapi.json`
+  written by `scripts/export_openapi.py`; a test fails when it differs from the app.
+- `scripts/export_summary_snapshots.py`: every summary the portal requests, without `freshness`
+  and `served_from`, in deterministic files with a SHA-256 manifest; `--check` and `--base-url`.
+- `scripts/capture_mart_fixtures.py` and `tests/fixtures/marts/`: the ETL's marts for the frozen
+  window, loaded by the PostgreSQL tests, which compare mart, landing and file answers for every
+  summary request the portal makes. An opt-in test (`ETL_MARTS_DATABASE_URL`) does the same on a
+  database the ETL built.
+- `scripts/check_etl_contract.py` also compares the pinned mart columns with the ETL's dbt
+  contracts.
 - Database mode for the grocery endpoints. With `DATABASE_URL` set and rows in
   `grocery.store_daily_metrics`, filters, ordering and pagination run in SQL over the ETL's
   landing tables; otherwise the bundled files are served as before. Ties are ordered by
@@ -41,6 +58,14 @@ All notable changes to this project are recorded here. The format follows
   pipeline run whose `macro_status` is set and not `skipped`, or `null`. It changes no status.
 
 ### Changed
+- Summary figures are computed from exact decimals and rounded half away from zero, as the
+  marts do, in the landing fallback and from the files. An exact half cent (common in an average
+  over two stores) used to round either way depending on the float sum. No figure on the frozen
+  window changes.
+- The pinned schema document lists the marts the API reads with their contract columns;
+  `marts.department_summary` has period, store and day rows instead of month rows.
+- The departments summary no longer reads the mart inside the repository; the repository answers
+  from the landing tables only.
 - `/health` reports per data set `source`, `readable` and `data_through`, plus `reason`,
   `last_run` and `stale`; `files` is now `datasets`.
 - `store_id` and `department_id` accept any positive integer; unknown ids return an empty page
