@@ -19,6 +19,7 @@ from sqlalchemy import delete, insert, text
 from sqlalchemy.engine import Connection, Engine
 
 from app.models.grocery import (
+    MART_TABLES,
     anomaly_flags,
     department_daily_metrics,
     dim_stores,
@@ -28,6 +29,7 @@ from app.models.grocery import (
 )
 
 FIXTURES = Path(__file__).resolve().parents[2] / "app" / "fixtures"
+MART_FIXTURES = Path(__file__).resolve().parents[1] / "fixtures" / "marts"
 
 DAILY_TABLES = {
     "store_daily_metrics": store_daily_metrics,
@@ -37,7 +39,7 @@ DAILY_TABLES = {
 
 
 # The ETL's migrations create these; the marts come from dbt and are
-# created by the tests that need them.
+# loaded from the captured copies by load_marts.
 TABLES = [store_daily_metrics, department_daily_metrics, anomaly_flags, dim_stores, pipeline_runs]
 
 
@@ -49,7 +51,7 @@ def create_schema(engine: Engine) -> None:
 
 
 def drop_schema(engine: Engine) -> None:
-    grocery_metadata.drop_all(engine, tables=TABLES)
+    grocery_metadata.drop_all(engine, tables=[*TABLES, *MART_TABLES])
 
 
 def truncate(engine: Engine) -> None:
@@ -119,9 +121,10 @@ def record_run(
     return int(result.scalar_one())
 
 
-def load_canonical(engine: Engine) -> int:
-    """Truncate everything and load the four bundled files as one run.
-    Returns the run id."""
+def load_canonical(engine: Engine, *, marts: bool = True) -> int:
+    """Truncate everything and load the four bundled files as one run,
+    then (with ``marts``) the marts dbt builds from them. Returns the
+    run id."""
     truncate(engine)
     with engine.begin() as conn:
         run_id = record_run(conn, date_from=date(2024, 1, 1), date_to=date(2025, 12, 31))
@@ -129,4 +132,30 @@ def load_canonical(engine: Engine) -> int:
             df = pd.read_parquet(FIXTURES / f"{name}.parquet")
             insert_daily(conn, name, df, run_id)
         insert_dim_stores(conn)
+    if marts:
+        load_marts(engine, run_id)
     return run_id
+
+
+def load_marts(engine: Engine, run_id: int) -> None:
+    """Create the marts the summaries read and fill them with the ETL's
+    build of the frozen window (tests/fixtures/marts, captured by
+    scripts/capture_mart_fixtures.py), as if dbt had built them after
+    run ``run_id`` loaded the bundled files."""
+    import pyarrow.parquet as pq
+
+    drop_marts(engine)
+    with engine.begin() as conn:
+        conn.execute(text("CREATE SCHEMA IF NOT EXISTS marts"))
+    grocery_metadata.create_all(engine, tables=list(MART_TABLES))
+    with engine.begin() as conn:
+        for table in MART_TABLES:
+            rows = pq.read_table(MART_FIXTURES / f"{table.name}.parquet").to_pylist()
+            if "load_id" in table.c:
+                rows = [{**r, "load_id": run_id} for r in rows]
+            if rows:
+                conn.execute(insert(table), rows)
+
+
+def drop_marts(engine: Engine) -> None:
+    grocery_metadata.drop_all(engine, tables=list(MART_TABLES))
