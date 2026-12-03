@@ -105,7 +105,10 @@ grows with `WORKERS`.
 landing tables: filters in `WHERE`, `ORDER BY` with `line_no` as the last
 key, `LIMIT` and `OFFSET`, and `GROUP BY` for the aggregates, with exact
 duplicate department rows removed by `SELECT DISTINCT` in a subquery. The
-page summaries are cached in the process, keyed on the latest pipeline run.
+page summaries read the ETL's dbt serving marts, one statement each, and
+fall back to that SQL over the landing tables while a mart is missing or
+behind the latest load. They are cached in the process, keyed on the latest
+pipeline run.
 That key (the latest loaded date and the latest run) is read with one
 statement per request, so a cache hit costs a single round trip.
 
@@ -121,10 +124,11 @@ payloads, which the parity tests check.
 **The ceiling.** Offset pagination reads and discards the skipped rows, so a
 deep page costs more than a shallow one; at millions of rows keyset
 pagination on `(date, store_id, ..., line_no)` would replace it. The
-aggregates scan the window they summarise; when that grows to years of data
-the dbt marts (already used for the departments index) would carry the
-other summaries too. Each instance has its own cache, which is fine at a
-maximum of one instance.
+landing fallback scans the window it summarises; the marts carry the
+summaries so that only the short gap between a load and its dbt build pays
+for that. The serving marts are rebuilt in full on every build, which is
+cheap at two years of data and grows with history. Each instance has its
+own cache, which is fine at a maximum of one instance.
 
 ## Related
 

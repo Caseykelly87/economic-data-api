@@ -61,7 +61,7 @@ The `marts` schema does not exist until the first `dbt build` has run, so grant 
 
 - `GRANT USAGE ON SCHEMA marts TO <api role>`
 - `GRANT SELECT ON ALL TABLES IN SCHEMA marts TO <api role>`
-- `ALTER DEFAULT PRIVILEGES FOR ROLE <role that runs migrations and dbt> IN SCHEMA marts GRANT SELECT ON TABLES TO <api role>`. dbt rebuilds the mart tables by dropping and recreating them; without default privileges each rebuild removes the grant. The API survives that (it computes the department summary from the landing tables when the mart cannot be read) but loses the mart's speed.
+- `ALTER DEFAULT PRIVILEGES FOR ROLE <role that runs migrations and dbt> IN SCHEMA marts GRANT SELECT ON TABLES TO <api role>`. dbt rebuilds the mart tables by dropping and recreating them; without default privileges each rebuild removes the grant. The API survives that (it computes the summaries from the landing tables when a mart cannot be read, and `/health` shows `served_from: landing` with the mart `readable: false`) but loses the marts' speed.
 
 The pipeline job and the migrations use a different, direct connection string (`DATABASE_URL_DIRECT`) for a role that can write; this service never sees it.
 
