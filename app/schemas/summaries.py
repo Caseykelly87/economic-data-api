@@ -12,6 +12,15 @@ from pydantic import BaseModel, Field
 
 from app.schemas.grocery import AnomalyFlagOut, StoreDimensionOut
 
+ServedFrom = Literal["mart", "landing", "fixture"]
+
+SERVED_FROM = Field(
+    description="What answered: 'mart' (the ETL's serving mart, the normal case in "
+    "database mode), 'landing' (the same figures computed from the landing tables, "
+    "because the mart is missing, unreadable or behind the latest load) or 'fixture' "
+    "(the bundled files)."
+)
+
 
 class LastRunOut(BaseModel):
     run_id: int
@@ -110,6 +119,7 @@ class DashboardOut(BaseModel):
     top_stores: list[TopStore]
     periods: StorePeriods | None
     trade_areas: list[TradeAreaSummary]
+    served_from: ServedFrom = SERVED_FROM
     freshness: FreshnessOut
 
 
@@ -128,6 +138,7 @@ class StoreIndexEntry(BaseModel):
 class StoresOut(BaseModel):
     window: DateWindow | None
     stores: list[StoreIndexEntry]
+    served_from: ServedFrom = SERVED_FROM
     freshness: FreshnessOut
 
 
@@ -160,6 +171,7 @@ class StoreDetailOut(BaseModel):
     departments: list[StoreDepartmentShare]
     deduplication: Deduplication
     anomalies: list[AnomalyFlagOut]
+    served_from: ServedFrom = SERVED_FROM
     freshness: FreshnessOut
 
 
@@ -179,6 +191,7 @@ class DepartmentsOut(BaseModel):
     window: DateWindow | None
     departments: list[DepartmentIndexEntry]
     deduplication: Deduplication
+    served_from: ServedFrom = SERVED_FROM
     freshness: FreshnessOut
 
 
@@ -230,6 +243,7 @@ class DepartmentDetailOut(BaseModel):
     by_store: list[DepartmentStoreEntry]
     daily_trend: list[DepartmentDailyPoint]
     deduplication: Deduplication
+    served_from: ServedFrom = SERVED_FROM
     freshness: FreshnessOut
 
 
@@ -248,4 +262,5 @@ class ExceptionsOut(BaseModel):
     rule_ids: list[str]
     store_ids: list[int]
     items: list[ExceptionRowOut]
+    served_from: ServedFrom = SERVED_FROM
     freshness: FreshnessOut

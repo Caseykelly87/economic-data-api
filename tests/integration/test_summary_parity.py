@@ -1,6 +1,15 @@
-"""The page summaries are identical from the database and from the files,
-with and without the dbt department mart, and the response cache follows
-the pipeline run log.
+"""Three ways to the same page summaries: the dbt serving marts, the
+landing tables and the bundled files give identical payloads on the
+frozen window, and the API says which one answered.
+
+The marts are the ETL's own build of the frozen window
+(tests/fixtures/marts, loaded by grocery_db.load_marts). Every request
+the portal makes is compared: the three index summaries, every store
+and every department page (ids read from the data), the default
+exceptions page, plus the exceptions parameters the API accepts. The
+landing answer is forced by making the mart read report the mart as
+unavailable, which is what a missing, unreadable or stale mart does;
+the tests further down produce those states for real.
 """
 from collections.abc import Iterator
 from datetime import date
@@ -12,68 +21,42 @@ from sqlalchemy import text
 
 from app.core.config import settings
 from app.main import app
-from app.services import grocery_source, response_cache
+from app.services import grocery_source, mart_summaries, response_cache
 from tests.integration import grocery_db
 
-PATHS = [
+STORE_IDS = sorted(
+    int(s) for s in pd.read_parquet(grocery_db.FIXTURES / "dim_stores.parquet")["store_id"]
+)
+DEPARTMENT_IDS = sorted(
+    int(d)
+    for d in pd.read_parquet(grocery_db.FIXTURES / "department_daily_metrics.parquet")[
+        "department_id"
+    ].unique()
+)
+
+PORTAL_PATHS = [
     "/summary/dashboard",
     "/summary/stores",
-    "/summary/stores/1",
-    "/summary/stores/6",
+    *[f"/summary/stores/{s}" for s in STORE_IDS],
     "/summary/departments",
-    "/summary/departments/1",
-    "/summary/departments/10",
+    *[f"/summary/departments/{d}" for d in DEPARTMENT_IDS],
     "/summary/exceptions",
+]
+EXCEPTIONS_PARAMETERS = [
     "/summary/exceptions?start_date=2025-06-01&end_date=2025-06-30",
+    "/summary/exceptions?start_date=2025-06-01",
+    "/summary/exceptions?end_date=2024-01-31",
     "/summary/exceptions?limit=25&offset=50",
     "/summary/exceptions?limit=7&offset=470",
     "/summary/exceptions?start_date=2025-01-01&end_date=2025-06-30&limit=10&offset=5",
     "/summary/exceptions?offset=1000",
-    "/dashboard-summary?start_date=2024-01-01&end_date=2025-12-31",
+    "/summary/exceptions?start_date=2030-01-01",
 ]
-
-# What the ETL's dbt project builds as marts.department_summary, written
-# out in SQL for the test: exact duplicates dropped, one whole-window row
-# and one row per calendar month for each department.
-MART_SQL = """
-CREATE SCHEMA IF NOT EXISTS marts;
-DROP TABLE IF EXISTS marts.department_summary;
-CREATE TABLE marts.department_summary AS
-WITH all_rows AS (
-    SELECT date, store_id, department_id, net_sales, transactions, units_sold,
-           gross_margin_pct
-    FROM grocery.department_daily_metrics
-), unique_rows AS (
-    SELECT DISTINCT * FROM all_rows
-), periods AS (
-    SELECT 'window'::text AS period_grain, NULL::date AS month, * FROM unique_rows
-    UNION ALL
-    SELECT 'month', date_trunc('month', date)::date, * FROM unique_rows
-), dropped AS (
-    SELECT 'window'::text AS period_grain, NULL::date AS month, department_id,
-           count(*) - count(DISTINCT (date, store_id, department_id, net_sales, transactions,
-                                      units_sold, gross_margin_pct)) AS n
-    FROM all_rows GROUP BY department_id
-), sums AS (
-    SELECT period_grain, month, department_id,
-           min(date) AS period_start, max(date) AS period_end,
-           sum(net_sales) AS net_sales, sum(transactions)::bigint AS transactions,
-           sum(units_sold)::bigint AS units_sold, count(DISTINCT store_id)::int AS store_count,
-           count(DISTINCT date)::int AS days_with_sales,
-           sum(net_sales * gross_margin_pct) AS gross_margin_dollars
-    FROM periods GROUP BY period_grain, month, department_id
-)
-SELECT s.period_grain, s.month AS period_month, s.period_start, s.period_end,
-       s.department_id, s.net_sales,
-       s.transactions, s.units_sold, s.store_count, s.days_with_sales,
-       s.gross_margin_dollars, s.gross_margin_dollars / NULLIF(s.net_sales, 0) AS gross_margin_pct,
-       s.net_sales / sum(s.net_sales) OVER (PARTITION BY s.period_grain, s.month)
-           AS revenue_share,
-       coalesce(d.n, 0)::int AS exact_duplicate_rows_dropped
-FROM sums s
-LEFT JOIN dropped d
-  ON d.period_grain = s.period_grain AND d.department_id = s.department_id;
-"""
+NOT_FOUND = [
+    f"/summary/stores/{max(STORE_IDS) + 1}",
+    f"/summary/departments/{max(DEPARTMENT_IDS) + 1}",
+]
+ENVELOPE = ("freshness", "served_from")
 
 
 @pytest.fixture
@@ -85,88 +68,194 @@ def client() -> Iterator[TestClient]:
     response_cache.clear()
 
 
-@pytest.fixture
-def department_mart(grocery_engine):
-    with grocery_engine.begin() as conn:
-        conn.execute(text(MART_SQL))
-    yield grocery_engine
-    with grocery_engine.begin() as conn:
-        conn.execute(text("DROP TABLE IF EXISTS marts.department_summary"))
+def _figures(body: dict) -> dict:
+    return {k: v for k, v in body.items() if k not in ENVELOPE}
 
 
-def _without_freshness(body: dict) -> dict:
-    return {k: v for k, v in body.items() if k != "freshness"}
-
-
-def _from_files(client, monkeypatch, path) -> dict:
-    with monkeypatch.context() as m:
-        m.setattr(settings, "DATABASE_URL", None)
-        grocery_source.reset()
-        resp = client.get(path)
-    assert resp.status_code == 200, resp.text
+def _get(client, path, status=200) -> dict:
+    resp = client.get(path)
+    assert resp.status_code == status, resp.text
     return resp.json()
 
 
-@pytest.mark.parametrize("path", PATHS)
-def test_summaries_are_identical_from_the_database(client, use_database, monkeypatch, path):
-    from_db = client.get(path).json()
-    from_files = _from_files(client, monkeypatch, path)
-    if "freshness" in from_db:
-        assert from_db["freshness"]["source"] == "database"
-        assert from_files["freshness"]["source"] == "fixture"
-    assert _without_freshness(from_db) == _without_freshness(from_files)
+def _unavailable(*_args, **_kwargs):
+    raise mart_summaries.MartUnavailable("any", "forced by the test")
 
 
-def test_departments_from_the_mart_match_the_files(
-    client, use_database, department_mart, monkeypatch
+def _from_landing(client, monkeypatch, path, status=200) -> dict:
+    with monkeypatch.context() as m:
+        m.setattr(mart_summaries, "_read", _unavailable)
+        response_cache.clear()
+        return _get(client, path, status)
+
+
+def _from_files(client, monkeypatch, path, status=200) -> dict:
+    with monkeypatch.context() as m:
+        m.setattr(settings, "DATABASE_URL", None)
+        grocery_source.reset()
+        response_cache.clear()
+        return _get(client, path, status)
+
+
+@pytest.mark.parametrize("path", PORTAL_PATHS + EXCEPTIONS_PARAMETERS)
+def test_mart_landing_and_files_give_the_same_figures(client, use_database, monkeypatch, path):
+    mart = _get(client, path)
+    landing = _from_landing(client, monkeypatch, path)
+    files = _from_files(client, monkeypatch, path)
+    assert (mart["served_from"], landing["served_from"], files["served_from"]) == (
+        "mart", "landing", "fixture",
+    )
+    assert mart["freshness"]["source"] == landing["freshness"]["source"] == "database"
+    assert files["freshness"]["source"] == "fixture"
+    assert _figures(mart) == _figures(landing)
+    assert _figures(mart) == _figures(files)
+
+
+@pytest.mark.parametrize("path", NOT_FOUND)
+def test_an_unknown_id_is_404_from_all_three(client, use_database, monkeypatch, path):
+    assert _get(client, path, 404) == _from_landing(client, monkeypatch, path, 404)
+    assert _get(client, path, 404) == _from_files(client, monkeypatch, path, 404)
+
+
+def test_the_portal_paths_cover_every_store_and_department(client, use_database):
+    stores = _get(client, "/summary/stores")["stores"]
+    departments = _get(client, "/summary/departments")["departments"]
+    assert [s["store_id"] for s in stores] == STORE_IDS
+    assert [d["department_id"] for d in departments] == DEPARTMENT_IDS
+
+
+def test_each_summary_reads_its_mart_with_one_statement(client, use_database):
+    """One round trip per request once the data state is known: the
+    state statement, then the mart statement."""
+    from sqlalchemy import event
+
+    from app.db.session import get_engine
+
+    for path in ["/summary/dashboard", "/summary/stores", f"/summary/stores/{STORE_IDS[0]}",
+                 "/summary/departments", f"/summary/departments/{DEPARTMENT_IDS[0]}",
+                 "/summary/exceptions", "/summary/exceptions?limit=5"]:
+        response_cache.clear()
+        client.get("/freshness")  # builds the engine
+        statements: list[str] = []
+
+        def record(conn, cursor, statement, *_args, statements=statements):
+            statements.append(statement)
+
+        engine = get_engine()
+        event.listen(engine, "before_cursor_execute", record)
+        try:
+            assert _get(client, path)["served_from"] == "mart"
+        finally:
+            event.remove(engine, "before_cursor_execute", record)
+        marts = [s for s in statements if "marts." in s]
+        assert len(marts) == 1, path
+        assert len(statements) == 2, (path, statements)
+
+
+# ---------------------------------------------------------------------------
+# When the mart cannot answer
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture
+def restore_marts(grocery_engine) -> Iterator[None]:
+    yield
+    with grocery_engine.connect() as conn:
+        run_id = conn.execute(text("SELECT max(run_id) FROM ops.pipeline_runs")).scalar_one()
+    grocery_db.load_marts(grocery_engine, run_id)
+
+
+@pytest.mark.parametrize(
+    ("mart", "path"),
+    [
+        ("dashboard_summary", "/summary/dashboard"),
+        ("store_summary", "/summary/stores"),
+        ("store_summary", f"/summary/stores/{STORE_IDS[-1]}"),
+        ("department_summary", "/summary/departments"),
+        ("department_summary", f"/summary/departments/{DEPARTMENT_IDS[-1]}"),
+        ("exception_list", "/summary/exceptions"),
+        ("store_day", "/summary/dashboard"),
+    ],
+)
+def test_a_missing_mart_is_answered_from_the_landing_tables(
+    client, use_database, restore_marts, monkeypatch, mart, path
 ):
-    from app.services.grocery_repository import DatabaseRepository
-
-    overview, dropped = DatabaseRepository(use_database)._current_department_mart() or (None, 0)
-    assert overview is not None and dropped == 29
-    from_db = client.get("/summary/departments").json()
-    from_files = _from_files(client, monkeypatch, "/summary/departments")
-    assert _without_freshness(from_db) == _without_freshness(from_files)
-
-
-def test_a_mart_behind_the_landing_tables_is_not_used(
-    use_database, department_mart, restore_canonical
-):
-    from app.services.grocery_repository import DatabaseRepository
-
+    """The API deploys before the first build that creates the marts."""
     with use_database.begin() as conn:
-        run_id = grocery_db.record_run(conn)
-        df = pd.read_parquet(grocery_db.FIXTURES / "department_daily_metrics.parquet")
-        df = df[df["date"] == date(2025, 12, 31)].copy()
-        df["date"] = date(2026, 1, 1)
-        grocery_db.insert_daily(conn, "department_daily_metrics", df, run_id)
-    repo = DatabaseRepository(use_database)
-    assert repo._current_department_mart() is None
-    overview, _dropped = repo.department_overview()
-    # The fallback includes the new day the mart does not have.
-    assert overview["net_sales"].sum() > 0
-    files = pd.read_parquet(grocery_db.FIXTURES / "department_daily_metrics.parquet")
-    assert overview["net_sales"].sum() > files.drop_duplicates()["net_sales"].sum()
+        conn.execute(text(f"DROP TABLE marts.{mart}"))
+    body = _get(client, path)
+    assert body["served_from"] == "landing"
+    assert body["freshness"]["source"] == "database"
+    assert _figures(body) == _figures(_from_files(client, monkeypatch, path))
 
 
-def test_a_new_run_invalidates_cached_summaries(client, use_database, restore_canonical):
-    first = client.get("/summary/dashboard").json()
-    again = client.get("/summary/dashboard").json()
-    hits = response_cache.stats()["hits"]
-    assert hits >= 1
-    assert _without_freshness(again) == _without_freshness(first)
+def test_the_previous_department_mart_is_answered_from_the_landing_tables(
+    client, use_database, restore_marts, monkeypatch
+):
+    """Until the first build of this release, the database still holds
+    the earlier department_summary (window and month rows)."""
+    with use_database.begin() as conn:
+        conn.execute(text("DROP TABLE marts.department_summary"))
+        conn.execute(
+            text(
+                "CREATE TABLE marts.department_summary (period_grain text, period_month date, "
+                "period_start date, period_end date, department_id integer, "
+                "net_sales double precision)"
+            )
+        )
+    for path in ["/summary/departments", f"/summary/departments/{DEPARTMENT_IDS[0]}"]:
+        body = _get(client, path)
+        assert body["served_from"] == "landing"
+        assert _figures(body) == _figures(_from_files(client, monkeypatch, path))
 
+
+def test_a_new_day_before_the_build_is_answered_from_the_landing_tables(
+    client, use_database, restore_canonical
+):
+    before = _get(client, "/summary/dashboard")
     with use_database.begin() as conn:
         run_id = grocery_db.record_run(conn, date_from=date(2026, 1, 1), date_to=date(2026, 1, 1))
         df = pd.read_parquet(grocery_db.FIXTURES / "store_daily_metrics.parquet")
         df = df[df["date"] == date(2025, 12, 31)].copy()
         df["date"] = date(2026, 1, 1)
         grocery_db.insert_daily(conn, "store_daily_metrics", df, run_id)
-
-    after = client.get("/summary/dashboard").json()
+    after = _get(client, "/summary/dashboard")
+    assert before["served_from"] == "mart"
+    assert after["served_from"] == "landing"
     assert after["window"]["end"] == "2026-01-01"
-    assert after["freshness"]["last_run"]["run_id"] == run_id
-    assert after["totals"]["total_sales"] > first["totals"]["total_sales"]
+    assert after["totals"]["total_sales"] > before["totals"]["total_sales"]
+
+
+def test_an_old_date_loaded_again_after_the_build_is_answered_from_the_landing_tables(
+    client, use_database, restore_canonical
+):
+    """The window end does not move, but the mart no longer reflects the
+    landing rows: the store_day watermark shows it."""
+    day = date(2024, 2, 12)
+    with use_database.begin() as conn:
+        run_id = grocery_db.record_run(conn, date_from=day, date_to=day)
+        df = pd.read_parquet(grocery_db.FIXTURES / "store_daily_metrics.parquet")
+        df = df[df["date"] == day].copy()
+        df["total_sales"] = df["total_sales"] + 1
+        grocery_db.insert_daily(conn, "store_daily_metrics", df, run_id)
+    body = _get(client, "/summary/dashboard")
+    assert body["served_from"] == "landing"
+    point = next(p for p in body["daily_trend"] if p["date"] == day.isoformat())
+    stores = pd.read_parquet(grocery_db.FIXTURES / "store_daily_metrics.parquet")
+    expected = stores[stores["date"] == day]["total_sales"].sum() + len(df)
+    assert point["total_sales"] == pytest.approx(expected, abs=0.005)
+
+
+def test_mart_answers_are_cached_and_landing_answers_are_not(client, use_database):
+    _get(client, "/summary/stores")
+    _get(client, "/summary/stores")
+    assert response_cache.stats()["hits"] == 1
+    with pytest.MonkeyPatch.context() as m:
+        m.setattr(mart_summaries, "_read", _unavailable)
+        response_cache.clear()
+        _get(client, "/summary/stores")
+        _get(client, "/summary/stores")
+        assert response_cache.stats() == {"hits": 0, "misses": 2, "entries": 0}
 
 
 def test_a_finished_run_invalidates_even_with_the_same_id(client, use_database, restore_canonical):
@@ -190,12 +279,12 @@ def test_a_finished_run_invalidates_even_with_the_same_id(client, use_database, 
 GRANTLESS = "api_no_mart_grant_test"
 
 
-def test_a_mart_without_a_grant_falls_back_for_that_aggregate_only(
-    client, grocery_engine, department_mart, monkeypatch
+def test_marts_without_a_grant_are_answered_from_the_landing_tables(
+    client, grocery_engine, monkeypatch
 ):
-    """dbt rebuilds the mart table, which drops its grants unless default
-    privileges are set. The departments summary must then come from the
-    landing tables, and nothing else may switch to the files."""
+    """dbt recreates the mart tables, which drops their grants unless
+    default privileges are set. The summaries must then come from the
+    landing tables, and nothing may switch to the files."""
     from pydantic import SecretStr
 
     from app.db import session as session_module
@@ -217,8 +306,7 @@ def test_a_mart_without_a_grant_falls_back_for_that_aggregate_only(
     session_module.get_engine.cache_clear()
     grocery_source.reset()
     try:
-        from_db = client.get("/summary/departments").json()
-        stores = client.get("/summary/stores").json()
+        bodies = {path: _get(client, path) for path in PORTAL_PATHS[:4]}
     finally:
         session_module.get_engine().dispose()
         session_module.get_engine.cache_clear()
@@ -226,7 +314,6 @@ def test_a_mart_without_a_grant_falls_back_for_that_aggregate_only(
         with grocery_engine.begin() as conn:
             conn.execute(text(f"DROP OWNED BY {GRANTLESS}"))
             conn.execute(text(f"DROP ROLE {GRANTLESS}"))
-    assert from_db["freshness"]["source"] == "database"
-    assert stores["freshness"]["source"] == "database"
-    from_files = _from_files(client, monkeypatch, "/summary/departments")
-    assert _without_freshness(from_db) == _without_freshness(from_files)
+    for path, body in bodies.items():
+        assert (body["served_from"], body["freshness"]["source"]) == ("landing", "database")
+        assert _figures(body) == _figures(_from_files(client, monkeypatch, path))

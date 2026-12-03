@@ -1,10 +1,17 @@
 """Page summaries: everything one portal page needs in one response.
 
-Every builder reads through the repository of the request's data source
-(app.services.grocery_source), so the database and the files give the
-same payload on the same data. Results are cached per data token
-(app.services.response_cache); the freshness block is computed on every
-response because it depends on the clock.
+In database mode each summary is read from its dbt serving mart with
+one statement (app.services.mart_summaries). When the mart cannot
+answer (missing, unreadable, or behind the latest load) the builders
+below compute the same figures from the landing tables; in file mode
+they compute them from the bundled files. ``served_from`` in every
+response says which: "mart", "landing" or "fixture".
+
+Mart and file results are cached per data token
+(app.services.response_cache). Landing results are not: they are the
+fallback while a build is pending, and the next request should find the
+mart as soon as the build is done. The freshness block is computed on
+every response because it depends on the clock.
 
 Arithmetic: exact decimals (app.services.exact), money rounded to 2
 decimals and ratios to 6, half away from zero, once, on the final
@@ -20,6 +27,7 @@ from typing import Any, TypeVar
 from zoneinfo import ZoneInfo
 
 import pandas as pd
+from sqlalchemy.engine import Engine
 
 from app.schemas.grocery import AnomalyFlagOut, StoreDimensionOut
 from app.schemas.summaries import (
@@ -52,10 +60,11 @@ from app.schemas.summaries import (
     TradeAreaSummary,
     YoyPoint,
 )
-from app.services import exact, response_cache
+from app.services import exact, mart_summaries, response_cache
 from app.services.grocery import read, store_dimension
-from app.services.grocery_repository import GroceryRepository, RowFilter
+from app.services.grocery_repository import DatabaseRepository, GroceryRepository, RowFilter
 from app.services.grocery_source import DataState
+from app.services.mart_summaries import MartUnavailable, NotFound
 from app.services.periods import Period, compute_periods
 
 T = TypeVar("T")
@@ -67,10 +76,6 @@ TOP_STORES = 5
 TRADE_AREA_ORDER = ("suburban-family", "urban-dense", "value-market")
 # Internal read size for "all rows of one store"; far above any real count.
 ALL_ROWS = 1_000_000
-
-
-class NotFound(LookupError):
-    """The requested store or department does not exist in the data."""
 
 
 def now() -> datetime:
@@ -116,13 +121,35 @@ def get_freshness() -> FreshnessOut:
     return freshness(grocery_source.resolve_state())
 
 
-def _cached(
+Body = dict[str, Any]
+
+
+def _serve(
     service: str,
     args: Hashable,
-    build: Callable[[GroceryRepository], dict[str, Any]],
-) -> tuple[dict[str, Any], FreshnessOut]:
-    def run(repo: GroceryRepository, state: DataState) -> dict[str, Any]:
-        return response_cache.get_or_build((service, args, state.token), lambda: build(repo))
+    from_mart: Callable[[Engine], Body],
+    from_rows: Callable[[GroceryRepository], Body],
+    *,
+    cache: bool = True,
+) -> tuple[Body, FreshnessOut]:
+    """The response body from the mart, the landing tables or the files,
+    with ``served_from`` set, and the freshness block."""
+
+    def run(repo: GroceryRepository, state: DataState) -> Body:
+        key = (service, args, state.token)
+
+        def build(source: str, compute: Callable[[], Body]) -> Body:
+            def labelled() -> Body:
+                return {**compute(), "served_from": source}
+
+            return response_cache.get_or_build(key, labelled) if cache else labelled()
+
+        if isinstance(repo, DatabaseRepository):
+            try:
+                return build("mart", lambda: from_mart(repo.engine))
+            except MartUnavailable:
+                return {**from_rows(repo), "served_from": "landing"}
+        return build("fixture", lambda: from_rows(repo))
 
     body, state = read(service, run)
     return body, freshness(state)
@@ -263,7 +290,7 @@ def _build_dashboard(repo: GroceryRepository) -> dict[str, Any]:
 
 
 def get_dashboard() -> DashboardOut:
-    body, fresh = _cached("summary_dashboard", (), _build_dashboard)
+    body, fresh = _serve("summary_dashboard", (), mart_summaries.dashboard, _build_dashboard)
     return DashboardOut(**body, freshness=fresh)
 
 
@@ -296,7 +323,7 @@ def _build_stores(repo: GroceryRepository) -> dict[str, Any]:
 
 
 def get_stores() -> StoresOut:
-    body, fresh = _cached("summary_stores", (), _build_stores)
+    body, fresh = _serve("summary_stores", (), mart_summaries.stores, _build_stores)
     return StoresOut(**body, freshness=fresh)
 
 
@@ -386,8 +413,11 @@ def _build_store(repo: GroceryRepository, store_id: int) -> dict[str, Any]:
 
 
 def get_store(store_id: int) -> StoreDetailOut:
-    body, fresh = _cached(
-        "summary_store", store_id, lambda repo: _build_store(repo, store_id)
+    body, fresh = _serve(
+        "summary_store",
+        store_id,
+        lambda engine: mart_summaries.store(engine, store_id),
+        lambda repo: _build_store(repo, store_id),
     )
     return StoreDetailOut(**body, freshness=fresh)
 
@@ -423,7 +453,9 @@ def _build_departments(repo: GroceryRepository) -> dict[str, Any]:
 
 
 def get_departments() -> DepartmentsOut:
-    body, fresh = _cached("summary_departments", (), _build_departments)
+    body, fresh = _serve(
+        "summary_departments", (), mart_summaries.departments, _build_departments
+    )
     return DepartmentsOut(**body, freshness=fresh)
 
 
@@ -509,8 +541,11 @@ def _build_department(repo: GroceryRepository, department_id: int) -> dict[str, 
 
 
 def get_department(department_id: int) -> DepartmentDetailOut:
-    body, fresh = _cached(
-        "summary_department", department_id, lambda repo: _build_department(repo, department_id)
+    body, fresh = _serve(
+        "summary_department",
+        department_id,
+        lambda engine: mart_summaries.department(engine, department_id),
+        lambda repo: _build_department(repo, department_id),
     )
     return DepartmentDetailOut(**body, freshness=fresh)
 
@@ -558,16 +593,11 @@ def get_exceptions(
     Any other request is computed each time: every distinct range or
     page would otherwise be a cache entry of up to 1000 rows, and anyone
     can send many of them."""
-    if (start_date, end_date, limit, offset) == (None, None, EXCEPTIONS_ROW_CAP, 0):
-        body, fresh = _cached(
-            "summary_exceptions",
-            (),
-            lambda repo: _build_exceptions(repo, None, None, EXCEPTIONS_ROW_CAP, 0),
-        )
-    else:
-        body, state = read(
-            "summary_exceptions",
-            lambda repo, _s: _build_exceptions(repo, start_date, end_date, limit, offset),
-        )
-        fresh = freshness(state)
+    body, fresh = _serve(
+        "summary_exceptions",
+        (start_date, end_date, limit, offset),
+        lambda engine: mart_summaries.exceptions(engine, start_date, end_date, limit, offset),
+        lambda repo: _build_exceptions(repo, start_date, end_date, limit, offset),
+        cache=(start_date, end_date, limit, offset) == (None, None, EXCEPTIONS_ROW_CAP, 0),
+    )
     return ExceptionsOut(**body, freshness=fresh)
