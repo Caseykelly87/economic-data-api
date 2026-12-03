@@ -278,6 +278,7 @@ def test_health_writes_run_times_with_z_like_freshness(client, monkeypatch):
     monkeypatch.setattr(health, "get_engine", lambda: None)
     monkeypatch.setattr(health, "DatabaseRepository", lambda engine: None)
     monkeypatch.setattr(health, "_database_datasets", lambda repo: health._file_datasets())
+    monkeypatch.setattr(health.mart_summaries, "health", lambda engine: {})
 
     last_run = client.get("/health").json()["grocery_pipeline"]["last_run"]
     assert last_run["started_at"] == "2026-12-02T11:05:12Z"

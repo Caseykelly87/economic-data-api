@@ -218,7 +218,12 @@ def health_check(db: Session | None = Depends(get_optional_db)):
     latest pipeline run, whether the data is stale, and for each data set
     its source, whether it can be read and the latest date it covers. If
     a data set cannot be read, the grocery status is "unavailable" and the
-    response is 503.
+    response is 503. In database mode, marts lists each dbt mart the
+    summaries read (readable, current: it covers the latest load, and its
+    last date) and served_from says what the summaries come from: "mart"
+    when every mart is current, "landing" when at least one summary falls
+    back to the landing tables, "fixture" for the files (marts is then
+    null). A mart that cannot be read does not change any status.
 
     macro_pipeline: "healthy", "unavailable" (database configured but not
     answering; overall status "degraded", still 200) or "not_configured"

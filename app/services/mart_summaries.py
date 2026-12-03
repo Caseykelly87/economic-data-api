@@ -524,3 +524,54 @@ def exceptions(
         "store_ids": [int(v) for v in first["store_ids"]],
         "items": items,
     }
+
+
+# ---------------------------------------------------------------------------
+# /health
+# ---------------------------------------------------------------------------
+
+# Each mart the summaries read: the statement for its last date and the
+# landing table that date is compared with (None for the dimension).
+_HEALTH: dict[str, tuple[str | None, str | None]] = {
+    "dashboard_summary": (
+        "select period_end from marts.dashboard_summary where section = 'window'",
+        "store_daily_metrics",
+    ),
+    "store_summary": (_STORE_END, "store_daily_metrics"),
+    "department_summary": (_DEPARTMENT_END, "department_daily_metrics"),
+    "exception_list": ("select max(date) from marts.exception_list", "anomaly_flags"),
+    "store_day": ("select max(date) from marts.store_day", "store_daily_metrics"),
+    "dim_store": (None, None),
+}
+
+
+def health(engine: Engine) -> dict[str, dict[str, Any]]:
+    """For each mart: readable, current (it would answer a request) and
+    its last date. One statement per mart, so one unreadable mart does
+    not hide the others. Connection errors propagate."""
+    out: dict[str, dict[str, Any]] = {}
+    for name, (end_sql, landing) in _HEALTH.items():
+        if end_sql is None:
+            sql = f"select null as mart_end, true as current from marts.{name} limit 1"
+        else:
+            sql = f"""
+select ({end_sql}) as mart_end,
+       ({end_sql}) is not distinct from (select max(date) from grocery.{landing})
+       and (select max(load_id) from marts.store_day)
+           is not distinct from (select max(load_id) from grocery.store_daily_metrics)
+       as current
+"""
+        try:
+            with engine.connect() as conn:
+                row = conn.execute(text(sql)).mappings().first()
+        except ProgrammingError as exc:
+            logger.warning("mart_unreadable", mart=name, pgcode=getattr(exc.orig, "pgcode", None),
+                           error_type=type(exc.orig).__name__)
+            out[name] = {"readable": False, "current": False, "data_through": None}
+            continue
+        out[name] = {
+            "readable": True,
+            "current": True if row is None else bool(row["current"]),
+            "data_through": None if row is None else row["mart_end"],
+        }
+    return out

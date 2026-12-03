@@ -2,8 +2,9 @@
 
 Reports the source the grocery endpoints are serving from, the latest
 date each data set covers, the latest pipeline run and whether the data
-is stale. Database mode reads the landing tables; file mode probes each
-file. The detection report is always a file. Nothing here returns or
+is stale. Database mode reads the landing tables and checks each dbt
+mart the summaries read (readable, current, last date); file mode
+probes each file. The detection report is always a file. Nothing here returns or
 logs a path, a host or a credential.
 """
 from __future__ import annotations
@@ -19,7 +20,7 @@ from sqlalchemy.orm import Session
 from app.core.config import settings
 from app.db.session import get_engine
 from app.models.grocery import pipeline_runs
-from app.services import grocery_source
+from app.services import grocery_source, mart_summaries
 from app.services.grocery_files import probe_files
 from app.services.grocery_repository import DatabaseRepository, FileRepository
 from app.services.summaries import freshness
@@ -56,17 +57,19 @@ def _database_datasets(repo: DatabaseRepository) -> dict[str, dict[str, Any]]:
 def grocery_health() -> dict[str, Any]:
     state = grocery_source.resolve_state()
     datasets: dict[str, dict[str, Any]] | None = None
+    marts: dict[str, dict[str, Any]] | None = None
     mode = "database"
     if state.is_database:
         try:
             datasets = _database_datasets(DatabaseRepository(get_engine()))
+            marts = mart_summaries.health(get_engine())
         except SQLAlchemyError as exc:
             if grocery_source.classify(exc) == "busy":
                 raise grocery_source.DatabaseBusyError() from None
             grocery_source.mark_database_failed(exc)
             state = grocery_source.resolve_state()
-    if datasets is None:
-        datasets = _file_datasets()
+    if datasets is None or marts is None:
+        datasets, marts = _file_datasets(), None
         mode = settings.grocery_data_source
     fresh = freshness(state)
     available = all(d["readable"] for d in datasets.values())
@@ -78,7 +81,18 @@ def grocery_health() -> dict[str, Any]:
         "last_run": None if fresh.last_run is None else fresh.last_run.model_dump(mode="json"),
         "stale": fresh.stale,
         "datasets": datasets,
+        "served_from": _served_from(marts),
+        "marts": marts,
     }
+
+
+def _served_from(marts: dict[str, dict[str, Any]] | None) -> str:
+    """What the summaries are served from: "fixture" without the
+    database, "mart" when every mart is readable and current, otherwise
+    "landing" (at least one summary falls back to the landing tables)."""
+    if marts is None:
+        return "fixture"
+    return "mart" if all(m["current"] for m in marts.values()) else "landing"
 
 
 def macro_last_refresh(db: Session) -> dict[str, Any] | None:
