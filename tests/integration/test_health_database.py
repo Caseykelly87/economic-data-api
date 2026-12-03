@@ -104,3 +104,50 @@ def test_macro_last_refresh_is_null_without_a_run_log(client, use_database):
         with use_database.begin() as conn:
             conn.execute(text("ALTER TABLE ops.pipeline_runs_x RENAME TO pipeline_runs"))
     assert body["macro_pipeline"] == {"status": "healthy", "last_refresh": None}
+
+
+MARTS = ["dashboard_summary", "store_summary", "department_summary", "exception_list",
+         "store_day", "dim_store"]
+
+
+def test_health_lists_each_mart_and_what_the_summaries_are_served_from(client, use_database):
+    grocery = client.get("/health").json()["grocery_pipeline"]
+    assert grocery["served_from"] == "mart"
+    marts = grocery["marts"]
+    assert list(marts) == MARTS
+    for name in MARTS[:-1]:
+        assert marts[name] == {"readable": True, "current": True, "data_through": "2025-12-31"}
+    assert marts["dim_store"] == {"readable": True, "current": True, "data_through": None}
+
+
+def test_health_names_a_missing_mart_and_the_landing_fallback(client, use_database):
+    with use_database.begin() as conn:
+        conn.execute(text("ALTER TABLE marts.exception_list RENAME TO exception_list_x"))
+    try:
+        resp = client.get("/health")
+    finally:
+        with use_database.begin() as conn:
+            conn.execute(text("ALTER TABLE marts.exception_list_x RENAME TO exception_list"))
+    grocery = resp.json()["grocery_pipeline"]
+    assert resp.status_code == 200
+    assert grocery["status"] == "healthy"
+    assert grocery["served_from"] == "landing"
+    assert grocery["marts"]["exception_list"] == {
+        "readable": False, "current": False, "data_through": None,
+    }
+    assert grocery["marts"]["dashboard_summary"]["current"] is True
+
+
+def test_health_marks_marts_behind_the_latest_load(client, use_database, restore_canonical):
+    import pandas as pd
+
+    day = datetime(2024, 2, 12).date()
+    with use_database.begin() as conn:
+        run_id = grocery_db.record_run(conn, date_from=day, date_to=day)
+        df = pd.read_parquet(grocery_db.FIXTURES / "store_daily_metrics.parquet")
+        grocery_db.insert_daily(conn, "store_daily_metrics", df[df["date"] == day], run_id)
+    grocery = client.get("/health").json()["grocery_pipeline"]
+    assert grocery["served_from"] == "landing"
+    assert grocery["marts"]["store_summary"] == {
+        "readable": True, "current": False, "data_through": "2025-12-31",
+    }

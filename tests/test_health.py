@@ -285,3 +285,8 @@ def test_health_writes_run_times_with_z_like_freshness(client, monkeypatch):
     freshness = client.get("/freshness").json()["last_run"]
     assert freshness["started_at"] == last_run["started_at"]
     assert freshness["finished_at"] == last_run["finished_at"]
+
+
+def test_health_in_file_mode_has_no_marts(client):
+    grocery = client.get("/health").json()["grocery_pipeline"]
+    assert (grocery["served_from"], grocery["marts"]) == ("fixture", None)
