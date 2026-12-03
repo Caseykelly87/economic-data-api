@@ -1,63 +1,16 @@
 """Tests for GET /anomalies.
 
-Service is patched so tests are isolated from parquet io.
+The service is patched, so these tests check parameter validation and
+what the route passes to the service. The route runs over the bundled
+files in test_department_duplicates.py and test_etl_contract.py, and
+against the database in tests/integration/test_grocery_parity.py.
 """
 from datetime import date
 from unittest.mock import patch
 
 import pytest
 
-from app.schemas.grocery import AnomalyFlagOut
-
 SVC = "app.services.grocery"
-
-REQUIRED_ITEM_FIELDS = (
-    "date", "store_id", "rule_id", "actual_value",
-    "expected_low", "expected_high", "distance_from_band",
-    "severity_score", "severity_level",
-)
-ENVELOPE_FIELDS = ("total", "limit", "offset", "items")
-
-
-def _flag(**kwargs) -> AnomalyFlagOut:
-    defaults = dict(
-        date=date(2026, 1, 15),
-        store_id=2,
-        rule_id="revenue_band",
-        actual_value=145000.0,
-        expected_low=78000.0,
-        expected_high=125000.0,
-        distance_from_band=20000.0,
-        severity_score=0.42,
-        severity_level="info",
-    )
-    return AnomalyFlagOut(**{**defaults, **kwargs})
-
-
-def test_anomalies_returns_200_empty(client):
-    with patch(f"{SVC}.get_anomalies", return_value=(0, [])):
-        resp = client.get("/anomalies")
-    assert resp.status_code == 200
-    body = resp.json()
-    assert body["total"] == 0
-    assert body["items"] == []
-
-
-def test_anomalies_envelope_shape(client):
-    with patch(f"{SVC}.get_anomalies", return_value=(1, [_flag()])):
-        resp = client.get("/anomalies")
-    body = resp.json()
-    for f in ENVELOPE_FIELDS:
-        assert f in body, f"Missing envelope field: {f}"
-
-
-def test_anomalies_item_shape(client):
-    with patch(f"{SVC}.get_anomalies", return_value=(1, [_flag()])):
-        resp = client.get("/anomalies")
-    item = resp.json()["items"][0]
-    for f in REQUIRED_ITEM_FIELDS:
-        assert f in item, f"Missing item field: {f}"
-
 
 def test_anomalies_date_filters_forwarded(client):
     with patch(f"{SVC}.get_anomalies", return_value=(0, [])) as mock:
