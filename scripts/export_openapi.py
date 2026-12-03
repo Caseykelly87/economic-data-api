@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 from pathlib import Path
 from typing import Any
@@ -23,6 +24,8 @@ from typing import Any
 ROOT = Path(__file__).resolve().parents[1]
 DOCUMENT = ROOT / "openapi.json"
 sys.path.insert(0, str(ROOT))
+# The app logs every request; a command line tool only needs errors.
+os.environ.setdefault("LOG_LEVEL", "ERROR")
 
 
 def build() -> dict[str, Any]:

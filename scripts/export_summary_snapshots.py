@@ -37,6 +37,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
 import shutil
 import sys
 import tempfile
@@ -47,6 +48,8 @@ from typing import Any
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
+# The app logs every request; a command line tool only needs errors.
+os.environ.setdefault("LOG_LEVEL", "ERROR")
 
 FORMAT = 1
 ENVELOPE = ("freshness", "served_from")
