@@ -1,0 +1,4143 @@
+{
+  "components": {
+    "schemas": {
+      "AnomalyFlagOut": {
+        "properties": {
+          "actual_value": {
+            "title": "Actual Value",
+            "type": "number"
+          },
+          "date": {
+            "format": "date",
+            "title": "Date",
+            "type": "string"
+          },
+          "distance_from_band": {
+            "title": "Distance From Band",
+            "type": "number"
+          },
+          "expected_high": {
+            "title": "Expected High",
+            "type": "number"
+          },
+          "expected_low": {
+            "title": "Expected Low",
+            "type": "number"
+          },
+          "rule_id": {
+            "title": "Rule Id",
+            "type": "string"
+          },
+          "severity_level": {
+            "title": "Severity Level",
+            "type": "string"
+          },
+          "severity_score": {
+            "title": "Severity Score",
+            "type": "number"
+          },
+          "store_id": {
+            "title": "Store Id",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "date",
+          "store_id",
+          "rule_id",
+          "actual_value",
+          "expected_low",
+          "expected_high",
+          "distance_from_band",
+          "severity_score",
+          "severity_level"
+        ],
+        "title": "AnomalyFlagOut",
+        "type": "object"
+      },
+      "AnomalyTypeStatsOut": {
+        "description": "Recall of the scored rules for one injected anomaly type.",
+        "properties": {
+          "injected": {
+            "title": "Injected",
+            "type": "integer"
+          },
+          "matched": {
+            "title": "Matched",
+            "type": "integer"
+          },
+          "recall": {
+            "title": "Recall",
+            "type": "number"
+          }
+        },
+        "required": [
+          "injected",
+          "matched",
+          "recall"
+        ],
+        "title": "AnomalyTypeStatsOut",
+        "type": "object"
+      },
+      "ContractOut": {
+        "description": "Pass/fail verdict the service computes from the scored rules'\nglobal recall and false-positive rate. It is a regression floor for\nthose rules, not a measure of overall detection accuracy; ``covers``,\n``rule_ids`` and ``description`` say so in the payload.",
+        "properties": {
+          "covers": {
+            "const": "scored_rules",
+            "title": "Covers",
+            "type": "string"
+          },
+          "description": {
+            "title": "Description",
+            "type": "string"
+          },
+          "fpr_threshold": {
+            "title": "Fpr Threshold",
+            "type": "number"
+          },
+          "global_recall_threshold": {
+            "title": "Global Recall Threshold",
+            "type": "number"
+          },
+          "passes": {
+            "title": "Passes",
+            "type": "boolean"
+          },
+          "reasons": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Reasons",
+            "type": "array"
+          },
+          "rule_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Rule Ids",
+            "type": "array"
+          }
+        },
+        "required": [
+          "covers",
+          "rule_ids",
+          "description",
+          "global_recall_threshold",
+          "fpr_threshold",
+          "passes",
+          "reasons"
+        ],
+        "title": "ContractOut",
+        "type": "object"
+      },
+      "DailyPoint": {
+        "properties": {
+          "date": {
+            "format": "date",
+            "title": "Date",
+            "type": "string"
+          },
+          "total_sales": {
+            "title": "Total Sales",
+            "type": "number"
+          },
+          "transaction_count": {
+            "title": "Transaction Count",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "date",
+          "total_sales",
+          "transaction_count"
+        ],
+        "title": "DailyPoint",
+        "type": "object"
+      },
+      "DailySalesPoint": {
+        "properties": {
+          "date": {
+            "format": "date",
+            "title": "Date",
+            "type": "string"
+          },
+          "total_sales": {
+            "title": "Total Sales",
+            "type": "number"
+          },
+          "transaction_count": {
+            "title": "Transaction Count",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "date",
+          "total_sales",
+          "transaction_count"
+        ],
+        "title": "DailySalesPoint",
+        "type": "object"
+      },
+      "DashboardOut": {
+        "properties": {
+          "daily_trend": {
+            "items": {
+              "$ref": "#/components/schemas/DailyPoint"
+            },
+            "title": "Daily Trend",
+            "type": "array"
+          },
+          "freshness": {
+            "$ref": "#/components/schemas/FreshnessOut"
+          },
+          "periods": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/StorePeriods"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "served_from": {
+            "description": "What answered: 'mart' (the ETL's serving mart, the normal case in database mode), 'landing' (the same figures computed from the landing tables, because the mart is missing, unreadable or behind the latest load) or 'fixture' (the bundled files).",
+            "enum": [
+              "mart",
+              "landing",
+              "fixture"
+            ],
+            "title": "Served From",
+            "type": "string"
+          },
+          "severity_counts": {
+            "$ref": "#/components/schemas/SeverityCounts"
+          },
+          "top_stores": {
+            "items": {
+              "$ref": "#/components/schemas/TopStore"
+            },
+            "title": "Top Stores",
+            "type": "array"
+          },
+          "totals": {
+            "$ref": "#/components/schemas/DashboardTotals"
+          },
+          "trade_areas": {
+            "items": {
+              "$ref": "#/components/schemas/TradeAreaSummary"
+            },
+            "title": "Trade Areas",
+            "type": "array"
+          },
+          "window": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DateWindow"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "window",
+          "totals",
+          "severity_counts",
+          "daily_trend",
+          "top_stores",
+          "periods",
+          "trade_areas",
+          "served_from",
+          "freshness"
+        ],
+        "title": "DashboardOut",
+        "type": "object"
+      },
+      "DashboardSummaryOut": {
+        "properties": {
+          "average_labor_cost_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Average Labor Cost Pct"
+          },
+          "daily_sales_trend": {
+            "items": {
+              "$ref": "#/components/schemas/DailySalesPoint"
+            },
+            "title": "Daily Sales Trend",
+            "type": "array"
+          },
+          "end_date": {
+            "format": "date",
+            "title": "End Date",
+            "type": "string"
+          },
+          "exception_count_by_severity": {
+            "items": {
+              "$ref": "#/components/schemas/SeverityCount"
+            },
+            "title": "Exception Count By Severity",
+            "type": "array"
+          },
+          "start_date": {
+            "format": "date",
+            "title": "Start Date",
+            "type": "string"
+          },
+          "top_stores_by_revenue": {
+            "items": {
+              "$ref": "#/components/schemas/StoreRevenueRank"
+            },
+            "title": "Top Stores By Revenue",
+            "type": "array"
+          },
+          "total_sales": {
+            "title": "Total Sales",
+            "type": "number"
+          },
+          "total_transactions": {
+            "title": "Total Transactions",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "start_date",
+          "end_date",
+          "total_sales",
+          "total_transactions",
+          "average_labor_cost_pct",
+          "top_stores_by_revenue",
+          "exception_count_by_severity",
+          "daily_sales_trend"
+        ],
+        "title": "DashboardSummaryOut",
+        "type": "object"
+      },
+      "DashboardTotals": {
+        "properties": {
+          "avg_labor_cost_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Avg Labor Cost Pct"
+          },
+          "exception_count": {
+            "title": "Exception Count",
+            "type": "integer"
+          },
+          "total_sales": {
+            "title": "Total Sales",
+            "type": "number"
+          },
+          "total_transactions": {
+            "title": "Total Transactions",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "total_sales",
+          "total_transactions",
+          "avg_labor_cost_pct",
+          "exception_count"
+        ],
+        "title": "DashboardTotals",
+        "type": "object"
+      },
+      "DatasetHealth": {
+        "additionalProperties": false,
+        "properties": {
+          "data_through": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Latest date the data set covers.",
+            "title": "Data Through"
+          },
+          "readable": {
+            "title": "Readable",
+            "type": "boolean"
+          },
+          "source": {
+            "enum": [
+              "database",
+              "live",
+              "fixture"
+            ],
+            "title": "Source",
+            "type": "string"
+          }
+        },
+        "required": [
+          "source",
+          "readable",
+          "data_through"
+        ],
+        "title": "DatasetHealth",
+        "type": "object"
+      },
+      "DateWindow": {
+        "properties": {
+          "end": {
+            "format": "date",
+            "title": "End",
+            "type": "string"
+          },
+          "start": {
+            "format": "date",
+            "title": "Start",
+            "type": "string"
+          }
+        },
+        "required": [
+          "start",
+          "end"
+        ],
+        "title": "DateWindow",
+        "type": "object"
+      },
+      "Deduplication": {
+        "properties": {
+          "exact_duplicate_rows_dropped": {
+            "description": "Department rows identical in every field to an earlier row, left out of the sums.",
+            "title": "Exact Duplicate Rows Dropped",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "exact_duplicate_rows_dropped"
+        ],
+        "title": "Deduplication",
+        "type": "object"
+      },
+      "DepartmentDailyPoint": {
+        "properties": {
+          "date": {
+            "format": "date",
+            "title": "Date",
+            "type": "string"
+          },
+          "net_sales": {
+            "title": "Net Sales",
+            "type": "number"
+          }
+        },
+        "required": [
+          "date",
+          "net_sales"
+        ],
+        "title": "DepartmentDailyPoint",
+        "type": "object"
+      },
+      "DepartmentDetailOut": {
+        "properties": {
+          "by_store": {
+            "items": {
+              "$ref": "#/components/schemas/DepartmentStoreEntry"
+            },
+            "title": "By Store",
+            "type": "array"
+          },
+          "daily_trend": {
+            "items": {
+              "$ref": "#/components/schemas/DepartmentDailyPoint"
+            },
+            "title": "Daily Trend",
+            "type": "array"
+          },
+          "data_window": {
+            "$ref": "#/components/schemas/DateWindow"
+          },
+          "deduplication": {
+            "$ref": "#/components/schemas/Deduplication"
+          },
+          "department_id": {
+            "title": "Department Id",
+            "type": "integer"
+          },
+          "freshness": {
+            "$ref": "#/components/schemas/FreshnessOut"
+          },
+          "periods": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DepartmentPeriods"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "served_from": {
+            "description": "What answered: 'mart' (the ETL's serving mart, the normal case in database mode), 'landing' (the same figures computed from the landing tables, because the mart is missing, unreadable or behind the latest load) or 'fixture' (the bundled files).",
+            "enum": [
+              "mart",
+              "landing",
+              "fixture"
+            ],
+            "title": "Served From",
+            "type": "string"
+          },
+          "totals": {
+            "$ref": "#/components/schemas/DepartmentTotals"
+          },
+          "window": {
+            "$ref": "#/components/schemas/DateWindow"
+          }
+        },
+        "required": [
+          "department_id",
+          "window",
+          "data_window",
+          "totals",
+          "periods",
+          "by_store",
+          "daily_trend",
+          "deduplication",
+          "served_from",
+          "freshness"
+        ],
+        "title": "DepartmentDetailOut",
+        "type": "object"
+      },
+      "DepartmentIndexEntry": {
+        "properties": {
+          "department_id": {
+            "title": "Department Id",
+            "type": "integer"
+          },
+          "gross_margin_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Gross Margin Pct"
+          },
+          "net_sales": {
+            "title": "Net Sales",
+            "type": "number"
+          },
+          "revenue_share": {
+            "title": "Revenue Share",
+            "type": "number"
+          },
+          "store_count": {
+            "title": "Store Count",
+            "type": "integer"
+          },
+          "transactions": {
+            "title": "Transactions",
+            "type": "integer"
+          },
+          "units_sold": {
+            "title": "Units Sold",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "department_id",
+          "net_sales",
+          "transactions",
+          "units_sold",
+          "store_count",
+          "gross_margin_pct",
+          "revenue_share"
+        ],
+        "title": "DepartmentIndexEntry",
+        "type": "object"
+      },
+      "DepartmentMetricOut": {
+        "properties": {
+          "date": {
+            "format": "date",
+            "title": "Date",
+            "type": "string"
+          },
+          "department_id": {
+            "title": "Department Id",
+            "type": "integer"
+          },
+          "gross_margin_pct": {
+            "title": "Gross Margin Pct",
+            "type": "number"
+          },
+          "net_sales": {
+            "title": "Net Sales",
+            "type": "number"
+          },
+          "store_id": {
+            "title": "Store Id",
+            "type": "integer"
+          },
+          "transactions": {
+            "title": "Transactions",
+            "type": "integer"
+          },
+          "units_sold": {
+            "title": "Units Sold",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "date",
+          "store_id",
+          "department_id",
+          "net_sales",
+          "transactions",
+          "units_sold",
+          "gross_margin_pct"
+        ],
+        "title": "DepartmentMetricOut",
+        "type": "object"
+      },
+      "DepartmentPeriodKpis": {
+        "properties": {
+          "avg_daily_sales": {
+            "title": "Avg Daily Sales",
+            "type": "number"
+          },
+          "end": {
+            "format": "date",
+            "title": "End",
+            "type": "string"
+          },
+          "net_sales": {
+            "title": "Net Sales",
+            "type": "number"
+          },
+          "revenue_share": {
+            "title": "Revenue Share",
+            "type": "number"
+          },
+          "start": {
+            "format": "date",
+            "title": "Start",
+            "type": "string"
+          },
+          "transactions": {
+            "title": "Transactions",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "start",
+          "end",
+          "net_sales",
+          "transactions",
+          "avg_daily_sales",
+          "revenue_share"
+        ],
+        "title": "DepartmentPeriodKpis",
+        "type": "object"
+      },
+      "DepartmentPeriods": {
+        "properties": {
+          "pop": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DepartmentPeriodKpis"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "recent": {
+            "$ref": "#/components/schemas/DepartmentPeriodKpis"
+          },
+          "yoy": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DepartmentPeriodKpis"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "recent",
+          "pop",
+          "yoy"
+        ],
+        "title": "DepartmentPeriods",
+        "type": "object"
+      },
+      "DepartmentStoreEntry": {
+        "properties": {
+          "net_sales": {
+            "title": "Net Sales",
+            "type": "number"
+          },
+          "store_id": {
+            "title": "Store Id",
+            "type": "integer"
+          },
+          "store_name": {
+            "title": "Store Name",
+            "type": "string"
+          },
+          "trade_area_profile": {
+            "title": "Trade Area Profile",
+            "type": "string"
+          },
+          "transactions": {
+            "title": "Transactions",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "store_id",
+          "store_name",
+          "trade_area_profile",
+          "net_sales",
+          "transactions"
+        ],
+        "title": "DepartmentStoreEntry",
+        "type": "object"
+      },
+      "DepartmentTotals": {
+        "properties": {
+          "avg_daily_sales": {
+            "title": "Avg Daily Sales",
+            "type": "number"
+          },
+          "gross_margin_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Gross Margin Pct"
+          },
+          "net_sales": {
+            "title": "Net Sales",
+            "type": "number"
+          },
+          "revenue_share": {
+            "title": "Revenue Share",
+            "type": "number"
+          },
+          "store_count": {
+            "title": "Store Count",
+            "type": "integer"
+          },
+          "total_stores": {
+            "title": "Total Stores",
+            "type": "integer"
+          },
+          "transactions": {
+            "title": "Transactions",
+            "type": "integer"
+          },
+          "units_sold": {
+            "title": "Units Sold",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "net_sales",
+          "transactions",
+          "units_sold",
+          "gross_margin_pct",
+          "avg_daily_sales",
+          "revenue_share",
+          "store_count",
+          "total_stores"
+        ],
+        "title": "DepartmentTotals",
+        "type": "object"
+      },
+      "DepartmentsOut": {
+        "properties": {
+          "deduplication": {
+            "$ref": "#/components/schemas/Deduplication"
+          },
+          "departments": {
+            "items": {
+              "$ref": "#/components/schemas/DepartmentIndexEntry"
+            },
+            "title": "Departments",
+            "type": "array"
+          },
+          "freshness": {
+            "$ref": "#/components/schemas/FreshnessOut"
+          },
+          "served_from": {
+            "description": "What answered: 'mart' (the ETL's serving mart, the normal case in database mode), 'landing' (the same figures computed from the landing tables, because the mart is missing, unreadable or behind the latest load) or 'fixture' (the bundled files).",
+            "enum": [
+              "mart",
+              "landing",
+              "fixture"
+            ],
+            "title": "Served From",
+            "type": "string"
+          },
+          "window": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DateWindow"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "window",
+          "departments",
+          "deduplication",
+          "served_from",
+          "freshness"
+        ],
+        "title": "DepartmentsOut",
+        "type": "object"
+      },
+      "DetectionQualityOut": {
+        "description": "Detection-quality measurement payload.\n\nMirrors the shape the ETL's evaluate_detection.py writes, plus the\ncomputed contract verdict. The ``global_`` alias is required because\n``global`` is a Python keyword and cannot be a field name; the\nserialized JSON exposes it as ``global``.",
+        "properties": {
+          "by_anomaly_type": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/AnomalyTypeStatsOut"
+            },
+            "title": "By Anomaly Type",
+            "type": "object"
+          },
+          "contract": {
+            "$ref": "#/components/schemas/ContractOut"
+          },
+          "false_positive_rate": {
+            "description": "Share of clean store-days flagged, for the scored rules only.",
+            "title": "False Positive Rate",
+            "type": "number"
+          },
+          "false_positives": {
+            "description": "Clean store-days flagged, for the scored rules only.",
+            "title": "False Positives",
+            "type": "integer"
+          },
+          "flag_rate": {
+            "title": "Flag Rate",
+            "type": "number"
+          },
+          "global": {
+            "$ref": "#/components/schemas/GlobalMetricsOut",
+            "description": "Injected store-days and how many were found, for the scored rules only."
+          },
+          "holdout": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/HoldoutOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The same scoring on a second simulation seed the thresholds were not fitted on. It tests against fitting to specific injected instances; it does not test other anomaly types, rates or magnitudes and is not an estimate of accuracy on real data. null when the report has no holdout."
+          },
+          "negative_universe": {
+            "description": "Clean store-days the false-positive rate is taken over (scored rules only).",
+            "title": "Negative Universe",
+            "type": "integer"
+          },
+          "scope": {
+            "$ref": "#/components/schemas/ScopeOut"
+          },
+          "scored_rules": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/ScoredRuleOut"
+            },
+            "title": "Scored Rules",
+            "type": "object"
+          },
+          "total_flags": {
+            "title": "Total Flags",
+            "type": "integer"
+          },
+          "total_metric_rows": {
+            "title": "Total Metric Rows",
+            "type": "integer"
+          },
+          "unlabelled_outlier_store_days": {
+            "title": "Unlabelled Outlier Store Days",
+            "type": "integer"
+          },
+          "unscored_rules": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/UnscoredRuleOut"
+            },
+            "title": "Unscored Rules",
+            "type": "object"
+          }
+        },
+        "required": [
+          "global",
+          "by_anomaly_type",
+          "false_positive_rate",
+          "false_positives",
+          "negative_universe",
+          "flag_rate",
+          "total_flags",
+          "total_metric_rows",
+          "scored_rules",
+          "unscored_rules",
+          "unlabelled_outlier_store_days",
+          "scope",
+          "contract"
+        ],
+        "title": "DetectionQualityOut",
+        "type": "object"
+      },
+      "ExceptionRowOut": {
+        "properties": {
+          "actual_value": {
+            "title": "Actual Value",
+            "type": "number"
+          },
+          "date": {
+            "format": "date",
+            "title": "Date",
+            "type": "string"
+          },
+          "distance_from_band": {
+            "title": "Distance From Band",
+            "type": "number"
+          },
+          "expected_high": {
+            "title": "Expected High",
+            "type": "number"
+          },
+          "expected_low": {
+            "title": "Expected Low",
+            "type": "number"
+          },
+          "rule_id": {
+            "title": "Rule Id",
+            "type": "string"
+          },
+          "severity_level": {
+            "title": "Severity Level",
+            "type": "string"
+          },
+          "severity_score": {
+            "title": "Severity Score",
+            "type": "number"
+          },
+          "store_id": {
+            "title": "Store Id",
+            "type": "integer"
+          },
+          "store_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Store Name"
+          }
+        },
+        "required": [
+          "date",
+          "store_id",
+          "rule_id",
+          "actual_value",
+          "expected_low",
+          "expected_high",
+          "distance_from_band",
+          "severity_score",
+          "severity_level",
+          "store_name"
+        ],
+        "title": "ExceptionRowOut",
+        "type": "object"
+      },
+      "ExceptionsOut": {
+        "properties": {
+          "freshness": {
+            "$ref": "#/components/schemas/FreshnessOut"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ExceptionRowOut"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "returned": {
+            "title": "Returned",
+            "type": "integer"
+          },
+          "rule_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Rule Ids",
+            "type": "array"
+          },
+          "served_from": {
+            "description": "What answered: 'mart' (the ETL's serving mart, the normal case in database mode), 'landing' (the same figures computed from the landing tables, because the mart is missing, unreadable or behind the latest load) or 'fixture' (the bundled files).",
+            "enum": [
+              "mart",
+              "landing",
+              "fixture"
+            ],
+            "title": "Served From",
+            "type": "string"
+          },
+          "severity_counts": {
+            "$ref": "#/components/schemas/SeverityCounts"
+          },
+          "store_ids": {
+            "items": {
+              "type": "integer"
+            },
+            "title": "Store Ids",
+            "type": "array"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          },
+          "truncated": {
+            "title": "Truncated",
+            "type": "boolean"
+          },
+          "window": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DateWindow"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "window",
+          "total",
+          "returned",
+          "truncated",
+          "severity_counts",
+          "rule_ids",
+          "store_ids",
+          "items",
+          "served_from",
+          "freshness"
+        ],
+        "title": "ExceptionsOut",
+        "type": "object"
+      },
+      "FreshnessOut": {
+        "properties": {
+          "as_of": {
+            "format": "date-time",
+            "title": "As Of",
+            "type": "string"
+          },
+          "data_through": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Latest date in the store daily metrics.",
+            "title": "Data Through"
+          },
+          "last_run": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LastRunOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Latest pipeline run; null in fixture mode or before the first run."
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "enum": [
+                  "not_configured",
+                  "unreachable",
+                  "error",
+                  "empty"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Why the bundled files are served; null in database mode. 'error' means the database answered with an error (a missing grant or a bad query), not that it was unreachable.",
+            "title": "Reason"
+          },
+          "source": {
+            "description": "Where this response's grocery data came from.",
+            "enum": [
+              "database",
+              "fixture"
+            ],
+            "title": "Source",
+            "type": "string"
+          },
+          "stale": {
+            "description": "Database mode only: data_through is more than 2 days before today's date in America/Chicago. Always false for the bundled files.",
+            "title": "Stale",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "source",
+          "reason",
+          "data_through",
+          "last_run",
+          "stale",
+          "as_of"
+        ],
+        "title": "FreshnessOut",
+        "type": "object"
+      },
+      "GdpOut": {
+        "properties": {
+          "latest_date": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Latest Date"
+          },
+          "latest_value": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Latest Value"
+          },
+          "observations": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/ObservationOut"
+            },
+            "title": "Observations",
+            "type": "array"
+          },
+          "series_id": {
+            "title": "Series Id",
+            "type": "string"
+          },
+          "series_name": {
+            "title": "Series Name",
+            "type": "string"
+          },
+          "source": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source"
+          }
+        },
+        "required": [
+          "series_id",
+          "series_name",
+          "source",
+          "latest_date",
+          "latest_value"
+        ],
+        "title": "GdpOut",
+        "type": "object"
+      },
+      "GlobalMetricsOut": {
+        "description": "The global block of detection_quality.json: injected store-days\nthe scored rules were expected to find, and how many they found.",
+        "properties": {
+          "injected_pairs": {
+            "title": "Injected Pairs",
+            "type": "integer"
+          },
+          "matched_pairs": {
+            "title": "Matched Pairs",
+            "type": "integer"
+          },
+          "recall": {
+            "title": "Recall",
+            "type": "number"
+          }
+        },
+        "required": [
+          "injected_pairs",
+          "matched_pairs",
+          "recall"
+        ],
+        "title": "GlobalMetricsOut",
+        "type": "object"
+      },
+      "GroceryHealth": {
+        "additionalProperties": false,
+        "properties": {
+          "data_through": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Data Through"
+          },
+          "datasets": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/DatasetHealth"
+            },
+            "title": "Datasets",
+            "type": "object"
+          },
+          "last_run": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LastRunOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "marts": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "$ref": "#/components/schemas/MartHealth"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Each dbt mart the summaries read; null when the files are served.",
+            "title": "Marts"
+          },
+          "mode": {
+            "enum": [
+              "database",
+              "live",
+              "fixture",
+              "mixed"
+            ],
+            "title": "Mode",
+            "type": "string"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "enum": [
+                  "not_configured",
+                  "unreachable",
+                  "error",
+                  "empty"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "served_from": {
+            "description": "What answered: 'mart' (the ETL's serving mart, the normal case in database mode), 'landing' (the same figures computed from the landing tables, because the mart is missing, unreadable or behind the latest load) or 'fixture' (the bundled files).",
+            "enum": [
+              "mart",
+              "landing",
+              "fixture"
+            ],
+            "title": "Served From",
+            "type": "string"
+          },
+          "stale": {
+            "title": "Stale",
+            "type": "boolean"
+          },
+          "status": {
+            "enum": [
+              "healthy",
+              "unavailable"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status",
+          "mode",
+          "reason",
+          "data_through",
+          "last_run",
+          "stale",
+          "datasets",
+          "served_from",
+          "marts"
+        ],
+        "title": "GroceryHealth",
+        "type": "object"
+      },
+      "HTTPValidationError": {
+        "properties": {
+          "detail": {
+            "items": {
+              "$ref": "#/components/schemas/ValidationError"
+            },
+            "title": "Detail",
+            "type": "array"
+          }
+        },
+        "title": "HTTPValidationError",
+        "type": "object"
+      },
+      "HealthOut": {
+        "additionalProperties": false,
+        "properties": {
+          "grocery_pipeline": {
+            "$ref": "#/components/schemas/GroceryHealth"
+          },
+          "macro_pipeline": {
+            "$ref": "#/components/schemas/MacroHealth"
+          },
+          "status": {
+            "enum": [
+              "healthy",
+              "degraded",
+              "unhealthy"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "version": {
+            "title": "Version",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status",
+          "version",
+          "grocery_pipeline",
+          "macro_pipeline"
+        ],
+        "title": "HealthOut",
+        "type": "object"
+      },
+      "HoldoutOut": {
+        "description": "The same scoring repeated on a second simulation seed whose data\nthe thresholds were not fitted on (``thresholds_refit`` is false).\n\nThis tests against fitting to the specific injected instances of the\ntraining seed. The second seed has different anomaly counts, dates,\nstores and departments, but the simulation uses the same anomaly\ntypes, rates and magnitude ranges for every seed, so a high recall\nhere is not evidence of accuracy on other anomaly types or on real\ndata. ``scope.limits`` states this in the ETL's words. The ``contract``\nverdict does not use these figures.",
+        "properties": {
+          "by_anomaly_type": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/AnomalyTypeStatsOut"
+            },
+            "title": "By Anomaly Type",
+            "type": "object"
+          },
+          "false_positive_rate": {
+            "description": "Share of clean holdout store-days flagged, for the scored rules only.",
+            "title": "False Positive Rate",
+            "type": "number"
+          },
+          "false_positives": {
+            "title": "False Positives",
+            "type": "integer"
+          },
+          "flag_rate": {
+            "title": "Flag Rate",
+            "type": "number"
+          },
+          "global": {
+            "$ref": "#/components/schemas/GlobalMetricsOut",
+            "description": "Injected store-days and how many were found on the holdout seed, for the scored rules only."
+          },
+          "negative_universe": {
+            "title": "Negative Universe",
+            "type": "integer"
+          },
+          "scored_rules": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/ScoredRuleOut"
+            },
+            "title": "Scored Rules",
+            "type": "object"
+          },
+          "seed": {
+            "title": "Seed",
+            "type": "integer"
+          },
+          "thresholds_refit": {
+            "title": "Thresholds Refit",
+            "type": "boolean"
+          },
+          "total_flags": {
+            "title": "Total Flags",
+            "type": "integer"
+          },
+          "total_metric_rows": {
+            "title": "Total Metric Rows",
+            "type": "integer"
+          },
+          "unlabelled_outlier_store_days": {
+            "title": "Unlabelled Outlier Store Days",
+            "type": "integer"
+          },
+          "unscored_rules": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/UnscoredRuleOut"
+            },
+            "title": "Unscored Rules",
+            "type": "object"
+          },
+          "window": {
+            "$ref": "#/components/schemas/WindowOut"
+          }
+        },
+        "required": [
+          "seed",
+          "window",
+          "thresholds_refit",
+          "global",
+          "by_anomaly_type",
+          "false_positive_rate",
+          "false_positives",
+          "negative_universe",
+          "flag_rate",
+          "total_flags",
+          "total_metric_rows",
+          "scored_rules",
+          "unscored_rules",
+          "unlabelled_outlier_store_days"
+        ],
+        "title": "HoldoutOut",
+        "type": "object"
+      },
+      "InflationOut": {
+        "properties": {
+          "latest_date": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Latest Date"
+          },
+          "latest_value": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Latest Value"
+          },
+          "observations": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/ObservationOut"
+            },
+            "title": "Observations",
+            "type": "array"
+          },
+          "series_id": {
+            "title": "Series Id",
+            "type": "string"
+          },
+          "series_name": {
+            "title": "Series Name",
+            "type": "string"
+          },
+          "source": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source"
+          }
+        },
+        "required": [
+          "series_id",
+          "series_name",
+          "source",
+          "latest_date",
+          "latest_value"
+        ],
+        "title": "InflationOut",
+        "type": "object"
+      },
+      "KeyIndicator": {
+        "properties": {
+          "latest_date": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Latest Date"
+          },
+          "latest_value": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Latest Value"
+          },
+          "series_id": {
+            "title": "Series Id",
+            "type": "string"
+          },
+          "series_name": {
+            "title": "Series Name",
+            "type": "string"
+          },
+          "source": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source"
+          }
+        },
+        "required": [
+          "series_id",
+          "series_name",
+          "source",
+          "latest_date",
+          "latest_value"
+        ],
+        "title": "KeyIndicator",
+        "type": "object"
+      },
+      "LastRunOut": {
+        "properties": {
+          "finished_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finished At"
+          },
+          "run_id": {
+            "title": "Run Id",
+            "type": "integer"
+          },
+          "started_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Started At"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "run_id",
+          "status",
+          "started_at",
+          "finished_at"
+        ],
+        "title": "LastRunOut",
+        "type": "object"
+      },
+      "MacroHealth": {
+        "additionalProperties": false,
+        "properties": {
+          "last_refresh": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MacroRefresh"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "status": {
+            "enum": [
+              "healthy",
+              "unavailable",
+              "not_configured"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status",
+          "last_refresh"
+        ],
+        "title": "MacroHealth",
+        "type": "object"
+      },
+      "MacroRefresh": {
+        "additionalProperties": false,
+        "properties": {
+          "finished_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finished At"
+          },
+          "run_id": {
+            "title": "Run Id",
+            "type": "integer"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status",
+          "run_id",
+          "finished_at"
+        ],
+        "title": "MacroRefresh",
+        "type": "object"
+      },
+      "MartHealth": {
+        "additionalProperties": false,
+        "properties": {
+          "current": {
+            "description": "The mart covers the latest load, so the summaries it serves are read from it. False while a build is pending or when it cannot be read.",
+            "title": "Current",
+            "type": "boolean"
+          },
+          "data_through": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Last date in the mart; null for dim_store.",
+            "title": "Data Through"
+          },
+          "readable": {
+            "description": "The API's role can read the mart.",
+            "title": "Readable",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "readable",
+          "current",
+          "data_through"
+        ],
+        "title": "MartHealth",
+        "type": "object"
+      },
+      "ObservationOut": {
+        "properties": {
+          "observation_date": {
+            "format": "date",
+            "title": "Observation Date",
+            "type": "string"
+          },
+          "value": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Value"
+          }
+        },
+        "required": [
+          "observation_date",
+          "value"
+        ],
+        "title": "ObservationOut",
+        "type": "object"
+      },
+      "PaginatedAnomaliesOut": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/AnomalyFlagOut"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "limit": {
+            "title": "Limit",
+            "type": "integer"
+          },
+          "offset": {
+            "title": "Offset",
+            "type": "integer"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "total",
+          "limit",
+          "offset",
+          "items"
+        ],
+        "title": "PaginatedAnomaliesOut",
+        "type": "object"
+      },
+      "PaginatedDepartmentMetricsOut": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/DepartmentMetricOut"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "limit": {
+            "title": "Limit",
+            "type": "integer"
+          },
+          "offset": {
+            "title": "Offset",
+            "type": "integer"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "total",
+          "limit",
+          "offset",
+          "items"
+        ],
+        "title": "PaginatedDepartmentMetricsOut",
+        "type": "object"
+      },
+      "PaginatedSeriesOut": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/SeriesOut"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "limit": {
+            "title": "Limit",
+            "type": "integer"
+          },
+          "offset": {
+            "title": "Offset",
+            "type": "integer"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "total",
+          "limit",
+          "offset",
+          "items"
+        ],
+        "title": "PaginatedSeriesOut",
+        "type": "object"
+      },
+      "PaginatedStoreMetricsOut": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/StoreMetricOut"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "limit": {
+            "title": "Limit",
+            "type": "integer"
+          },
+          "offset": {
+            "title": "Offset",
+            "type": "integer"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "total",
+          "limit",
+          "offset",
+          "items"
+        ],
+        "title": "PaginatedStoreMetricsOut",
+        "type": "object"
+      },
+      "ScopeOut": {
+        "additionalProperties": true,
+        "description": "What the report's numbers cover. The global block, by_anomaly_type\nand the false-positive fields cover the scored rules only.\n\nAny further key the ETL adds to scope is passed through unchanged.",
+        "properties": {
+          "global_and_false_positive_rate_cover": {
+            "const": "scored_rules",
+            "title": "Global And False Positive Rate Cover",
+            "type": "string"
+          },
+          "injected_anomaly_types": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Injected Anomaly Types",
+            "type": "array"
+          },
+          "limits": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "What the figures can and cannot be used for, in the ETL's words. null when the report does not state it.",
+            "title": "Limits"
+          },
+          "matching": {
+            "title": "Matching",
+            "type": "string"
+          },
+          "scored_rule_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Scored Rule Ids",
+            "type": "array"
+          },
+          "thresholds_derived_from_this_data": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "True when the band thresholds were derived from the same data the report scores. null when the report does not state it.",
+            "title": "Thresholds Derived From This Data"
+          },
+          "training_seed": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Simulation seed of the data the thresholds were fitted on and the top-level figures are scored on. null when the report does not state it.",
+            "title": "Training Seed"
+          },
+          "unscored_rule_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Unscored Rule Ids",
+            "type": "array"
+          },
+          "window": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/WindowOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Date range of the simulation data the report scores. null when the report does not state it."
+          }
+        },
+        "required": [
+          "matching",
+          "injected_anomaly_types",
+          "scored_rule_ids",
+          "unscored_rule_ids",
+          "global_and_false_positive_rate_cover"
+        ],
+        "title": "ScopeOut",
+        "type": "object"
+      },
+      "ScoredRuleOut": {
+        "description": "One rule that has injected anomalies to be scored against.",
+        "properties": {
+          "false_positives": {
+            "title": "False Positives",
+            "type": "integer"
+          },
+          "flagged_store_days": {
+            "title": "Flagged Store Days",
+            "type": "integer"
+          },
+          "other_injected_store_days": {
+            "title": "Other Injected Store Days",
+            "type": "integer"
+          },
+          "recall": {
+            "title": "Recall",
+            "type": "number"
+          },
+          "target_anomaly_types": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Target Anomaly Types",
+            "type": "array"
+          },
+          "target_store_days": {
+            "title": "Target Store Days",
+            "type": "integer"
+          },
+          "true_positives": {
+            "title": "True Positives",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "target_anomaly_types",
+          "target_store_days",
+          "flagged_store_days",
+          "true_positives",
+          "recall",
+          "false_positives",
+          "other_injected_store_days"
+        ],
+        "title": "ScoredRuleOut",
+        "type": "object"
+      },
+      "SeriesDetailOut": {
+        "properties": {
+          "observations": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/ObservationOut"
+            },
+            "title": "Observations",
+            "type": "array"
+          },
+          "series_id": {
+            "title": "Series Id",
+            "type": "string"
+          },
+          "series_name": {
+            "title": "Series Name",
+            "type": "string"
+          },
+          "source": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source"
+          }
+        },
+        "required": [
+          "series_id",
+          "series_name",
+          "source"
+        ],
+        "title": "SeriesDetailOut",
+        "type": "object"
+      },
+      "SeriesOut": {
+        "properties": {
+          "series_id": {
+            "title": "Series Id",
+            "type": "string"
+          },
+          "series_name": {
+            "title": "Series Name",
+            "type": "string"
+          },
+          "source": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source"
+          }
+        },
+        "required": [
+          "series_id",
+          "series_name",
+          "source"
+        ],
+        "title": "SeriesOut",
+        "type": "object"
+      },
+      "SeverityCount": {
+        "properties": {
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          },
+          "severity_level": {
+            "title": "Severity Level",
+            "type": "string"
+          }
+        },
+        "required": [
+          "severity_level",
+          "count"
+        ],
+        "title": "SeverityCount",
+        "type": "object"
+      },
+      "SeverityCounts": {
+        "properties": {
+          "critical": {
+            "default": 0,
+            "title": "Critical",
+            "type": "integer"
+          },
+          "info": {
+            "default": 0,
+            "title": "Info",
+            "type": "integer"
+          },
+          "warning": {
+            "default": 0,
+            "title": "Warning",
+            "type": "integer"
+          }
+        },
+        "title": "SeverityCounts",
+        "type": "object"
+      },
+      "StoreDepartmentShare": {
+        "properties": {
+          "department_id": {
+            "title": "Department Id",
+            "type": "integer"
+          },
+          "net_sales": {
+            "title": "Net Sales",
+            "type": "number"
+          },
+          "revenue_share": {
+            "title": "Revenue Share",
+            "type": "number"
+          }
+        },
+        "required": [
+          "department_id",
+          "net_sales",
+          "revenue_share"
+        ],
+        "title": "StoreDepartmentShare",
+        "type": "object"
+      },
+      "StoreDetailOut": {
+        "properties": {
+          "anomalies": {
+            "items": {
+              "$ref": "#/components/schemas/AnomalyFlagOut"
+            },
+            "title": "Anomalies",
+            "type": "array"
+          },
+          "current_year": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Current Year"
+          },
+          "current_year_window": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DateWindow"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "deduplication": {
+            "$ref": "#/components/schemas/Deduplication"
+          },
+          "departments": {
+            "items": {
+              "$ref": "#/components/schemas/StoreDepartmentShare"
+            },
+            "title": "Departments",
+            "type": "array"
+          },
+          "exception_count": {
+            "title": "Exception Count",
+            "type": "integer"
+          },
+          "freshness": {
+            "$ref": "#/components/schemas/FreshnessOut"
+          },
+          "prior_year": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Prior Year"
+          },
+          "served_from": {
+            "description": "What answered: 'mart' (the ETL's serving mart, the normal case in database mode), 'landing' (the same figures computed from the landing tables, because the mart is missing, unreadable or behind the latest load) or 'fixture' (the bundled files).",
+            "enum": [
+              "mart",
+              "landing",
+              "fixture"
+            ],
+            "title": "Served From",
+            "type": "string"
+          },
+          "store": {
+            "$ref": "#/components/schemas/StoreDimensionOut"
+          },
+          "totals": {
+            "$ref": "#/components/schemas/StoreTotals"
+          },
+          "yoy_trend": {
+            "items": {
+              "$ref": "#/components/schemas/YoyPoint"
+            },
+            "title": "Yoy Trend",
+            "type": "array"
+          }
+        },
+        "required": [
+          "store",
+          "current_year",
+          "prior_year",
+          "current_year_window",
+          "totals",
+          "exception_count",
+          "yoy_trend",
+          "departments",
+          "deduplication",
+          "anomalies",
+          "served_from",
+          "freshness"
+        ],
+        "title": "StoreDetailOut",
+        "type": "object"
+      },
+      "StoreDimensionOut": {
+        "properties": {
+          "address": {
+            "title": "Address",
+            "type": "string"
+          },
+          "base_daily_revenue": {
+            "title": "Base Daily Revenue",
+            "type": "number"
+          },
+          "city": {
+            "title": "City",
+            "type": "string"
+          },
+          "county_fips": {
+            "title": "County Fips",
+            "type": "string"
+          },
+          "open_date": {
+            "format": "date",
+            "title": "Open Date",
+            "type": "string"
+          },
+          "sqft": {
+            "title": "Sqft",
+            "type": "integer"
+          },
+          "store_id": {
+            "title": "Store Id",
+            "type": "integer"
+          },
+          "store_name": {
+            "title": "Store Name",
+            "type": "string"
+          },
+          "trade_area_profile": {
+            "title": "Trade Area Profile",
+            "type": "string"
+          },
+          "zip": {
+            "title": "Zip",
+            "type": "string"
+          }
+        },
+        "required": [
+          "store_id",
+          "store_name",
+          "address",
+          "city",
+          "zip",
+          "county_fips",
+          "trade_area_profile",
+          "sqft",
+          "open_date",
+          "base_daily_revenue"
+        ],
+        "title": "StoreDimensionOut",
+        "type": "object"
+      },
+      "StoreIndexEntry": {
+        "properties": {
+          "exception_count": {
+            "title": "Exception Count",
+            "type": "integer"
+          },
+          "severity_counts": {
+            "$ref": "#/components/schemas/SeverityCounts"
+          },
+          "store_id": {
+            "title": "Store Id",
+            "type": "integer"
+          },
+          "store_name": {
+            "title": "Store Name",
+            "type": "string"
+          },
+          "total_sales": {
+            "title": "Total Sales",
+            "type": "number"
+          },
+          "total_transactions": {
+            "title": "Total Transactions",
+            "type": "integer"
+          },
+          "trade_area_profile": {
+            "title": "Trade Area Profile",
+            "type": "string"
+          }
+        },
+        "required": [
+          "store_id",
+          "store_name",
+          "trade_area_profile",
+          "total_sales",
+          "total_transactions",
+          "exception_count",
+          "severity_counts"
+        ],
+        "title": "StoreIndexEntry",
+        "type": "object"
+      },
+      "StoreMetricOut": {
+        "properties": {
+          "avg_basket_size": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Avg Basket Size"
+          },
+          "date": {
+            "format": "date",
+            "title": "Date",
+            "type": "string"
+          },
+          "labor_cost_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Labor Cost Pct"
+          },
+          "store_id": {
+            "title": "Store Id",
+            "type": "integer"
+          },
+          "total_sales": {
+            "title": "Total Sales",
+            "type": "number"
+          },
+          "transaction_count": {
+            "title": "Transaction Count",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "date",
+          "store_id",
+          "total_sales",
+          "transaction_count",
+          "avg_basket_size",
+          "labor_cost_pct"
+        ],
+        "title": "StoreMetricOut",
+        "type": "object"
+      },
+      "StorePeriodKpis": {
+        "properties": {
+          "avg_labor_cost_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Avg Labor Cost Pct"
+          },
+          "end": {
+            "format": "date",
+            "title": "End",
+            "type": "string"
+          },
+          "exception_count": {
+            "title": "Exception Count",
+            "type": "integer"
+          },
+          "start": {
+            "format": "date",
+            "title": "Start",
+            "type": "string"
+          },
+          "total_sales": {
+            "title": "Total Sales",
+            "type": "number"
+          },
+          "total_transactions": {
+            "title": "Total Transactions",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "start",
+          "end",
+          "total_sales",
+          "total_transactions",
+          "avg_labor_cost_pct",
+          "exception_count"
+        ],
+        "title": "StorePeriodKpis",
+        "type": "object"
+      },
+      "StorePeriods": {
+        "properties": {
+          "pop": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/StorePeriodKpis"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "recent": {
+            "$ref": "#/components/schemas/StorePeriodKpis"
+          },
+          "yoy": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/StorePeriodKpis"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "recent",
+          "pop",
+          "yoy"
+        ],
+        "title": "StorePeriods",
+        "type": "object"
+      },
+      "StoreRevenueRank": {
+        "properties": {
+          "store_id": {
+            "title": "Store Id",
+            "type": "integer"
+          },
+          "total_sales": {
+            "title": "Total Sales",
+            "type": "number"
+          }
+        },
+        "required": [
+          "store_id",
+          "total_sales"
+        ],
+        "title": "StoreRevenueRank",
+        "type": "object"
+      },
+      "StoreTotals": {
+        "properties": {
+          "avg_labor_cost_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Avg Labor Cost Pct"
+          },
+          "total_sales": {
+            "title": "Total Sales",
+            "type": "number"
+          },
+          "total_transactions": {
+            "title": "Total Transactions",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "total_sales",
+          "total_transactions",
+          "avg_labor_cost_pct"
+        ],
+        "title": "StoreTotals",
+        "type": "object"
+      },
+      "StoresOut": {
+        "properties": {
+          "freshness": {
+            "$ref": "#/components/schemas/FreshnessOut"
+          },
+          "served_from": {
+            "description": "What answered: 'mart' (the ETL's serving mart, the normal case in database mode), 'landing' (the same figures computed from the landing tables, because the mart is missing, unreadable or behind the latest load) or 'fixture' (the bundled files).",
+            "enum": [
+              "mart",
+              "landing",
+              "fixture"
+            ],
+            "title": "Served From",
+            "type": "string"
+          },
+          "stores": {
+            "items": {
+              "$ref": "#/components/schemas/StoreIndexEntry"
+            },
+            "title": "Stores",
+            "type": "array"
+          },
+          "window": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DateWindow"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "window",
+          "stores",
+          "served_from",
+          "freshness"
+        ],
+        "title": "StoresOut",
+        "type": "object"
+      },
+      "SummaryOut": {
+        "properties": {
+          "indicators": {
+            "items": {
+              "$ref": "#/components/schemas/KeyIndicator"
+            },
+            "title": "Indicators",
+            "type": "array"
+          }
+        },
+        "required": [
+          "indicators"
+        ],
+        "title": "SummaryOut",
+        "type": "object"
+      },
+      "TopStore": {
+        "properties": {
+          "store_id": {
+            "title": "Store Id",
+            "type": "integer"
+          },
+          "store_name": {
+            "title": "Store Name",
+            "type": "string"
+          },
+          "total_sales": {
+            "title": "Total Sales",
+            "type": "number"
+          }
+        },
+        "required": [
+          "store_id",
+          "store_name",
+          "total_sales"
+        ],
+        "title": "TopStore",
+        "type": "object"
+      },
+      "TradeAreaSummary": {
+        "properties": {
+          "avg_sales_per_store": {
+            "title": "Avg Sales Per Store",
+            "type": "number"
+          },
+          "exception_count": {
+            "title": "Exception Count",
+            "type": "integer"
+          },
+          "store_count": {
+            "title": "Store Count",
+            "type": "integer"
+          },
+          "total_sales": {
+            "title": "Total Sales",
+            "type": "number"
+          },
+          "trade_area_profile": {
+            "title": "Trade Area Profile",
+            "type": "string"
+          }
+        },
+        "required": [
+          "trade_area_profile",
+          "store_count",
+          "total_sales",
+          "avg_sales_per_store",
+          "exception_count"
+        ],
+        "title": "TradeAreaSummary",
+        "type": "object"
+      },
+      "UnemploymentOut": {
+        "properties": {
+          "latest_date": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Latest Date"
+          },
+          "latest_value": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Latest Value"
+          },
+          "observations": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/ObservationOut"
+            },
+            "title": "Observations",
+            "type": "array"
+          },
+          "series_id": {
+            "title": "Series Id",
+            "type": "string"
+          },
+          "series_name": {
+            "title": "Series Name",
+            "type": "string"
+          },
+          "source": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source"
+          }
+        },
+        "required": [
+          "series_id",
+          "series_name",
+          "source",
+          "latest_date",
+          "latest_value"
+        ],
+        "title": "UnemploymentOut",
+        "type": "object"
+      },
+      "UnscoredRuleOut": {
+        "description": "One rule with no injected anomalies to score against. Its flags\nare unlabelled outliers, counted by the kind of store-day they hit.",
+        "properties": {
+          "flagged_store_days": {
+            "title": "Flagged Store Days",
+            "type": "integer"
+          },
+          "on_clean_store_days": {
+            "title": "On Clean Store Days",
+            "type": "integer"
+          },
+          "on_injected_store_days": {
+            "title": "On Injected Store Days",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "flagged_store_days",
+          "on_clean_store_days",
+          "on_injected_store_days"
+        ],
+        "title": "UnscoredRuleOut",
+        "type": "object"
+      },
+      "ValidationError": {
+        "properties": {
+          "ctx": {
+            "title": "Context",
+            "type": "object"
+          },
+          "input": {
+            "title": "Input"
+          },
+          "loc": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                }
+              ]
+            },
+            "title": "Location",
+            "type": "array"
+          },
+          "msg": {
+            "title": "Message",
+            "type": "string"
+          },
+          "type": {
+            "title": "Error Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "loc",
+          "msg",
+          "type"
+        ],
+        "title": "ValidationError",
+        "type": "object"
+      },
+      "WindowOut": {
+        "description": "An inclusive date range, as ISO ``YYYY-MM-DD`` strings.",
+        "properties": {
+          "end": {
+            "title": "End",
+            "type": "string"
+          },
+          "start": {
+            "title": "Start",
+            "type": "string"
+          }
+        },
+        "required": [
+          "start",
+          "end"
+        ],
+        "title": "WindowOut",
+        "type": "object"
+      },
+      "YoyPoint": {
+        "properties": {
+          "date": {
+            "format": "date",
+            "title": "Date",
+            "type": "string"
+          },
+          "prior_year_total_sales": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Prior Year Total Sales"
+          },
+          "total_sales": {
+            "title": "Total Sales",
+            "type": "number"
+          }
+        },
+        "required": [
+          "date",
+          "total_sales",
+          "prior_year_total_sales"
+        ],
+        "title": "YoyPoint",
+        "type": "object"
+      }
+    }
+  },
+  "info": {
+    "title": "Economic Data API",
+    "version": "1.0.0"
+  },
+  "openapi": "3.1.0",
+  "paths": {
+    "/anomalies": {
+      "get": {
+        "description": "List anomaly flag rows, filterable by date, store, severity,\nand rule, with pagination.",
+        "operationId": "list_anomalies_anomalies_get",
+        "parameters": [
+          {
+            "description": "Filter rows on or after this date (YYYY-MM-DD)",
+            "in": "query",
+            "name": "start_date",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Filter rows on or after this date (YYYY-MM-DD)",
+              "title": "Start Date"
+            }
+          },
+          {
+            "description": "Filter rows on or before this date (YYYY-MM-DD)",
+            "in": "query",
+            "name": "end_date",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Filter rows on or before this date (YYYY-MM-DD)",
+              "title": "End Date"
+            }
+          },
+          {
+            "description": "Filter to a single store",
+            "in": "query",
+            "name": "store_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Filter to a single store",
+              "title": "Store Id"
+            }
+          },
+          {
+            "description": "Filter to a severity level: info, warning, or critical",
+            "in": "query",
+            "name": "severity_level",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "info",
+                    "warning",
+                    "critical"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Filter to a severity level: info, warning, or critical",
+              "title": "Severity Level"
+            }
+          },
+          {
+            "description": "Filter to a detection rule: revenue_band, labor_pct_band, avg_ticket_band, transactions_band, yoy_comp, revenue_zscore_28d, department_coverage, gross_margin_band, or department_reconciliation",
+            "in": "query",
+            "name": "rule_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "revenue_band",
+                    "labor_pct_band",
+                    "avg_ticket_band",
+                    "transactions_band",
+                    "yoy_comp",
+                    "revenue_zscore_28d",
+                    "department_coverage",
+                    "gross_margin_band",
+                    "department_reconciliation"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Filter to a detection rule: revenue_band, labor_pct_band, avg_ticket_band, transactions_band, yoy_comp, revenue_zscore_28d, department_coverage, gross_margin_band, or department_reconciliation",
+              "title": "Rule Id"
+            }
+          },
+          {
+            "description": "Number of rows to return (1-200)",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "description": "Number of rows to return (1-200)",
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Number of rows to skip",
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "description": "Number of rows to skip",
+              "maximum": 100000,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PaginatedAnomaliesOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Anomalies",
+        "tags": [
+          "anomalies"
+        ]
+      }
+    },
+    "/dashboard-summary": {
+      "get": {
+        "description": "Composed KPI overview for the portal dashboard: totals,\ntop-store rankings, exception counts by severity, and a daily\nsales trend across the supplied date range.",
+        "operationId": "get_dashboard_summary_dashboard_summary_get",
+        "parameters": [
+          {
+            "description": "Start of the summary window (YYYY-MM-DD)",
+            "in": "query",
+            "name": "start_date",
+            "required": true,
+            "schema": {
+              "description": "Start of the summary window (YYYY-MM-DD)",
+              "format": "date",
+              "title": "Start Date",
+              "type": "string"
+            }
+          },
+          {
+            "description": "End of the summary window (YYYY-MM-DD)",
+            "in": "query",
+            "name": "end_date",
+            "required": true,
+            "schema": {
+              "description": "End of the summary window (YYYY-MM-DD)",
+              "format": "date",
+              "title": "End Date",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DashboardSummaryOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Dashboard Summary",
+        "tags": [
+          "dashboard"
+        ]
+      }
+    },
+    "/department-metrics": {
+      "get": {
+        "description": "List department-daily metric rows, filterable by date range,\nstore, and department, with pagination.\n\nThe grain is store-day-department: normally one row per (date,\nstore_id, department_id). The simulation injects missing and\nduplicated department rows, which the anomaly flags report.",
+        "operationId": "list_department_metrics_department_metrics_get",
+        "parameters": [
+          {
+            "description": "Filter rows on or after this date (YYYY-MM-DD)",
+            "in": "query",
+            "name": "start_date",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Filter rows on or after this date (YYYY-MM-DD)",
+              "title": "Start Date"
+            }
+          },
+          {
+            "description": "Filter rows on or before this date (YYYY-MM-DD)",
+            "in": "query",
+            "name": "end_date",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Filter rows on or before this date (YYYY-MM-DD)",
+              "title": "End Date"
+            }
+          },
+          {
+            "description": "Filter to a single store",
+            "in": "query",
+            "name": "store_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Filter to a single store",
+              "title": "Store Id"
+            }
+          },
+          {
+            "description": "Filter to a single department",
+            "in": "query",
+            "name": "department_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Filter to a single department",
+              "title": "Department Id"
+            }
+          },
+          {
+            "description": "Number of rows to return (1-200)",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "description": "Number of rows to return (1-200)",
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Number of rows to skip",
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "description": "Number of rows to skip",
+              "maximum": 100000,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PaginatedDepartmentMetricsOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Department Metrics",
+        "tags": [
+          "department-metrics"
+        ]
+      }
+    },
+    "/dim-stores": {
+      "get": {
+        "description": "Return all store dimension rows.\n\nReference data for the stores in the grocery dataset. The full\npayload is returned as a flat array (no pagination, the dataset\nis tiny). Sorted by ``store_id``.\n\nFields:\n- ``store_id``: integer store id\n- ``store_name``: display name\n- ``address``, ``city``: location details\n- ``zip``, ``county_fips``: 5-character zero-padded identifier strings\n- ``trade_area_profile``: one of ``suburban-family``, ``urban-dense``,\n  ``value-market``\n- ``sqft``: store square footage\n- ``open_date``: ISO date\n- ``base_daily_revenue``: simulation engine baseline parameter",
+        "operationId": "list_dim_stores_dim_stores_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/StoreDimensionOut"
+                  },
+                  "title": "Response List Dim Stores Dim Stores Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "List Dim Stores",
+        "tags": [
+          "dim-stores"
+        ]
+      }
+    },
+    "/freshness": {
+      "get": {
+        "description": "Where the grocery data comes from, the latest date it covers, the\nlatest pipeline run, and whether the data is stale.",
+        "operationId": "get_freshness_freshness_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FreshnessOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Get Freshness",
+        "tags": [
+          "summaries"
+        ]
+      }
+    },
+    "/health": {
+      "get": {
+        "description": "Component-level health check.\n\ngrocery_pipeline: the source being served (mode \"database\", or\n\"live\", \"fixture\" or \"mixed\" for the files), why the files are served\nwhen a database is configured (reason), the latest date covered, the\nlatest pipeline run, whether the data is stale, and for each data set\nits source, whether it can be read and the latest date it covers. If\na data set cannot be read, the grocery status is \"unavailable\" and the\nresponse is 503. In database mode, marts lists each dbt mart the\nsummaries read (readable, current: it covers the latest load, and its\nlast date) and served_from says what the summaries come from: \"mart\"\nwhen every mart is current, \"landing\" when at least one summary falls\nback to the landing tables, \"fixture\" for the files (marts is then\nnull). A mart that cannot be read does not change any status.\n\nmacro_pipeline: \"healthy\", \"unavailable\" (database configured but not\nanswering; overall status \"degraded\", still 200) or \"not_configured\"\n(no database settings; overall status unaffected). last_refresh is\nthe latest ops.pipeline_runs row that tried to refresh the macro\ntables (status, run_id, finished_at in UTC), or null when there is\nnone, no database answers, or the run log cannot be read. A failed\nrefresh does not change any status.\n\nThe payload never contains filesystem paths, hosts or credentials.",
+        "operationId": "health_check_health_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HealthOut"
+                }
+              }
+            },
+            "description": "Healthy or degraded."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HealthOut"
+                }
+              }
+            },
+            "description": "A grocery data set cannot be read."
+          }
+        },
+        "summary": "Health Check",
+        "tags": [
+          "health"
+        ]
+      }
+    },
+    "/insights/detection-quality": {
+      "get": {
+        "description": "How well the ETL's detection rules found the anomalies the\nsimulation injected. Recall and false-positive rate cover the three\nscored department rules only; the other rules have no injected\nanomalies to score against and are reported as unlabelled flag\ncounts. ``contract`` is a pass/fail regression floor for the scored\nrules, not overall detection accuracy.",
+        "operationId": "get_detection_quality_insights_detection_quality_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DetectionQualityOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Get Detection Quality",
+        "tags": [
+          "insights"
+        ]
+      }
+    },
+    "/insights/summary": {
+      "get": {
+        "operationId": "get_summary_insights_summary_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SummaryOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Get Summary",
+        "tags": [
+          "insights"
+        ]
+      }
+    },
+    "/metrics": {
+      "get": {
+        "description": "Endpoint that serves Prometheus metrics.",
+        "operationId": "metrics_metrics_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Metrics"
+      }
+    },
+    "/metrics/gdp": {
+      "get": {
+        "description": "GDP-related series from the GDP mart.",
+        "operationId": "get_gdp_metrics_gdp_get",
+        "parameters": [
+          {
+            "description": "Filter observations on or after this date",
+            "in": "query",
+            "name": "start_date",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Filter observations on or after this date",
+              "title": "Start Date"
+            }
+          },
+          {
+            "description": "Filter observations on or before this date",
+            "in": "query",
+            "name": "end_date",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Filter observations on or before this date",
+              "title": "End Date"
+            }
+          },
+          {
+            "description": "Return only the specified series",
+            "in": "query",
+            "name": "series_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Return only the specified series",
+              "title": "Series Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/GdpOut"
+                  },
+                  "title": "Response Get Gdp Metrics Gdp Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Gdp",
+        "tags": [
+          "metrics"
+        ]
+      }
+    },
+    "/metrics/inflation": {
+      "get": {
+        "description": "Inflation-related series from the inflation mart.",
+        "operationId": "get_inflation_metrics_inflation_get",
+        "parameters": [
+          {
+            "description": "Filter observations on or after this date",
+            "in": "query",
+            "name": "start_date",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Filter observations on or after this date",
+              "title": "Start Date"
+            }
+          },
+          {
+            "description": "Filter observations on or before this date",
+            "in": "query",
+            "name": "end_date",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Filter observations on or before this date",
+              "title": "End Date"
+            }
+          },
+          {
+            "description": "Return only the specified series",
+            "in": "query",
+            "name": "series_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Return only the specified series",
+              "title": "Series Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/InflationOut"
+                  },
+                  "title": "Response Get Inflation Metrics Inflation Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Inflation",
+        "tags": [
+          "metrics"
+        ]
+      }
+    },
+    "/metrics/unemployment": {
+      "get": {
+        "description": "Labor-market series (wages, employment) from the labor market mart.",
+        "operationId": "get_unemployment_metrics_unemployment_get",
+        "parameters": [
+          {
+            "description": "Filter observations on or after this date",
+            "in": "query",
+            "name": "start_date",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Filter observations on or after this date",
+              "title": "Start Date"
+            }
+          },
+          {
+            "description": "Filter observations on or before this date",
+            "in": "query",
+            "name": "end_date",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Filter observations on or before this date",
+              "title": "End Date"
+            }
+          },
+          {
+            "description": "Return only the specified series",
+            "in": "query",
+            "name": "series_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Return only the specified series",
+              "title": "Series Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/UnemploymentOut"
+                  },
+                  "title": "Response Get Unemployment Metrics Unemployment Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Unemployment",
+        "tags": [
+          "metrics"
+        ]
+      }
+    },
+    "/series": {
+      "get": {
+        "description": "List all available economic series with pagination.",
+        "operationId": "list_series_series_get",
+        "parameters": [
+          {
+            "description": "Number of series to return (1-200)",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "description": "Number of series to return (1-200)",
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Number of series to skip",
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "description": "Number of series to skip",
+              "maximum": 100000,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PaginatedSeriesOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Series",
+        "tags": [
+          "series"
+        ]
+      }
+    },
+    "/series/{series_id}": {
+      "get": {
+        "description": "Get metadata and observations for a single series, optionally filtered by date range.",
+        "operationId": "get_series_series__series_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "series_id",
+            "required": true,
+            "schema": {
+              "title": "Series Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Filter observations on or after this date",
+            "in": "query",
+            "name": "start_date",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Filter observations on or after this date",
+              "title": "Start Date"
+            }
+          },
+          {
+            "description": "Filter observations on or before this date",
+            "in": "query",
+            "name": "end_date",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Filter observations on or before this date",
+              "title": "End Date"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SeriesDetailOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Series",
+        "tags": [
+          "series"
+        ]
+      }
+    },
+    "/store-metrics": {
+      "get": {
+        "description": "List store-daily metric rows, filterable by date range and\nstore, with pagination.",
+        "operationId": "list_store_metrics_store_metrics_get",
+        "parameters": [
+          {
+            "description": "Filter rows on or after this date (YYYY-MM-DD)",
+            "in": "query",
+            "name": "start_date",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Filter rows on or after this date (YYYY-MM-DD)",
+              "title": "Start Date"
+            }
+          },
+          {
+            "description": "Filter rows on or before this date (YYYY-MM-DD)",
+            "in": "query",
+            "name": "end_date",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Filter rows on or before this date (YYYY-MM-DD)",
+              "title": "End Date"
+            }
+          },
+          {
+            "description": "Filter to a single store",
+            "in": "query",
+            "name": "store_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Filter to a single store",
+              "title": "Store Id"
+            }
+          },
+          {
+            "description": "Number of rows to return (1-200)",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "description": "Number of rows to return (1-200)",
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Number of rows to skip",
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "description": "Number of rows to skip",
+              "maximum": 100000,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PaginatedStoreMetricsOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Store Metrics",
+        "tags": [
+          "store-metrics"
+        ]
+      }
+    },
+    "/summary/dashboard": {
+      "get": {
+        "description": "Everything the dashboard page shows, over the whole loaded window:\ntotals, the daily trend, the top five stores, flag counts, KPIs for\nthe recent, prior and year-earlier periods, and trade-area totals.",
+        "operationId": "get_dashboard_summary_dashboard_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DashboardOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Get Dashboard",
+        "tags": [
+          "summaries"
+        ]
+      }
+    },
+    "/summary/departments": {
+      "get": {
+        "description": "One entry per department over the whole loaded window, after\ndropping exact duplicate rows. Gross margin is weighted by net sales.",
+        "operationId": "get_departments_summary_departments_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DepartmentsOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Get Departments",
+        "tags": [
+          "summaries"
+        ]
+      }
+    },
+    "/summary/departments/{department_id}": {
+      "get": {
+        "description": "One department: totals, KPIs for the recent, prior and year-earlier\nperiods, sales by store and the daily trend, after dropping exact\nduplicate rows. 404 when the department has no rows.",
+        "operationId": "get_department_summary_departments__department_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "department_id",
+            "required": true,
+            "schema": {
+              "minimum": 1,
+              "title": "Department Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DepartmentDetailOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Department",
+        "tags": [
+          "summaries"
+        ]
+      }
+    },
+    "/summary/exceptions": {
+      "get": {
+        "description": "Flags in the range, newest first, with store names, counts by\nseverity and the rule and store values for filter controls. Returns\n``limit`` flags (default and maximum 1000) after skipping ``offset``.\n``total`` and the counts cover every flag in the range; ``truncated``\nis true when flags remain after this page.",
+        "operationId": "get_exceptions_summary_exceptions_get",
+        "parameters": [
+          {
+            "description": "Flags on or after this date (YYYY-MM-DD)",
+            "in": "query",
+            "name": "start_date",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Flags on or after this date (YYYY-MM-DD)",
+              "title": "Start Date"
+            }
+          },
+          {
+            "description": "Flags on or before this date (YYYY-MM-DD)",
+            "in": "query",
+            "name": "end_date",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Flags on or before this date (YYYY-MM-DD)",
+              "title": "End Date"
+            }
+          },
+          {
+            "description": "Number of flags to return (1-1000)",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 1000,
+              "description": "Number of flags to return (1-1000)",
+              "maximum": 1000,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Number of flags to skip, newest first",
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "description": "Number of flags to skip, newest first",
+              "maximum": 100000,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExceptionsOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Exceptions",
+        "tags": [
+          "summaries"
+        ]
+      }
+    },
+    "/summary/stores": {
+      "get": {
+        "description": "One entry per store: sales, transactions and flag counts over the\nwhole loaded window.",
+        "operationId": "get_stores_summary_stores_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StoresOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Get Stores",
+        "tags": [
+          "summaries"
+        ]
+      }
+    },
+    "/summary/stores/{store_id}": {
+      "get": {
+        "description": "One store's latest calendar year: totals, the daily trend against\nthe year before, the department mix (exact duplicate rows dropped)\nand every flag for the store. 404 when the store is unknown.",
+        "operationId": "get_store_summary_stores__store_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "store_id",
+            "required": true,
+            "schema": {
+              "minimum": 1,
+              "title": "Store Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StoreDetailOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Store",
+        "tags": [
+          "summaries"
+        ]
+      }
+    }
+  }
+}
