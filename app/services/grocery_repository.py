@@ -28,18 +28,15 @@ from datetime import date
 from typing import Any, Protocol, cast
 
 import pandas as pd
-import structlog
-from sqlalchemy import Numeric, Table, func, select, text
+from sqlalchemy import Numeric, Table, func, select
 from sqlalchemy import cast as sql_cast
 from sqlalchemy.engine import Engine
-from sqlalchemy.exc import ProgrammingError
 from sqlalchemy.sql.elements import ColumnElement
 from sqlalchemy.sql.selectable import Subquery
 
 from app.models.grocery import (
     anomaly_flags,
     department_daily_metrics,
-    department_summary,
     dim_stores,
     store_daily_metrics,
 )
@@ -84,8 +81,6 @@ OVERVIEW_COLUMNS = (
 )
 
 Record = dict[str, Any]
-
-logger = structlog.get_logger(__name__)
 
 
 @dataclass(frozen=True)
@@ -500,65 +495,9 @@ class DatabaseRepository:
             return int(conn.execute(select(all_rows - distinct_rows)).scalar_one())
 
     def department_overview(self) -> tuple[pd.DataFrame, int]:
-        """From marts.department_summary when it exists and covers the
-        landing tables' latest date; otherwise computed from the landing
-        tables. The mart is an optimisation: dbt may not have run yet,
-        or may have failed after a load."""
-        mart = self._current_department_mart()
-        if mart is not None:
-            return mart
         totals = self.department_totals(["department_id"], RowFilter())
         pairs = self.department_totals(["department_id", "store_id"], RowFilter())
         return _overview(totals, pairs), self.department_duplicate_rows(RowFilter())
-
-    def _current_department_mart(self) -> tuple[pd.DataFrame, int] | None:
-        """The mart's figures, or None to compute them from the landing
-        tables. A mart the role cannot read (dbt rebuilt it without
-        default privileges) or one dropped between the check and the read
-        raises ProgrammingError; that affects this aggregate only, so it
-        is answered from the landing tables instead of failing the
-        request or switching the service to the files."""
-        try:
-            return self._read_department_mart()
-        except ProgrammingError as exc:
-            logger.warning(
-                "department_mart_unreadable",
-                error_type=type(exc.orig).__name__,
-                pgcode=getattr(exc.orig, "pgcode", None),
-            )
-            return None
-
-    def _read_department_mart(self) -> tuple[pd.DataFrame, int] | None:
-        m = department_summary
-        whole = m.c.period_grain == "window"
-        with self.engine.connect() as conn:
-            exists = conn.execute(
-                text("SELECT to_regclass('marts.department_summary') IS NOT NULL")
-            ).scalar_one()
-            if not exists:
-                return None
-            mart_end = conn.execute(select(func.max(m.c.period_end)).where(whole)).scalar_one()
-            landing_end = conn.execute(
-                select(func.max(department_daily_metrics.c.date))
-            ).scalar_one()
-            if mart_end is None or mart_end != landing_end:
-                logger.info("department_mart_not_current")
-                return None
-            rows = conn.execute(
-                select(
-                    m.c.department_id,
-                    m.c.net_sales,
-                    m.c.transactions,
-                    m.c.units_sold,
-                    m.c.gross_margin_dollars,
-                    m.c.store_count,
-                    m.c.exact_duplicate_rows_dropped,
-                )
-                .where(whole)
-                .order_by(m.c.department_id)
-            ).all()
-        frame = _frame([r[:6] for r in rows], OVERVIEW_COLUMNS)
-        return frame, int(sum(r[6] or 0 for r in rows))
 
     def window(self, dataset: str) -> tuple[date | None, date | None]:
         tables = {
