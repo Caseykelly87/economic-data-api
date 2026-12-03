@@ -1,5 +1,9 @@
-Copied verbatim from sections 1 and 2 of economic-data-etl's database schema document.
-Replace it when the ETL publishes a change; tests/test_grocery_read_models.py parses it.
+The grocery database as economic-data-etl defines it. Section 1 is copied from the ETL's
+`docs/database.md`; section 2 lists the marts this API reads, with the columns and types of
+their enforced dbt contracts (`warehouse/models/marts/_summaries.yml` and `_marts.yml`).
+Replace it when the ETL publishes a change. tests/test_grocery_read_models.py holds the API's
+read models to it, and `python scripts/check_etl_contract.py <etl checkout>` holds section 2 to
+the ETL's contracts.
 
 ## 1. Tables created by `alembic upgrade head`
 
@@ -19,7 +23,7 @@ Revision `0002` (grocery and ops):
 |---|---|---|
 | `ops.pipeline_runs` | `run_id bigserial`, `started_at timestamptz not null`, `finished_at timestamptz`, `status text not null` (`running`, `succeeded`, `failed`; CHECK), `business_date_from date`, `business_date_to date`, `rows_store integer`, `rows_department integer`, `rows_flags integer`, `macro_status text` (`succeeded`, `failed`, `skipped`, or null; CHECK), `detail text` | PK `run_id` |
 | `grocery.store_daily_metrics` | `date date not null`, `store_id integer not null`, `total_sales double precision not null`, `transaction_count integer not null`, `avg_basket_size double precision`, `labor_cost_pct double precision`, `load_id bigint not null`, `line_no integer not null` | no PK; index `(date)`, `(store_id, date)`; `load_id` FK to `ops.pipeline_runs` |
-| `grocery.department_daily_metrics` | `date date not null`, `store_id integer not null`, `department_id integer not null`, `net_sales double precision not null`, `transactions integer not null`, `units_sold integer not null`, `gross_margin_pct double precision not null`, `load_id bigint not null`, `line_no integer not null` | same |
+| `grocery.department_daily_metrics` | `date date not null`, `store_id integer not null`, `department_id integer not null`, `net_sales double precision not null`, `transactions integer not null`, `units_sold integer not null`, `gross_margin_pct double precision not null`, `load_id bigint not null`, `line_no integer not null` | same, plus index `(department_id, date)` (revision `0003`) |
 | `grocery.anomaly_flags` | `date date not null`, `store_id integer not null`, `rule_id text not null`, `actual_value double precision not null`, `expected_low double precision not null`, `expected_high double precision not null`, `distance_from_band double precision not null`, `severity_score double precision not null`, `severity_level text not null`, `load_id bigint not null`, `line_no integer not null` | same |
 | `grocery.dim_stores` | `store_id integer`, `store_name text`, `address text`, `city text`, `zip text` (5 chars, zero padded, CHECK), `county_fips text` (5 chars, CHECK), `trade_area_profile text`, `sqft integer`, `open_date date`, `base_daily_revenue double precision` | PK `store_id`; upserted on every load |
 | `grocery.promotions` | `department_id integer not null`, `start_date date not null`, `end_date date not null` (inclusive, CHECK end >= start), `load_id bigint not null` | FK `load_id`; extra landing table: the input `gross_margin_band` needs (chain-wide schedule from the sim's `promotions/promotions.csv`); replaced whole on each sim-tree load |
@@ -32,39 +36,132 @@ Semantics:
 - `ops.pipeline_runs` lifecycle: a command holds a session advisory lock for its whole run, so at most one row is `running` with a live owner. Any exit (error, Ctrl-C, cancelled job) closes the row as `failed` with the dates already committed; a row left `running` by a killed process is closed by the next command as `failed`, `detail = 'abandoned'`. A second command while one runs exits 1 (log event `run_in_progress`) and writes no row. `detail` holds no driver text for database errors (class and SQLSTATE only) and is capped at 500 characters.
 - NaN in the parquet (`avg_basket_size` on a zero-transaction day, `labor_cost_pct` on a zero-sales day) is stored as NULL.
 
-## 2. Objects built by dbt (`warehouse/`, Postgres target)
 
-Schemas: `grocery_staging` (views, plus the seed `detection_rule_groups`) and `marts` (tables). Sources are the `grocery.*` landing tables. Staging drops `load_id`/`line_no`; `grocery_staging.stg_department_daily_metrics` keeps one copy of each exact duplicate department row (identical in all seven landed values) with `source_row_count`.
+## 2. Marts this API reads (built by dbt in `warehouse/`, schema `marts`)
 
-`marts.department_summary`: one row per `(period_grain, period_month, department_id)`.
+dbt builds these after every load (`python run_dbt.py build`); each has an enforced contract, so the columns, their order and their types below are what the build creates. Figures in the serving marts are final: money rounded to cents and ratios to 6 decimals, from exact decimals, half away from zero; department figures after dropping exact duplicate rows. The API maps columns to response fields and does no arithmetic on them. A mart may be missing (before the first build after a release adds it) or unreadable (no grant); the API then answers from the landing tables.
+
+`marts.dashboard_summary`: serves `GET /summary/dashboard`; rows told apart by `section` (`window`, `period`, `day`, `store`, `trade_area`); rebuilt in full on every build.
 
 | Column | Type | Meaning |
 |---|---|---|
-| `period_grain` | text | `window` (whole loaded department window, one row per department) or `month` (calendar month) |
-| `period_month` | date | first day of the calendar month; null on `window` rows |
-| `period_start`, `period_end` | date | first and last date this department has a row in the period |
-| `department_id` | integer | |
-| `net_sales` | double precision | sum over rows after dropping exact duplicates |
-| `transactions`, `units_sold` | bigint | same rows |
-| `store_count` | integer | distinct stores with a row |
-| `days_with_sales` | integer | distinct dates with a row (for `avg_daily_sales = net_sales / days_with_sales`) |
-| `gross_margin_dollars` | double precision | `sum(net_sales * gross_margin_pct)` |
-| `gross_margin_pct` | double precision | sales-weighted: `gross_margin_dollars / net_sales` (null when net_sales is 0) |
-| `revenue_share` | double precision | `net_sales / sum(net_sales of all departments in the same period)` |
-| `exact_duplicate_rows_dropped` | integer | rows removed for this department and period |
+| `section` | text | window, period, day, store or trade_area. |
+| `period` | text | recent, pop or yoy on period rows; null elsewhere. |
+| `period_start` | date | First date of the window or period. |
+| `period_end` | date | Last date of the window or period. |
+| `date` | date | The day, on day rows. |
+| `store_id` | integer | Store key, on store rows. |
+| `store_name` | text | Store name, "Store <id>" when the store is missing from the dimension. |
+| `trade_area_profile` | text | Profile, on trade_area rows. |
+| `sort_order` | integer | Rank by sales on store rows; display order on trade_area rows. |
+| `store_count` | integer | Dimension stores in the trade area. |
+| `total_sales` | double precision | Net sales, dollars, rounded to cents. |
+| `total_transactions` | bigint | Transactions (window, period and day rows). |
+| `avg_labor_cost_pct` | double precision | Mean of the store-day labor rates (not sales-weighted), 6 decimals; null when every value is missing. |
+| `avg_sales_per_store` | double precision | Trade area sales over its dimension store count, rounded to cents. |
+| `exception_count` | integer | Flags in the window or period, or of the trade area's stores within the window. |
+| `info_count` | integer | Window flags at info severity (window row). |
+| `warning_count` | integer | Window flags at warning severity (window row). |
+| `critical_count` | integer | Window flags at critical severity (window row). |
 
-`marts.store_daily_sales`: one row per store-day.
+`marts.store_summary`: serves `GET /summary/stores` (the `store` rows) and `GET /summary/stores/{store_id}` (every row of the store); rows told apart by `section` (`store`, `day`, `department`, `flag`); rebuilt in full on every build.
 
-| Column | Type |
-|---|---|
-| `date` | date |
-| `store_id` | integer |
-| `store_name`, `trade_area_profile` | text |
-| `total_sales` | double precision |
-| `transaction_count` | integer |
-| `avg_basket_size`, `labor_cost_pct` | double precision (nullable) |
-| `flag_count`, `info_count`, `warning_count`, `critical_count` | integer (0 when no flags) |
+| Column | Type | Meaning |
+|---|---|---|
+| `section` | text | store, day, department or flag. |
+| `store_id` | integer | Store key, on every row. |
+| `store_name` | text | Display name (store rows). |
+| `address` | text | Street address (store rows). |
+| `city` | text | City (store rows). |
+| `zip` | text | Five-digit ZIP code (store rows). |
+| `county_fips` | text | Five-digit county FIPS code (store rows). |
+| `trade_area_profile` | text | Trade area profile (store rows). |
+| `sqft` | integer | Sales floor area (store rows). |
+| `open_date` | date | Opening date (store rows). |
+| `base_daily_revenue` | double precision | The sim's baseline daily sales (store rows). |
+| `window_start` | date | First date of the store data, all stores (store rows); null with no store data. |
+| `window_end` | date | Last date of the store data, all stores (store rows). |
+| `total_sales` | double precision | Whole-window sales, 0 when the store has none (store rows); the day's sales (day rows). Cents. |
+| `total_transactions` | bigint | Whole-window transactions, 0 when none (store rows). |
+| `exception_count` | integer | The store's flags over all dates (store rows). |
+| `info_count` | integer | Of those, info (store rows). |
+| `warning_count` | integer | Of those, warning (store rows). |
+| `critical_count` | integer | Of those, critical (store rows). |
+| `current_year` | integer | Calendar year of the store's last date; null when the store has no rows. |
+| `prior_year` | integer | current_year - 1. |
+| `year_start` | date | First date of the store's current-year rows. |
+| `year_end` | date | Last date of the store's current-year rows. |
+| `year_total_sales` | double precision | Current-year sales, cents; 0 with no rows. |
+| `year_total_transactions` | bigint | Current-year transactions; 0 with no rows. |
+| `year_avg_labor_cost_pct` | double precision | Mean of the current year's labor rates, 6 decimals; null when none. |
+| `year_duplicate_rows_dropped` | integer | Exact duplicate department rows dropped in the store's current year. |
+| `date` | date | The day (day rows) or the flag date (flag rows). |
+| `prior_year_total_sales` | double precision | Sales on the same calendar day a year earlier (day rows); null on 29 February or when that day has no row. |
+| `department_id` | integer | Department key (department rows). |
+| `net_sales` | double precision | The department's current-year net sales, cents (department rows). |
+| `revenue_share` | double precision | Department sales over the store's current-year department sales, 6 decimals; 0 when that total is 0. |
+| `rule_id` | text | Rule (flag rows). |
+| `actual_value` | double precision | As landed (flag rows). |
+| `expected_low` | double precision | As landed (flag rows). |
+| `expected_high` | double precision | As landed (flag rows). |
+| `distance_from_band` | double precision | As landed (flag rows). |
+| `severity_score` | double precision | As landed (flag rows). |
+| `severity_level` | text | As landed (flag rows). |
 
-Values are unrounded doubles; the API rounds (money 2 dp, ratios 6 dp) as its contract says. In `department_summary` net sales are summed as `numeric(14,2)` cents and then cast to double, so they are exact to the cent; other sums in SQL can differ from pandas in the last bits, so compare after rounding. On the frozen window (checked): department 1 window row net_sales 51,214,572.31, gross_margin_pct 0.453733 (rounded), transactions 1,502,545, units 4,807,680, store_count 8; window rows sum to 456,705,055.34 with 29 exact duplicate rows dropped; 240 month rows; `store_daily_sales` 5,848 rows and 476 flags. The marts exist only after `dbt build`; the API must keep its SQL fallback over the landing tables.
+`marts.department_summary`: serves `GET /summary/departments` (the `window` rows) and `GET /summary/departments/{department_id}` (every row of the department); rows told apart by `period_grain` (`window`, `period`, `store`, `day`); rebuilt in full on every build.
 
-Also in `marts`: `dim_store`, `dim_fiscal_date`, `fct_store_daily_sales`, `fct_department_margin_by_fiscal_period`, `fct_anomaly_summary`. The DuckDB target over the canonical files is retired (models were not portable with differences confined to the sources); `dbt build` needs a migrated and loaded Postgres.
+| Column | Type | Meaning |
+|---|---|---|
+| `period_grain` | text | window, period, store or day. |
+| `period` | text | recent, pop or yoy on period rows; null elsewhere. |
+| `period_start` | date | First date the department has a row (window rows), or the period's first day (period rows). |
+| `period_end` | date | Last date the department has a row (window rows), or the period's last day (period rows). |
+| `department_id` | integer | Department key, on every row. |
+| `date` | date | The day (day rows). |
+| `store_id` | integer | Store key (store rows). |
+| `store_name` | text | Store name, "Store <id>" when missing from the dimension (store rows). |
+| `trade_area_profile` | text | The store's profile, "unknown" when missing from the dimension (store rows). |
+| `sort_order` | integer | Rank of the store within the department by sales (store rows). |
+| `net_sales` | double precision | Net sales, cents; 0 for a period with no rows. |
+| `transactions` | bigint | Transactions that included the department (window, period and store rows). |
+| `units_sold` | bigint | Units sold (window rows). |
+| `store_count` | integer | Stores with at least one row for the department (window rows). |
+| `days_with_sales` | integer | Distinct dates with a row (window rows). |
+| `gross_margin_dollars` | double precision | Sum of net_sales * gross_margin_pct, unrounded (window rows). |
+| `gross_margin_pct` | double precision | gross_margin_dollars over net_sales, 6 decimals; null when net_sales is 0 (window rows). |
+| `avg_daily_sales` | double precision | Net sales over dates with a row, cents; 0 for a period with no rows (window and period rows). |
+| `revenue_share` | double precision | The department's sales over all departments' sales in the window or period, 6 decimals; 0 when that total is 0. |
+| `exact_duplicate_rows_dropped` | integer | Landing rows dropped as exact duplicates for the department (window rows). |
+| `data_start` | date | First date of any department row (window rows). |
+| `data_end` | date | Last date of any department row (window rows). |
+| `total_stores` | integer | Stores in the store dimension (window rows). |
+
+`marts.exception_list`: serves `GET /summary/exceptions`; one row per flag, primary key `(date, store_id, rule_id)`; incremental by date.
+
+| Column | Type | Meaning |
+|---|---|---|
+| `date` | date | The flagged store-day's date. |
+| `store_id` | integer | Store key. Not tied to dim_store, so a flag for a store missing from the dimension is still served (with no name). |
+| `rule_id` | text | The rule that fired. |
+| `actual_value` | double precision | The observed value, in the rule's unit. |
+| `expected_low` | double precision | Lower edge of the expected range. |
+| `expected_high` | double precision | Upper edge of the expected range. |
+| `distance_from_band` | double precision | How far the value sits outside the range. |
+| `severity_score` | double precision | Distance in band half-widths, or abs(z). |
+| `severity_level` | text | info, warning or critical. |
+| `load_id` | bigint | The pipeline run that wrote the landed flag. |
+
+`marts.dim_store`: store names for `GET /summary/exceptions`; one row per store.
+
+| Column | Type | Meaning |
+|---|---|---|
+| `store_id` | integer | Store key. |
+| `store_name` | text | Display name. |
+| `address` | text | Street address. |
+| `city` | text | City. |
+| `zip_code` | text | Five-digit ZIP code, as text. |
+| `county_fips` | text | Five-digit county FIPS code, as text. |
+| `trade_area_profile` | text | suburban-family, urban-dense or value-market. |
+| `square_feet` | integer | Sales floor area. |
+| `open_date` | date | Date the store opened. |
+| `base_daily_revenue` | numeric(14, 2) | The sim's baseline daily net sales for the store, dollars. |
