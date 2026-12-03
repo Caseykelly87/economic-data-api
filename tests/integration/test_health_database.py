@@ -111,7 +111,11 @@ MARTS = ["dashboard_summary", "store_summary", "department_summary", "exception_
 
 
 def test_health_lists_each_mart_and_what_the_summaries_are_served_from(client, use_database):
-    grocery = client.get("/health").json()["grocery_pipeline"]
+    from app.schemas.health import HealthOut
+
+    body = client.get("/health").json()
+    HealthOut.model_validate(body)
+    grocery = body["grocery_pipeline"]
     assert grocery["served_from"] == "mart"
     marts = grocery["marts"]
     assert list(marts) == MARTS
@@ -128,6 +132,9 @@ def test_health_names_a_missing_mart_and_the_landing_fallback(client, use_databa
     finally:
         with use_database.begin() as conn:
             conn.execute(text("ALTER TABLE marts.exception_list_x RENAME TO exception_list"))
+    from app.schemas.health import HealthOut
+
+    HealthOut.model_validate(resp.json())
     grocery = resp.json()["grocery_pipeline"]
     assert resp.status_code == 200
     assert grocery["status"] == "healthy"

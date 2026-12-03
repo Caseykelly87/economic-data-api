@@ -32,6 +32,7 @@ from app.core.config import GROCERY_FILES, Settings, settings
 from app.core.errors import ServiceUnavailableError
 from app.core.logging_config import configure_logging
 from app.db.session import get_optional_db
+from app.schemas.health import HealthOut
 from app.services.health import grocery_health, macro_last_refresh
 
 # Configure logging before the app object is used by anything else.
@@ -207,7 +208,15 @@ log_grocery_data_source(settings)
 # Routes
 # ---------------------------------------------------------------------------
 
-@app.get("/health", tags=["health"])
+@app.get(
+    "/health",
+    tags=["health"],
+    response_model=None,
+    responses={
+        200: {"model": HealthOut, "description": "Healthy or degraded."},
+        503: {"model": HealthOut, "description": "A grocery data set cannot be read."},
+    },
+)
 def health_check(db: Session | None = Depends(get_optional_db)):
     """
     Component-level health check.

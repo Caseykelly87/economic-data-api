@@ -59,6 +59,9 @@ def test_health_returns_503_when_grocery_files_missing(client, tmp_path):
     assert resp.status_code == 503
     assert resp.json()["status"] == "unhealthy"
     assert resp.json()["macro_pipeline"]["status"] == "healthy"
+    from app.schemas.health import HealthOut
+
+    HealthOut.model_validate(resp.json())
 
 
 @pytest.mark.parametrize("name", sorted(GROCERY_FILES))
@@ -291,3 +294,9 @@ def test_health_writes_run_times_with_z_like_freshness(client, monkeypatch):
 def test_health_in_file_mode_has_no_marts(client):
     grocery = client.get("/health").json()["grocery_pipeline"]
     assert (grocery["served_from"], grocery["marts"]) == ("fixture", None)
+
+
+def test_health_matches_its_documented_model(client):
+    from app.schemas.health import HealthOut
+
+    HealthOut.model_validate(client.get("/health").json())
