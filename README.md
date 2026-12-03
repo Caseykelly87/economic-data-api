@@ -106,7 +106,7 @@ So a deployment that sets only some of the paths serves those files live and the
 
 Files are cached in memory, keyed on path, modification time and size. When the ETL rewrites a live file at the same path, the next request reads the new contents; no restart is needed.
 
-Summary responses are cached in memory per process, keyed on the latest `ops.pipeline_runs` row (id, status, finish time) in database mode and on the files' identity in file mode. A new or finished run is visible on the next request. The cache holds at most 32 entries; row endpoints and date-filtered `/summary/exceptions` requests are not cached.
+Summary responses are cached in memory per process, keyed on the latest `ops.pipeline_runs` row (id, status, finish time) in database mode and on the files' identity in file mode. A new or finished run is visible on the next request. The cache holds at most 32 entries; row endpoints and `/summary/exceptions` requests with any parameter are not cached.
 
 ---
 
@@ -123,7 +123,7 @@ All endpoints are `GET`. Paginated endpoints take `limit` (1 to 200, default 50)
 | `/summary/stores/{store_id}` | same + department metrics | none | Latest calendar year against the year before, department mix, every flag for the store; 404 if unknown |
 | `/summary/departments` | department metrics (or the dbt mart) | none | One entry per department: sales, units, transactions, stores, weighted margin, share |
 | `/summary/departments/{department_id}` | department metrics + stores | none | Totals, period KPIs, sales by store, daily trend; 404 if the department has no rows |
-| `/summary/exceptions` | flags + stores | `start_date`, `end_date` | Newest first with store names, counts and filter values; at most 1000 rows, `truncated` when there are more |
+| `/summary/exceptions` | flags + stores | `start_date`, `end_date`, `limit` (1 to 1000, default 1000), `offset` (0 to 100000, default 0) | Newest first with store names, counts and filter values over the whole range; one page of flags, `truncated` when more remain after it |
 | `/store-metrics` | `store_daily_metrics` | `start_date`, `end_date`, `store_id` | Paginated, sorted by `date`, `store_id` |
 | `/department-metrics` | `department_daily_metrics` | `start_date`, `end_date`, `store_id`, `department_id` | Paginated, sorted by `date`, `store_id`, `department_id` |
 | `/anomalies` | `anomaly_flags` | `start_date`, `end_date`, `store_id`, `severity_level`, `rule_id` | Paginated, sorted by `date`, `store_id`, `rule_id` |
@@ -179,7 +179,10 @@ Every response, including 500s, carries an `X-Request-ID` header, and the CORS h
       "detection_quality": {"source": "fixture", "readable": true, "data_through": null}
     }
   },
-  "macro_pipeline": {"status": "healthy"}
+  "macro_pipeline": {
+    "status": "healthy",
+    "last_refresh": {"status": "failed", "run_id": 41, "finished_at": "2026-12-01T11:06:02Z"}
+  }
 }
 ```
 
@@ -190,6 +193,7 @@ Every response, including 500s, carries an `X-Request-ID` header, and the CORS h
 - `datasets.*.readable` is a real read: a query in database mode; in file mode the parquet footer or the JSON document is parsed. A missing or truncated file is `false`.
 - `grocery_pipeline.status` is `healthy` when every data set is readable, `unavailable` otherwise.
 - `macro_pipeline.status` is `healthy` (a `SELECT 1` succeeded), `unavailable` (database configured but the query failed; `reason` is `database unreachable`) or `not_configured`.
+- `macro_pipeline.last_refresh` is the latest `ops.pipeline_runs` row whose `macro_status` is set and not `skipped`: `{status, run_id, finished_at}`, with `status` the run's `macro_status` (`succeeded` or `failed`) and `finished_at` in UTC. It is `null` when there is no such run, no database answers, or the run log cannot be read. It is information only: a failed refresh changes no status.
 - Top-level `status`: `unhealthy` with HTTP 503 when the grocery pipeline is unavailable; otherwise `degraded` when the macro pipeline is `unavailable`; otherwise `healthy`. A database that is not configured does not degrade the status.
 - The payload contains no filesystem paths, hosts or credentials, and no log line does either: database and file errors are logged by exception type only.
 
@@ -225,7 +229,7 @@ The counters live in the default `prometheus_client` registry, which is per proc
 
 This is a read-only demo service over synthetic data. There is no authentication and no rate limiting; `CORS_ORIGINS` defaults to `*` (the deploy workflow sets the portal's origin); `/metrics` and `/docs` are public. The abuse controls are the page cap (200 rows), the offset cap (100000) and the request-id validation. The macro side uses SQLAlchemy bound parameters throughout. A deployment exposed to the internet should restrict `CORS_ORIGINS` and keep `/metrics` behind a proxy or private network.
 
-Known ceilings: `/series/{series_id}` and `/metrics/*` return the full history in one response, and `/series/{series_id}` filters dates in Python because `raw.fact_economic_observations.date` is stored as text upstream. Clients that need a whole grocery dataset have to page through it 200 rows at a time; the summary endpoints exist so that the portal does not. `/summary/exceptions` returns at most 1000 rows. The test suite uses Starlette's TestClient over `httpx2`, the client Starlette 1.10 recommends.
+Known ceilings: `/series/{series_id}` and `/metrics/*` return the full history in one response, and `/series/{series_id}` filters dates in Python because `raw.fact_economic_observations.date` is stored as text upstream. Clients that need a whole grocery dataset have to page through it 200 rows at a time; the summary endpoints exist so that the portal does not. `/summary/exceptions` returns at most 1000 flags per request; `limit` and `offset` page through the rest. The test suite uses Starlette's TestClient over `httpx2`, the client Starlette 1.10 recommends.
 
 ---
 

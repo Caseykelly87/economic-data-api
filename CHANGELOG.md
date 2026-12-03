@@ -33,6 +33,12 @@ All notable changes to this project are recorded here. The format follows
 - `DB_POOL_TIMEOUT`. A busy database (no free pooled connection in time, or a statement
   cancelled by `statement_timeout`) answers 503 with `Retry-After: 5` and leaves database mode on;
   only a failed connection switches to the bundled files.
+- `limit` (1 to 1000, default 1000) and `offset` (0 to 100000, default 0) on
+  `/summary/exceptions`. `total` and the counts still cover every flag in the range, and
+  `truncated` is true while flags remain after the page. A call without parameters returns
+  the same payload as before.
+- `macro_pipeline.last_refresh` on `/health`: status, run id and finish time of the latest
+  pipeline run whose `macro_status` is set and not `skipped`, or `null`. It changes no status.
 
 ### Changed
 - `/health` reports per data set `source`, `readable` and `data_through`, plus `reason`,
@@ -55,6 +61,11 @@ All notable changes to this project are recorded here. The format follows
 - The one-time invalid `DATABASE_URL` warning flag is checked and set under the module lock.
 - CI no longer skips the suite for every `*.md` file: the root prose files and `docs/` are listed by name, so a change to `tests/contracts/etl_database_schema.md` runs the tests that read it.
 - The dashboard store-cap test runs the real service instead of a list sliced in the test.
+- The grocery data state (latest date and latest pipeline run) is read in one SQL statement
+  per request instead of three; a database with a missing table still takes the separate
+  checks.
+- Route tests that only returned a mocked response and checked that it came back are removed;
+  the routes are covered by the service, contract and parity tests.
 
 ## [1.1.0] - 2026-11-29
 

@@ -114,7 +114,8 @@ Fixture mode, no database configured:
   },
   "macro_pipeline": {
     "status": "not_configured",
-    "reason": "Macro database is not configured: set DATABASE_URL, or DB_HOST, DB_NAME, DB_USER."
+    "reason": "Macro database is not configured: set DATABASE_URL, or DB_HOST, DB_NAME, DB_USER.",
+    "last_refresh": null
   }
 }
 ```
@@ -133,6 +134,7 @@ Fixture mode, no database configured:
 | `grocery_pipeline.datasets.<name>.readable` | `true` if the data set can be read |
 | `grocery_pipeline.datasets.<name>.data_through` | latest date for the three daily data sets, `null` for the others |
 | `macro_pipeline.status` | `healthy`, `unavailable` (with `reason: "database unreachable"`) or `not_configured` (with a `reason` naming the missing settings) |
+| `macro_pipeline.last_refresh` | `{status, run_id, finished_at}` of the latest pipeline run whose `macro_status` is set and not `skipped` (`status` is that `macro_status`: `succeeded` or `failed`; `finished_at` in UTC, `null` while the run is unfinished), or `null` when there is no such run, no database answers or the run log cannot be read. Information only: it changes no status |
 
 The payload never contains filesystem paths, hosts or credentials. The data shapes of the other endpoints are the same in every mode, so a client has nothing to switch on.
 
@@ -851,7 +853,7 @@ Each `/summary/*` endpoint returns what one portal page shows in one response, o
 }
 ```
 
-`GET /summary/exceptions`: optional `start_date` and `end_date` (400 when inverted). Flags newest first (date descending, then `store_id`, `rule_id`), each with its `store_name`. At most 1000 rows; `truncated` is `true` when `total` is larger. `severity_counts`, `rule_ids` and `store_ids` cover all `total` flags.
+`GET /summary/exceptions`: optional `start_date` and `end_date` (400 when inverted), `limit` (1 to 1000, default 1000) and `offset` (0 to 100000, default 0); any other value is 422. Flags newest first (date descending, then `store_id`, `rule_id`), each with its `store_name`; the response holds the `returned` flags after skipping `offset`. `total` is every flag in the range, and `truncated` is `true` when `offset + returned < total`, that is when more flags follow this page. `window`, `severity_counts`, `rule_ids` and `store_ids` cover all `total` flags, whatever the page. A request without parameters returns the newest 1000 flags, as it always has. To read every flag, request `offset` 0, 1000, 2000 and so on until `truncated` is `false`.
 
 ```json
 {
