@@ -25,6 +25,10 @@ PATHS = [
     "/summary/departments/10",
     "/summary/exceptions",
     "/summary/exceptions?start_date=2025-06-01&end_date=2025-06-30",
+    "/summary/exceptions?limit=25&offset=50",
+    "/summary/exceptions?limit=7&offset=470",
+    "/summary/exceptions?start_date=2025-01-01&end_date=2025-06-30&limit=10&offset=5",
+    "/summary/exceptions?offset=1000",
     "/dashboard-summary?start_date=2024-01-01&end_date=2025-12-31",
 ]
 
