@@ -67,6 +67,7 @@ logger = structlog.get_logger(__name__)
 
 Row = Mapping[str, Any]
 
+# The dashboard's top stores by sales, from either path.
 TOP_STORES = 5
 FLAG_FIELDS = (
     "date", "store_id", "rule_id", "actual_value", "expected_low", "expected_high",

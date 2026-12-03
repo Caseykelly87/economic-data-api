@@ -64,7 +64,7 @@ from app.services import exact, mart_summaries, response_cache
 from app.services.grocery import read, store_dimension
 from app.services.grocery_repository import DatabaseRepository, GroceryRepository, RowFilter
 from app.services.grocery_source import DataState
-from app.services.mart_summaries import MartUnavailable, NotFound
+from app.services.mart_summaries import TOP_STORES, MartUnavailable, NotFound
 from app.services.periods import Period, compute_periods
 
 T = TypeVar("T")
@@ -72,7 +72,6 @@ T = TypeVar("T")
 CHICAGO = ZoneInfo("America/Chicago")
 STALE_AFTER_DAYS = 2
 EXCEPTIONS_ROW_CAP = 1000
-TOP_STORES = 5
 TRADE_AREA_ORDER = ("suburban-family", "urban-dense", "value-market")
 # Internal read size for "all rows of one store"; far above any real count.
 ALL_ROWS = 1_000_000
