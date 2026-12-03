@@ -56,11 +56,27 @@ def test_dashboard_has_all_required_fields(client):
 
 
 def test_dashboard_top_stores_capped_at_5(client):
-    many = [StoreRevenueRank(store_id=i, total_sales=float(1000 - i)) for i in range(1, 9)]
-    s = _summary(top_stores_by_revenue=many[:5])
-    with patch(f"{SVC}.get_dashboard_summary", return_value=s):
-        resp = client.get("/dashboard-summary?start_date=2026-01-01&end_date=2026-01-31")
-    assert len(resp.json()["top_stores_by_revenue"]) <= 5
+    """The service keeps the five highest-revenue stores, not every store.
+
+    Runs the real service over the bundled fixtures, which hold more than
+    five stores, and compares with the ranking computed from the data.
+    """
+    from app.services import grocery as svc
+
+    svc._clear_grocery_caches()
+    df = svc.load_store_metrics_df()
+    totals = df.groupby("store_id")["total_sales"].sum()
+    assert len(totals) > 5, "the cap is only exercised when there are more than five stores"
+    expected = [int(i) for i in totals.sort_values(ascending=False).index[:5]]
+
+    resp = client.get(
+        f"/dashboard-summary?start_date={min(df['date'])}&end_date={max(df['date'])}"
+    )
+
+    assert resp.status_code == 200
+    ranked = [r["store_id"] for r in resp.json()["top_stores_by_revenue"]]
+    assert len(ranked) == 5
+    assert ranked == expected
 
 
 def test_dashboard_severity_includes_all_levels(client):
