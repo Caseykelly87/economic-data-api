@@ -75,6 +75,7 @@ def test_health_reports_macro_not_configured_and_stays_healthy(bare_client):
     assert body["status"] == "healthy"
     assert body["macro_pipeline"]["status"] == "not_configured"
     assert "DB_HOST" in body["macro_pipeline"]["reason"]
+    assert body["macro_pipeline"]["last_refresh"] is None
 
 
 def test_engine_sets_a_connect_timeout():

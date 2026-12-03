@@ -5,9 +5,11 @@ from datetime import UTC, datetime
 
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy import text
 
 from app.main import app
 from app.services import summaries
+from tests.integration import grocery_db
 
 
 @pytest.fixture
@@ -65,3 +67,40 @@ def test_run_times_are_utc_whatever_the_session_time_zone(client, use_database, 
     run = client.get("/freshness").json()["last_run"]
     assert run["started_at"].endswith("Z")
     assert run["finished_at"].endswith("Z")
+
+
+def test_macro_last_refresh_is_null_while_every_run_skipped_it(client, use_database):
+    macro = client.get("/health").json()["macro_pipeline"]
+    assert macro == {"status": "healthy", "last_refresh": None}
+
+
+def test_macro_last_refresh_is_the_latest_run_that_tried_a_refresh(
+    client, use_database, restore_canonical
+):
+    """A failed refresh shows on /health even when later runs skipped
+    the macro step, and a failure does not change the overall status."""
+    with use_database.begin() as conn:
+        grocery_db.record_run(conn, macro_status="succeeded")
+        failed = grocery_db.record_run(conn, macro_status="failed")
+        grocery_db.record_run(conn, macro_status="skipped")
+        grocery_db.record_run(conn, macro_status=None, status="running", finished=False)
+        finished_at = conn.execute(
+            text("SELECT finished_at FROM ops.pipeline_runs WHERE run_id = :id"), {"id": failed}
+        ).scalar_one()
+    body = client.get("/health").json()
+    assert body["status"] == "healthy"
+    refresh = body["macro_pipeline"]["last_refresh"]
+    assert (refresh["status"], refresh["run_id"]) == ("failed", failed)
+    assert refresh["finished_at"].endswith("Z")
+    assert datetime.fromisoformat(refresh["finished_at"]) == finished_at
+
+
+def test_macro_last_refresh_is_null_without_a_run_log(client, use_database):
+    with use_database.begin() as conn:
+        conn.execute(text("ALTER TABLE ops.pipeline_runs RENAME TO pipeline_runs_x"))
+    try:
+        body = client.get("/health").json()
+    finally:
+        with use_database.begin() as conn:
+            conn.execute(text("ALTER TABLE ops.pipeline_runs_x RENAME TO pipeline_runs"))
+    assert body["macro_pipeline"] == {"status": "healthy", "last_refresh": None}

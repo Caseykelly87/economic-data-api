@@ -1,6 +1,7 @@
 import re
 import time
 import uuid
+from typing import Any
 
 import structlog
 from fastapi import Depends, FastAPI, Request
@@ -31,7 +32,7 @@ from app.core.config import GROCERY_FILES, Settings, settings
 from app.core.errors import ServiceUnavailableError
 from app.core.logging_config import configure_logging
 from app.db.session import get_optional_db
-from app.services.health import grocery_health
+from app.services.health import grocery_health, macro_last_refresh
 
 # Configure logging before the app object is used by anything else.
 configure_logging(settings.LOG_LEVEL, settings.LOG_FORMAT)
@@ -221,13 +222,18 @@ def health_check(db: Session | None = Depends(get_optional_db)):
 
     macro_pipeline: "healthy", "unavailable" (database configured but not
     answering; overall status "degraded", still 200) or "not_configured"
-    (no database settings; overall status unaffected).
+    (no database settings; overall status unaffected). last_refresh is
+    the latest ops.pipeline_runs row that tried to refresh the macro
+    tables (status, run_id, finished_at in UTC), or null when there is
+    none, no database answers, or the run log cannot be read. A failed
+    refresh does not change any status.
 
     The payload never contains filesystem paths, hosts or credentials.
     """
     grocery = grocery_health()
     grocery_available = grocery["status"] == "healthy"
 
+    macro: dict[str, Any]
     if db is None:
         macro = {"status": "not_configured", "reason": settings.database_not_configured_reason}
     else:
@@ -238,6 +244,9 @@ def health_check(db: Session | None = Depends(get_optional_db)):
             # The driver's message names the host, so only the type is logged.
             logger.warning("health_macro_db_check_failed", error_type=type(exc).__name__)
             macro = {"status": "unavailable", "reason": "database unreachable"}
+    macro["last_refresh"] = (
+        macro_last_refresh(db) if db is not None and macro["status"] == "healthy" else None
+    )
 
     if not grocery_available:
         overall_status, http_status = "unhealthy", 503

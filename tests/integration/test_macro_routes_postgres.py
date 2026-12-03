@@ -122,5 +122,5 @@ def test_health_reports_the_macro_pipeline_healthy_when_connected(client_fixture
     resp = client.get("/health")
     assert resp.status_code == 200
     body = resp.json()
-    assert body["macro_pipeline"] == {"status": "healthy"}
+    assert body["macro_pipeline"] == {"status": "healthy", "last_refresh": None}
     assert body["status"] == "healthy"
