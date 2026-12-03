@@ -1,23 +1,16 @@
 """
 Tests for GET /series and GET /series/{series_id}.
 
-Service functions are patched so tests are isolated from the DB.
+Service functions are patched, so these tests check parameter validation
+and what the routes pass to the service. The routes over a real database
+are tested in tests/integration/test_macro_routes_postgres.py.
 """
 from datetime import date
 from unittest.mock import patch
 
-from app.schemas.economic import ObservationOut, SeriesDetailOut, SeriesOut
+from app.schemas.economic import SeriesDetailOut
 
 SVC = "app.services.economic"
-
-
-def _series(**kwargs) -> SeriesOut:
-    defaults = dict(series_id="CPIAUCSL", series_name="Consumer Price Index", source="BLS")
-    return SeriesOut(**{**defaults, **kwargs})
-
-
-def _obs(d: date = date(2024, 1, 1), v: float = 310.3) -> ObservationOut:
-    return ObservationOut(observation_date=d, value=v)
 
 
 def _detail(**kwargs) -> SeriesDetailOut:
@@ -30,31 +23,6 @@ def _detail(**kwargs) -> SeriesDetailOut:
 # ---------------------------------------------------------------------------
 # GET /series: list with pagination
 # ---------------------------------------------------------------------------
-
-def test_list_series_returns_200(client):
-    with patch(f"{SVC}.get_all_series", return_value=(0, [])):
-        resp = client.get("/series")
-    assert resp.status_code == 200
-
-
-def test_list_series_returns_paginated_shape(client):
-    with patch(f"{SVC}.get_all_series", return_value=(1, [_series()])):
-        resp = client.get("/series")
-    data = resp.json()
-    assert data["total"] == 1
-    assert data["limit"] == 50
-    assert data["offset"] == 0
-    assert len(data["items"]) == 1
-
-
-def test_list_series_item_shape(client):
-    with patch(f"{SVC}.get_all_series", return_value=(1, [_series()])):
-        resp = client.get("/series")
-    item = resp.json()["items"][0]
-    assert item["series_id"] == "CPIAUCSL"
-    assert item["series_name"] == "Consumer Price Index"
-    assert "source" in item
-
 
 def test_list_series_pagination_params_forwarded(client):
     with patch(f"{SVC}.get_all_series", return_value=(0, [])) as mock:
@@ -100,30 +68,6 @@ def test_list_series_offset_over_cap_returns_422(client):
 # ---------------------------------------------------------------------------
 # GET /series/{series_id}
 # ---------------------------------------------------------------------------
-
-def test_get_series_returns_200(client):
-    with patch(f"{SVC}.get_series_by_id", return_value=_detail()):
-        resp = client.get("/series/CPIAUCSL")
-    assert resp.status_code == 200
-
-
-def test_get_series_response_shape(client):
-    obs = _obs()
-    with patch(f"{SVC}.get_series_by_id", return_value=_detail(observations=[obs])):
-        resp = client.get("/series/CPIAUCSL")
-    data = resp.json()
-    assert data["series_id"] == "CPIAUCSL"
-    assert "observations" in data
-    assert len(data["observations"]) == 1
-
-
-def test_get_series_observation_shape(client):
-    with patch(f"{SVC}.get_series_by_id", return_value=_detail(observations=[_obs()])):
-        resp = client.get("/series/CPIAUCSL")
-    obs = resp.json()["observations"][0]
-    assert "observation_date" in obs
-    assert "value" in obs
-
 
 def test_get_series_not_found_returns_404(client):
     with patch(f"{SVC}.get_series_by_id", return_value=None):

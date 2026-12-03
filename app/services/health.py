@@ -1,4 +1,4 @@
-"""The grocery half of /health.
+"""The grocery half of /health, and the last macro refresh.
 
 Reports the source the grocery endpoints are serving from, the latest
 date each data set covers, the latest pipeline run and whether the data
@@ -8,13 +8,17 @@ logs a path, a host or a credential.
 """
 from __future__ import annotations
 
+from datetime import UTC
 from typing import Any
 
 import structlog
+from sqlalchemy import select, text
 from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.orm import Session
 
 from app.core.config import settings
 from app.db.session import get_engine
+from app.models.grocery import pipeline_runs
 from app.services import grocery_source
 from app.services.grocery_files import probe_files
 from app.services.grocery_repository import DatabaseRepository, FileRepository
@@ -74,4 +78,41 @@ def grocery_health() -> dict[str, Any]:
         "last_run": None if fresh.last_run is None else fresh.last_run.model_dump(mode="json"),
         "stale": fresh.stale,
         "datasets": datasets,
+    }
+
+
+def macro_last_refresh(db: Session) -> dict[str, Any] | None:
+    """The latest pipeline run that tried to refresh the macro tables:
+    its macro_status, run id and finish time (UTC). Runs that skipped
+    the macro step or did not record it are passed over. None when the
+    database has no ops.pipeline_runs, no such run, or the lookup fails;
+    a failed lookup is logged with the error type only and never changes
+    the macro status."""
+    try:
+        present = db.execute(
+            text("SELECT to_regclass('ops.pipeline_runs') IS NOT NULL")
+        ).scalar_one()
+        if not present:
+            return None
+        row = db.execute(
+            select(pipeline_runs.c.run_id, pipeline_runs.c.macro_status,
+                   pipeline_runs.c.finished_at)
+            .where(pipeline_runs.c.macro_status.is_not(None),
+                   pipeline_runs.c.macro_status != "skipped")
+            .order_by(pipeline_runs.c.run_id.desc())
+            .limit(1)
+        ).first()
+    except Exception as exc:
+        logger.warning("health_macro_refresh_unknown", error_type=type(exc).__name__)
+        return None
+    if row is None:
+        return None
+    finished_at = row[2]
+    return {
+        "status": str(row[1]),
+        "run_id": int(row[0]),
+        # Written with a Z, like the grocery last_run times.
+        "finished_at": None
+        if finished_at is None
+        else finished_at.astimezone(UTC).isoformat().replace("+00:00", "Z"),
     }

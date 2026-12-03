@@ -76,9 +76,20 @@ def get_exceptions(
     end_date: date | None = Query(
         default=None, description="Flags on or before this date (YYYY-MM-DD)"
     ),
+    limit: int = Query(
+        default=svc.EXCEPTIONS_ROW_CAP,
+        ge=1,
+        le=svc.EXCEPTIONS_ROW_CAP,
+        description="Number of flags to return (1-1000)",
+    ),
+    offset: int = Query(
+        default=0, ge=0, le=100_000, description="Number of flags to skip, newest first"
+    ),
 ):
-    """Every flag in the range, newest first, with store names, counts by
-    severity and the rule and store values for filter controls. At most
-    1000 rows; ``truncated`` says when there were more."""
+    """Flags in the range, newest first, with store names, counts by
+    severity and the rule and store values for filter controls. Returns
+    ``limit`` flags (default and maximum 1000) after skipping ``offset``.
+    ``total`` and the counts cover every flag in the range; ``truncated``
+    is true when flags remain after this page."""
     check_date_range(start_date, end_date)
-    return svc.get_exceptions(start_date, end_date)
+    return svc.get_exceptions(start_date, end_date, limit, offset)

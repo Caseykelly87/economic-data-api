@@ -527,10 +527,14 @@ def get_department(department_id: int) -> DepartmentDetailOut:
 # ---------------------------------------------------------------------------
 
 def _build_exceptions(
-    repo: GroceryRepository, start_date: date | None, end_date: date | None
+    repo: GroceryRepository,
+    start_date: date | None,
+    end_date: date | None,
+    limit: int,
+    offset: int,
 ) -> dict[str, Any]:
     f = RowFilter(start_date=start_date, end_date=end_date)
-    total, rows = repo.flag_rows(f, EXCEPTIONS_ROW_CAP, 0, newest_first=True)
+    total, rows = repo.flag_rows(f, limit, offset, newest_first=True)
     counts = _records(repo.flag_counts(f))
     names = _store_names([store_dimension(r) for r in repo.dim_store_rows()])
     dates = [r["date"] for r in counts]
@@ -538,7 +542,7 @@ def _build_exceptions(
         "window": _window(min(dates), max(dates)) if dates else None,
         "total": total,
         "returned": len(rows),
-        "truncated": total > len(rows),
+        "truncated": offset + len(rows) < total,
         "severity_counts": _severity(counts),
         "rule_ids": sorted({str(r["rule_id"]) for r in counts}),
         "store_ids": sorted({int(r["store_id"]) for r in counts}),
@@ -548,17 +552,29 @@ def _build_exceptions(
     }
 
 
-def get_exceptions(start_date: date | None = None, end_date: date | None = None) -> ExceptionsOut:
-    """The whole set is cached. A date-filtered request is computed each
-    time: every distinct range would otherwise be a cache entry of up to
-    1000 rows, and anyone can send many ranges."""
-    if start_date is None and end_date is None:
+def get_exceptions(
+    start_date: date | None = None,
+    end_date: date | None = None,
+    limit: int = EXCEPTIONS_ROW_CAP,
+    offset: int = 0,
+) -> ExceptionsOut:
+    """One page of flags, newest first. ``total``, the severity counts and
+    the rule and store values always describe every flag in the range.
+
+    Only the default request (no dates, the first 1000 rows) is cached.
+    Any other request is computed each time: every distinct range or
+    page would otherwise be a cache entry of up to 1000 rows, and anyone
+    can send many of them."""
+    if (start_date, end_date, limit, offset) == (None, None, EXCEPTIONS_ROW_CAP, 0):
         body, fresh = _cached(
-            "summary_exceptions", (), lambda repo: _build_exceptions(repo, None, None)
+            "summary_exceptions",
+            (),
+            lambda repo: _build_exceptions(repo, None, None, EXCEPTIONS_ROW_CAP, 0),
         )
     else:
         body, state = read(
-            "summary_exceptions", lambda repo, _s: _build_exceptions(repo, start_date, end_date)
+            "summary_exceptions",
+            lambda repo, _s: _build_exceptions(repo, start_date, end_date, limit, offset),
         )
         fresh = freshness(state)
     return ExceptionsOut(**body, freshness=fresh)

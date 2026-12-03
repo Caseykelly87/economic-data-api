@@ -51,7 +51,7 @@ Two techniques recur in the business-correctness tests:
 - `tests/integration/test_grocery_loader.py` proves the test loader follows the database contract: `ORDER BY date, line_no` gives back each file's rows in the file's order.
 - `tests/integration/test_grocery_parity.py` calls every row endpoint and `/dashboard-summary` across a spread of filters and pages in database mode and in fixture mode and asserts identical payloads; it also walks every `/store-metrics` page and compares whole tables row by row through both repositories, duplicates included.
 - `tests/integration/test_summary_parity.py` does the same for every `/summary/*` endpoint, with and without the department mart, and checks that a new pipeline run, or a run that finishes, makes the next request recompute.
-- `tests/integration/test_grocery_database_states.py` covers empty and missing landing tables (fixtures, reason `empty`), no run yet, data after 2025, replace-per-date, and a database failure part way through a request (answered from the files).
+- `tests/integration/test_grocery_database_states.py` covers empty and missing landing tables (fixtures, reason `empty`), no run yet, a missing run log, that the data state is read in one SQL statement, data after 2025, replace-per-date, and a database failure part way through a request (answered from the files).
 - `test_grocery_source.py` covers the cases without a database: no URL, a refused connection, the wait before the next try. `test_no_secrets_in_logs.py` calls every endpoint against a refusing database and asserts that neither the host nor the password appears in a response or a log event.
 - `test_database_busy.py` and `tests/integration/test_slow_database.py` separate a busy database from a missing one: a role with a short `statement_timeout` held up by a table lock, and an exhausted one-connection pool, both answer 503 with `Retry-After` and leave database mode on. `test_malformed_database_url.py` covers a `DATABASE_URL` that cannot be parsed. `test_summary_parity.py` also covers a mart the role cannot read.
 - `test_labor_mean.py` checks average labor cost on every day, every month and the whole window against the formula the file-only API used, and the parity test checks both sources on the same ranges.
@@ -59,7 +59,7 @@ Two techniques recur in the business-correctness tests:
 
 **Page summaries**
 
-- `test_summaries.py` recomputes each summary figure from the parquet files with pandas: whole-window totals, period KPIs, top stores, trade areas, the store year against the year before, department shares after dropping exact duplicates, margins weighted by net sales (and that they differ from the simple mean), exceptions newest first and the 1000-row cap. `test_periods.py` states the comparison-period rule case by case, and the stale rule is tested against the America/Chicago date with a fixed clock.
+- `test_summaries.py` recomputes each summary figure from the parquet files with pandas: whole-window totals, period KPIs, top stores, trade areas, the store year against the year before, department shares after dropping exact duplicates, margins weighted by net sales (and that they differ from the simple mean), exceptions newest first, paged with `limit` and `offset` (pages join up to the whole set, counts and filter values cover every flag, `truncated` while flags remain, 422 outside the ranges) and a parameterless call equal to the first 1000-row page. `test_summary_parity.py` runs the paged and date-filtered exceptions requests in both modes. `test_periods.py` states the comparison-period rule case by case, and the stale rule is tested against the America/Chicago date with a fixed clock.
 
 **Macro read path**
 
@@ -74,7 +74,7 @@ Two techniques recur in the business-correctness tests:
 
 **Health**
 
-- `test_health.py`: overall status and HTTP code for each combination of grocery and macro state; per data set `source`, `readable` and `data_through`, overall `mode` (`live`, `fixture`, `mixed`) including a live path that is set but missing; a truncated copy of each of the five files making the probe fail; an unreachable database reported as `reason: unreachable`; and no filesystem paths in the payload. `tests/integration/test_health_database.py` covers database mode, the stale flag and the absence of connection details.
+- `test_health.py`: overall status and HTTP code for each combination of grocery and macro state; per data set `source`, `readable` and `data_through`, overall `mode` (`live`, `fixture`, `mixed`) including a live path that is set but missing; a truncated copy of each of the five files making the probe fail; an unreachable database reported as `reason: unreachable`; and no filesystem paths in the payload. `tests/integration/test_health_database.py` covers database mode, the stale flag, the absence of connection details, and `macro_pipeline.last_refresh` (the latest run whose `macro_status` is not `skipped`, `null` without a run log); a run log that cannot be read leaves the macro status alone (`test_health.py`).
 
 **Cross-cutting**
 
@@ -94,8 +94,7 @@ When the ETL regenerates its canonical files, copy them into `app/fixtures/`, up
 
 ## Known gaps
 
-- Route modules for the grocery and macro endpoints are mostly structural, because the service is mocked; served values are covered by the service, contract and SQLite tests instead.
-- `test_metrics.py` has paired `*_returns_200` and `*_returns_list` tests that overlap.
+- The route test modules (`test_store_metrics.py`, `test_anomalies.py`, `test_department_metrics.py`, `test_dashboard.py`, `test_series.py`, `test_metrics.py`) mock the service and check only validation and argument forwarding. Served values come from the service, contract and parity tests; the macro routes are run for real only in the PostgreSQL tests.
 - The concurrency test in `test_resilience.py` passes whether or not the services copy the cached frame first, because boolean indexing already builds new frames. It guards against a future in-place operation, not the current code.
 - The integration tests build the landing tables from the API's read models, not from the ETL's migrations, and the department mart from a SQL copy of its definition. The read-model test keeps the columns in step with the ETL's schema document; differences in constraints or in the dbt model itself are not executed here.
 - The container smoke test (`scripts/smoke_test_container.sh`) is not run in CI.

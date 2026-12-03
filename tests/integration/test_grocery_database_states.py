@@ -72,6 +72,46 @@ def test_no_pipeline_run_yet_still_serves_the_database(use_database, restore_can
     assert state.last_run is None
 
 
+def test_a_missing_run_log_still_serves_the_database(use_database):
+    with use_database.begin() as conn:
+        conn.execute(text("ALTER TABLE ops.pipeline_runs RENAME TO pipeline_runs_x"))
+    try:
+        state = grocery_source.resolve_state()
+    finally:
+        with use_database.begin() as conn:
+            conn.execute(text("ALTER TABLE ops.pipeline_runs_x RENAME TO pipeline_runs"))
+    assert (state.source, state.data_through, state.last_run) == (
+        "database", date(2025, 12, 31), None,
+    )
+    assert state.token == ("database", date(2025, 12, 31), None)
+
+
+def test_the_data_state_is_read_in_one_statement(use_database):
+    """Every grocery request reads the state before the response cache,
+    so a cache hit costs this one round trip and no more."""
+    from sqlalchemy import event
+
+    from app.db.session import get_engine
+
+    engine = get_engine()
+    statements: list[str] = []
+
+    def record(conn, cursor, statement, *args):
+        statements.append(statement)
+
+    event.listen(engine, "before_cursor_execute", record)
+    try:
+        state = grocery_source.resolve_state()
+    finally:
+        event.remove(engine, "before_cursor_execute", record)
+    assert len(statements) == 1, statements
+    run = state.last_run
+    assert run is not None and run.status == "succeeded"
+    assert state.token == (
+        "database", date(2025, 12, 31), (run.run_id, run.status, run.finished_at),
+    )
+
+
 def test_data_after_2025_is_served_in_database_mode(client, use_database, restore_canonical):
     run_id = _add_day(use_database, NEW_DAY)
     state = grocery_source.resolve_state()

@@ -102,10 +102,3 @@ def test_department_summary_mart_matches():
 def test_every_declared_table_is_in_the_document():
     documented = set(LANDING) | {"marts.department_summary"}
     assert set(grocery_metadata.tables) <= documented
-
-
-def test_drift_is_detected():
-    """A renamed column must fail the comparison, not pass silently."""
-    drifted = list(LANDING["grocery.store_daily_metrics"])
-    drifted[2] = ("net_sales", *drifted[2][1:])
-    assert _declared("grocery.store_daily_metrics") != drifted

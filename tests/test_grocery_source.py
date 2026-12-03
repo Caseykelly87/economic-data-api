@@ -141,3 +141,29 @@ def test_health_says_error_for_a_database_error(privilege_error, bare_client):
 def test_a_lost_connection_is_still_unreachable(unreachable):
     state = grocery_source.resolve_state()
     assert state.reason == "unreachable"
+
+
+class _DriverError(Exception):
+    def __init__(self, pgcode: str) -> None:
+        super().__init__("driver message")
+        self.pgcode = pgcode
+
+
+class _RefusingConnection:
+    """Answers the state query with a permission error (SQLSTATE 42501).
+    It has no rollback, so a retry through the catalog would fail the test
+    with an AttributeError instead of the ProgrammingError."""
+
+    def execute(self, statement):
+        from sqlalchemy.exc import ProgrammingError
+
+        raise ProgrammingError("SELECT", {}, _DriverError("42501"))
+
+
+def test_only_a_missing_table_is_read_through_the_catalog():
+    """A permission error is not a missing table: it propagates, so the
+    request reports reason "error" exactly as before."""
+    from sqlalchemy.exc import ProgrammingError
+
+    with pytest.raises(ProgrammingError):
+        grocery_source._read_state_row(_RefusingConnection())

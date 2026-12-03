@@ -1,60 +1,14 @@
 """Tests for GET /department-metrics.
 
-Service is patched so tests are isolated from parquet io.
+The service is patched, so these tests check parameter validation and
+what the route passes to the service. The route runs over the bundled
+files in test_department_duplicates.py and test_etl_contract.py, and
+against the database in tests/integration/test_grocery_parity.py.
 """
 from datetime import date
 from unittest.mock import patch
 
-from app.schemas.grocery import DepartmentMetricOut
-
 SVC = "app.services.grocery"
-
-REQUIRED_ITEM_FIELDS = (
-    "date", "store_id", "department_id",
-    "net_sales", "transactions", "units_sold", "gross_margin_pct",
-)
-ENVELOPE_FIELDS = ("total", "limit", "offset", "items")
-
-
-def _row(**kwargs) -> DepartmentMetricOut:
-    defaults = dict(
-        date=date(2025, 7, 1),
-        store_id=1,
-        department_id=1,
-        net_sales=10639.13,
-        transactions=288,
-        units_sold=928,
-        gross_margin_pct=0.48,
-    )
-    return DepartmentMetricOut(**{**defaults, **kwargs})
-
-
-def test_department_metrics_returns_200_empty(client):
-    with patch(f"{SVC}.get_department_metrics", return_value=(0, [])):
-        resp = client.get("/department-metrics")
-    assert resp.status_code == 200
-    body = resp.json()
-    assert body["total"] == 0
-    assert body["items"] == []
-
-
-def test_department_metrics_envelope_shape(client):
-    with patch(f"{SVC}.get_department_metrics", return_value=(1, [_row()])):
-        resp = client.get("/department-metrics")
-    assert resp.status_code == 200
-    body = resp.json()
-    for field in ENVELOPE_FIELDS:
-        assert field in body, f"missing envelope field: {field}"
-
-
-def test_department_metrics_item_shape(client):
-    with patch(f"{SVC}.get_department_metrics", return_value=(1, [_row()])):
-        resp = client.get("/department-metrics")
-    assert resp.status_code == 200
-    item = resp.json()["items"][0]
-    for field in REQUIRED_ITEM_FIELDS:
-        assert field in item, f"missing item field: {field}"
-
 
 def test_department_metrics_default_pagination(client):
     with patch(f"{SVC}.get_department_metrics", return_value=(0, [])) as m:

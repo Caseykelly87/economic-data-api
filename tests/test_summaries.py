@@ -169,12 +169,65 @@ def test_exceptions_are_newest_first_with_store_names(client):
     assert body["store_ids"] == list(range(1, 9))
 
 
-def test_exceptions_over_the_cap_are_truncated_to_the_newest(client, monkeypatch):
-    monkeypatch.setattr(summaries, "EXCEPTIONS_ROW_CAP", 10)
-    body = client.get("/summary/exceptions").json()
+def test_exceptions_over_the_limit_are_truncated_to_the_newest(client):
+    body = client.get("/summary/exceptions", params={"limit": 10}).json()
     assert (body["total"], body["returned"], body["truncated"]) == (476, 10, True)
     assert body["items"][0]["date"] == "2025-12-31"
     assert sum(body["severity_counts"].values()) == 476
+
+
+def test_exception_pages_join_up_to_the_whole_set(client):
+    whole = client.get("/summary/exceptions").json()
+    pages = [
+        client.get("/summary/exceptions", params={"limit": 200, "offset": offset}).json()
+        for offset in (0, 200, 400)
+    ]
+    assert [p["returned"] for p in pages] == [200, 200, 76]
+    assert [p["truncated"] for p in pages] == [True, True, False]
+    assert [item for p in pages for item in p["items"]] == whole["items"]
+    for page in pages:
+        # Totals, counts and filter values describe every flag, not the page.
+        for key in ("window", "total", "severity_counts", "rule_ids", "store_ids"):
+            assert page[key] == whole[key]
+
+
+def test_an_offset_past_the_end_returns_no_rows_and_is_not_truncated(client):
+    body = client.get("/summary/exceptions", params={"offset": 476}).json()
+    assert (body["total"], body["returned"], body["truncated"], body["items"]) == (
+        476, 0, False, []
+    )
+
+
+def test_exception_paging_applies_after_the_date_filter(client):
+    params = {"start_date": "2025-12-01", "end_date": "2025-12-31"}
+    month = client.get("/summary/exceptions", params=params).json()
+    page = client.get("/summary/exceptions", params={**params, "limit": 3, "offset": 2}).json()
+    assert page["total"] == month["total"] > 5
+    assert page["items"] == month["items"][2:5]
+    assert page["truncated"] is True
+
+
+def test_the_default_exceptions_call_equals_the_first_full_page(client):
+    plain = client.get("/summary/exceptions").json()
+    explicit = client.get("/summary/exceptions", params={"limit": 1000, "offset": 0}).json()
+    for body in (plain, explicit):
+        body["freshness"].pop("as_of")
+    assert plain == explicit
+
+
+def test_only_the_default_exceptions_request_is_cached(client):
+    client.get("/summary/exceptions", params={"limit": 50, "offset": 50})
+    assert response_cache.stats()["entries"] == 0
+    client.get("/summary/exceptions")
+    assert response_cache.stats()["entries"] == 1
+
+
+@pytest.mark.parametrize(
+    "params",
+    [{"limit": 0}, {"limit": 1001}, {"limit": "ten"}, {"offset": -1}, {"offset": 100_001}],
+)
+def test_exception_paging_rejects_values_out_of_range(client, params):
+    assert client.get("/summary/exceptions", params=params).status_code == 422
 
 
 def test_exceptions_filter_by_date_and_reject_an_inverted_range(client):

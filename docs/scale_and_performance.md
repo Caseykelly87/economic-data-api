@@ -106,6 +106,8 @@ landing tables: filters in `WHERE`, `ORDER BY` with `line_no` as the last
 key, `LIMIT` and `OFFSET`, and `GROUP BY` for the aggregates, with exact
 duplicate department rows removed by `SELECT DISTINCT` in a subquery. The
 page summaries are cached in the process, keyed on the latest pipeline run.
+That key (the latest loaded date and the latest run) is read with one
+statement per request, so a cache hit costs a single round trip.
 
 **Why it is right at this scale.** The database grows by one day per run,
 about 80 department rows a day (58,421 over the

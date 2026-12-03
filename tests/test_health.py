@@ -13,7 +13,7 @@ fixture or mixed.
 import json
 from pathlib import Path
 from shutil import copyfile
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import pytest
 
@@ -139,13 +139,29 @@ def test_health_payload_contains_no_filesystem_paths(client, live_copies, tmp_pa
 
 def test_health_macro_pipeline_healthy_when_db_reachable(client):
     macro = client.get("/health").json()["macro_pipeline"]
-    assert macro == {"status": "healthy"}
+    assert macro == {"status": "healthy", "last_refresh": None}
 
 
 def test_health_macro_pipeline_unavailable_when_db_down(client, mock_db):
     mock_db.execute.side_effect = Exception("Connection refused")
     macro = client.get("/health").json()["macro_pipeline"]
-    assert macro == {"status": "unavailable", "reason": "database unreachable"}
+    assert macro == {
+        "status": "unavailable", "reason": "database unreachable", "last_refresh": None,
+    }
+
+
+def test_a_failed_refresh_lookup_leaves_the_macro_status_alone(client, mock_db):
+    """The SELECT 1 answers but the run log cannot be read (a missing
+    grant, say): the macro pipeline is still healthy, the last refresh is
+    unknown, and the log names the error type only."""
+    mock_db.execute.side_effect = [MagicMock(), Exception("permission denied for host db1")]
+    with patch("app.services.health.logger") as mock_logger:
+        body = client.get("/health").json()
+    assert body["status"] == "healthy"
+    assert body["macro_pipeline"] == {"status": "healthy", "last_refresh": None}
+    warning = mock_logger.warning.call_args
+    assert warning.args == ("health_macro_refresh_unknown",)
+    assert warning.kwargs == {"error_type": "Exception"}
 
 
 # --- log noise: the probe warning carries no traceback -------------------

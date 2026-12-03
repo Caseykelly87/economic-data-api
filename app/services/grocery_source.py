@@ -26,13 +26,20 @@ from typing import Any, TypeVar
 
 import structlog
 from sqlalchemy import func, select, text
-from sqlalchemy.exc import DBAPIError, InterfaceError, OperationalError, SQLAlchemyError
+from sqlalchemy.engine import Connection
+from sqlalchemy.exc import (
+    DBAPIError,
+    InterfaceError,
+    OperationalError,
+    ProgrammingError,
+    SQLAlchemyError,
+)
 from sqlalchemy.exc import TimeoutError as PoolTimeoutError
 
 from app.core.config import get_settings
 from app.core.errors import ServiceUnavailableError
 from app.db.session import get_engine
-from app.models.grocery import pipeline_runs, store_daily_metrics
+from app.models.grocery import store_daily_metrics
 from app.services.grocery_files import files_token, load_store_metrics_df
 from app.services.grocery_repository import (
     DatabaseRepository,
@@ -171,35 +178,64 @@ def _utc(value: datetime | None) -> datetime | None:
     return None if value is None else value.astimezone(UTC)
 
 
+# The data state in one round trip: every grocery request reads it before
+# the response cache, so a cache hit costs this statement and nothing else.
+_STATE_SQL = text(
+    """
+    SELECT (SELECT max(date) FROM grocery.store_daily_metrics) AS data_through,
+           r.run_id, r.status, r.started_at, r.finished_at
+    FROM (SELECT 1) AS one
+    LEFT JOIN (
+        SELECT run_id, status, started_at, finished_at
+        FROM ops.pipeline_runs
+        ORDER BY run_id DESC
+        LIMIT 1
+    ) AS r ON true
+    """
+)
+
+UNDEFINED_TABLE = "42P01"
+
+StateRow = tuple[date | None, Any, Any, Any, Any]
+
+
+def _state_without_run_log(conn: Connection) -> StateRow | None:
+    """The state when the one-statement read finds a table missing: None
+    if the landing table is missing, otherwise its latest date and no run
+    (the run log is then the missing table)."""
+    landing = conn.execute(
+        text("SELECT to_regclass('grocery.store_daily_metrics') IS NOT NULL")
+    ).scalar_one()
+    if not landing:
+        return None
+    data_through = conn.execute(select(func.max(store_daily_metrics.c.date))).scalar_one()
+    return data_through, None, None, None, None
+
+
+def _read_state_row(conn: Connection) -> StateRow | None:
+    try:
+        data_through, run_id, status, started_at, finished_at = conn.execute(_STATE_SQL).one()
+    except ProgrammingError as exc:
+        # A table is missing (the ETL has not migrated yet). Rare, so the
+        # extra round trips are only paid then.
+        if getattr(exc.orig, "pgcode", None) != UNDEFINED_TABLE:
+            raise
+        conn.rollback()
+        return _state_without_run_log(conn)
+    return data_through, run_id, status, started_at, finished_at
+
+
 def _database_state() -> DataState | None:
     """The database's state, or None when it has no grocery rows."""
     engine = get_engine()
     with engine.connect() as conn:
-        landing, runs = conn.execute(
-            text(
-                "SELECT to_regclass('grocery.store_daily_metrics') IS NOT NULL, "
-                "to_regclass('ops.pipeline_runs') IS NOT NULL"
-            )
-        ).one()
-        if not landing:
-            return None
-        data_through = conn.execute(select(func.max(store_daily_metrics.c.date))).scalar_one()
-        if data_through is None:
-            return None
-        last_run = None
-        if runs:
-            row = conn.execute(
-                select(
-                    pipeline_runs.c.run_id,
-                    pipeline_runs.c.status,
-                    pipeline_runs.c.started_at,
-                    pipeline_runs.c.finished_at,
-                )
-                .order_by(pipeline_runs.c.run_id.desc())
-                .limit(1)
-            ).first()
-            if row is not None:
-                last_run = RunInfo(int(row[0]), str(row[1]), _utc(row[2]), _utc(row[3]))
+        row = _read_state_row(conn)
+    if row is None or row[0] is None:
+        return None
+    data_through, run_id, status, started_at, finished_at = row
+    last_run = None
+    if run_id is not None:
+        last_run = RunInfo(int(run_id), str(status), _utc(started_at), _utc(finished_at))
     token: tuple[Any, ...] = (
         "database",
         data_through,
@@ -220,8 +256,10 @@ _url_warning_logged = False
 def _warn_invalid_url(problem: str) -> None:
     """Log once per process that DATABASE_URL is set but unusable."""
     global _url_warning_logged
-    if not _url_warning_logged:
+    with _lock:
+        first = not _url_warning_logged
         _url_warning_logged = True
+    if first:
         logger.warning("database_url_invalid", problem=problem, serving="bundled files")
 
 

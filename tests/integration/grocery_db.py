@@ -101,6 +101,7 @@ def record_run(
     date_from: date | None = None,
     date_to: date | None = None,
     finished: bool = True,
+    macro_status: str | None = "skipped",
 ) -> int:
     now = datetime.now(UTC)
     result = conn.execute(
@@ -111,7 +112,7 @@ def record_run(
             status=status,
             business_date_from=date_from,
             business_date_to=date_to,
-            macro_status="skipped",
+            macro_status=macro_status,
         )
         .returning(pipeline_runs.c.run_id)
     )

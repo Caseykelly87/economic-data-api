@@ -9,7 +9,11 @@ from app.main import app
 
 @pytest.fixture
 def mock_db():
-    return MagicMock()
+    """A macro database session that answers every query. Scalar lookups
+    answer False, so /health sees a database without ops.pipeline_runs."""
+    db = MagicMock()
+    db.execute.return_value.scalar_one.return_value = False
+    return db
 
 
 @pytest.fixture
