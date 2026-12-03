@@ -17,7 +17,7 @@ import pandas as pd
 import pytest
 
 from app.core.config import settings
-from app.services import response_cache
+from app.services import exact, response_cache
 from app.services.grocery import _clear_grocery_caches
 
 A, B = 49_720_573.33, 33_803_870.12
@@ -28,6 +28,38 @@ FIXTURES = "app/fixtures"
 
 def test_the_example_really_drifts():
     assert round((A + B) / 2, 2) == 41_762_221.72
+
+
+@pytest.mark.parametrize(
+    ("value", "rounded"),
+    [("0.005", 0.01), ("0.015", 0.02), ("0.025", 0.03), ("-0.005", -0.01), ("1.004999", 1.0)],
+)
+def test_money_rounds_half_away_from_zero(value, rounded):
+    from decimal import Decimal
+
+    assert exact.money(Decimal(value)) == rounded
+
+
+def test_ratio_rounds_half_away_from_zero():
+    from decimal import Decimal
+
+    assert exact.ratio(Decimal("0.1199125")) == 0.119913
+    assert exact.ratio(Decimal("0.1199135")) == 0.119914
+
+
+def test_floats_are_read_as_the_decimal_they_spell():
+    assert exact.total([0.1, 0.2]) == exact.dec(0.3)
+    assert 0.1 + 0.2 != 0.3
+
+
+def test_share_and_margin_of_nothing():
+    assert exact.share(5, 0) == 0.0
+    assert exact.margin(5, 0) is None
+
+
+def test_mean_skips_missing_values_and_is_none_when_all_are_missing():
+    assert exact.mean([0.1, None, float("nan"), 0.2]) == 0.15
+    assert exact.mean([None, float("nan")]) is None
 
 
 @pytest.fixture

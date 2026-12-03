@@ -9,6 +9,11 @@ order; the services build responses from them without knowing which
 one answered. tests/integration/test_grocery_parity.py loads the
 bundled files into Postgres and holds the two to identical payloads.
 
+Money sums and the margin-weighted sums come back as exact ``Decimal``
+values from both sources (the database sums ``numeric`` casts, the files
+sum the decimals the floats spell), so the summaries can round them the
+way the serving marts do (app.services.exact).
+
 Row order: store rows by (date, store_id), department rows by (date,
 store_id, department_id), flags by (date, store_id, rule_id). The only
 ties are exact duplicate department rows; the files keep them in
@@ -24,7 +29,8 @@ from typing import Any, Protocol, cast
 
 import pandas as pd
 import structlog
-from sqlalchemy import Table, func, select, text
+from sqlalchemy import Numeric, Table, func, select, text
+from sqlalchemy import cast as sql_cast
 from sqlalchemy.engine import Engine
 from sqlalchemy.exc import ProgrammingError
 from sqlalchemy.sql.elements import ColumnElement
@@ -37,6 +43,7 @@ from app.models.grocery import (
     dim_stores,
     store_daily_metrics,
 )
+from app.services.exact import dec
 from app.services.grocery_files import (
     load_anomaly_flags_df,
     load_department_metrics_df,
@@ -179,6 +186,13 @@ def _empty(columns: Sequence[str]) -> pd.DataFrame:
     return pd.DataFrame({c: pd.Series(dtype="object") for c in columns})
 
 
+def _with_decimals(df: pd.DataFrame, columns: Sequence[str]) -> pd.DataFrame:
+    """``df`` with the given float columns as exact decimals."""
+    return df.assign(
+        **{c: pd.Series([dec(v) for v in df[c]], index=df.index, dtype="object") for c in columns}
+    )
+
+
 class FileRepository:
     """Reads the parquet files through the cached loaders."""
 
@@ -206,6 +220,7 @@ class FileRepository:
         df = _frame_filter(load_store_metrics_df(), f)
         if df.empty:
             return _empty(DAILY_COLUMNS)
+        df = _with_decimals(df, ["total_sales"])
         out = df.groupby("date", sort=True).agg(
             total_sales=("total_sales", "sum"),
             transaction_count=("transaction_count", "sum"),
@@ -216,6 +231,7 @@ class FileRepository:
         df = _frame_filter(load_store_metrics_df(), f)
         if df.empty:
             return _empty(STORE_TOTAL_COLUMNS)
+        df = _with_decimals(df, ["total_sales"])
         out = df.groupby("store_id", sort=True).agg(
             total_sales=("total_sales", "sum"),
             transaction_count=("transaction_count", "sum"),
@@ -245,6 +261,7 @@ class FileRepository:
         columns = (*by, *DEPARTMENT_SUM_COLUMNS)
         if df.empty:
             return _empty(columns)
+        df = _with_decimals(df, ["net_sales", "gross_margin_pct"])
         df = df.assign(margin_weighted=df["net_sales"] * df["gross_margin_pct"])
         out = df.groupby(list(by), sort=True).agg(
             net_sales=("net_sales", "sum"),
@@ -405,7 +422,7 @@ class DatabaseRepository:
         stmt = (
             select(
                 t.c[key],
-                func.sum(t.c.total_sales),
+                func.sum(sql_cast(t.c.total_sales, Numeric)),
                 func.sum(t.c.transaction_count),
             )
             .where(*_conditions(t, f))
@@ -460,10 +477,12 @@ class DatabaseRepository:
         stmt = (
             select(
                 *keys,
-                func.sum(d.c.net_sales),
+                func.sum(sql_cast(d.c.net_sales, Numeric)),
                 func.sum(d.c.transactions),
                 func.sum(d.c.units_sold),
-                func.sum(d.c.net_sales * d.c.gross_margin_pct),
+                func.sum(
+                    sql_cast(d.c.net_sales, Numeric) * sql_cast(d.c.gross_margin_pct, Numeric)
+                ),
                 func.count(),
             )
             .group_by(*keys)

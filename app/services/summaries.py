@@ -6,9 +6,11 @@ same payload on the same data. Results are cached per data token
 (app.services.response_cache); the freshness block is computed on every
 response because it depends on the clock.
 
-Rounding: money to 2 decimals, ratios to 6, applied once to the final
-figure. SQL and pandas can differ in the last bits of a float sum; the
-rounding is what makes the two sources agree.
+Arithmetic: exact decimals (app.services.exact), money rounded to 2
+decimals and ratios to 6, half away from zero, once, on the final
+figure. That is the serving marts' rule, so the marts, the landing
+tables and the files give the same figures on every window, including
+on an exact half cent.
 """
 from __future__ import annotations
 
@@ -50,9 +52,9 @@ from app.schemas.summaries import (
     TradeAreaSummary,
     YoyPoint,
 )
-from app.services import response_cache
+from app.services import exact, response_cache
 from app.services.grocery import read, store_dimension
-from app.services.grocery_repository import GroceryRepository, RowFilter, labor_mean
+from app.services.grocery_repository import GroceryRepository, RowFilter
 from app.services.grocery_source import DataState
 from app.services.periods import Period, compute_periods
 
@@ -76,21 +78,13 @@ def now() -> datetime:
     return datetime.now(UTC)
 
 
-def money(value: Any) -> float:
-    return round(float(value), 2)
-
-
-def ratio(value: Any) -> float:
-    return round(float(value), 6)
-
-
-def _share(part: float, whole: float) -> float:
-    return 0.0 if whole == 0 else ratio(part / whole)
+money = exact.money
+_share = exact.share
 
 
 def _labor_between(labor: pd.DataFrame, period: Period) -> float | None:
     mask = (labor["date"] >= period.start) & (labor["date"] <= period.end)
-    return labor_mean(labor.loc[mask, "labor_cost_pct"])
+    return exact.mean(labor.loc[mask, "labor_cost_pct"])
 
 
 def freshness(state: DataState) -> FreshnessOut:
@@ -173,7 +167,7 @@ def _store_period(
     return StorePeriodKpis(
         start=period.start,
         end=period.end,
-        total_sales=money(sum(float(r["total_sales"]) for r in days)),
+        total_sales=money(exact.total(r["total_sales"] for r in days)),
         total_transactions=sum(int(r["transaction_count"]) for r in days),
         avg_labor_cost_pct=_labor_between(labor, period),
         exception_count=sum(int(r["n"]) for r in _between(flags, period)),
@@ -201,7 +195,7 @@ def _build_dashboard(repo: GroceryRepository) -> dict[str, Any]:
     flags = _records(repo.flag_counts(RowFilter(start_date=first, end_date=last)))
     stores = _records(repo.store_totals(RowFilter()))
 
-    ranked = sorted(stores, key=lambda r: (-float(r["total_sales"]), int(r["store_id"])))
+    ranked = sorted(stores, key=lambda r: (-exact.dec(r["total_sales"]), int(r["store_id"])))
     top = [
         TopStore(
             store_id=int(r["store_id"]),
@@ -220,7 +214,7 @@ def _build_dashboard(repo: GroceryRepository) -> dict[str, Any]:
             yoy=None if periods.yoy is None else _store_period(daily, labor, flags, periods.yoy),
         )
 
-    sales_by_store = {int(r["store_id"]): float(r["total_sales"]) for r in stores}
+    sales_by_store = {int(r["store_id"]): exact.dec(r["total_sales"]) for r in stores}
     flags_by_store: dict[int, int] = {}
     for r in flags:
         sid = int(r["store_id"])
@@ -234,13 +228,13 @@ def _build_dashboard(repo: GroceryRepository) -> dict[str, Any]:
     trade_areas = []
     for profile in order:
         members = profiles[profile]
-        sales = sum(sales_by_store.get(s, 0.0) for s in members)
+        sales = exact.total(sales_by_store.get(s, exact.ZERO) for s in members)
         trade_areas.append(
             TradeAreaSummary(
                 trade_area_profile=profile,
                 store_count=len(members),
                 total_sales=money(sales),
-                avg_sales_per_store=money(sales / len(members)),
+                avg_sales_per_store=money(exact.divide(sales, len(members))),
                 exception_count=sum(flags_by_store.get(s, 0) for s in members),
             )
         )
@@ -248,9 +242,9 @@ def _build_dashboard(repo: GroceryRepository) -> dict[str, Any]:
     return {
         "window": DateWindow(start=first, end=last),
         "totals": DashboardTotals(
-            total_sales=money(sum(float(r["total_sales"]) for r in daily)),
+            total_sales=money(exact.total(r["total_sales"] for r in daily)),
             total_transactions=sum(int(r["transaction_count"]) for r in daily),
-            avg_labor_cost_pct=labor_mean(labor["labor_cost_pct"]),
+            avg_labor_cost_pct=exact.mean(labor["labor_cost_pct"]),
             exception_count=sum(int(r["n"]) for r in flags),
         ),
         "severity_counts": _severity(flags),
@@ -342,12 +336,12 @@ def _build_store(repo: GroceryRepository, store_id: int) -> dict[str, Any]:
 
     year = daily[-1]["date"].year
     current = [r for r in daily if r["date"].year == year]
-    prior = {r["date"]: float(r["total_sales"]) for r in daily if r["date"].year == year - 1}
+    prior = {r["date"]: r["total_sales"] for r in daily if r["date"].year == year - 1}
     year_filter = RowFilter(
         store_id=store_id, start_date=date(year, 1, 1), end_date=date(year, 12, 31)
     )
     departments = _records(repo.department_totals(["department_id"], year_filter))
-    department_sales = sum(float(r["net_sales"]) for r in departments)
+    department_sales = exact.total(r["net_sales"] for r in departments)
 
     yoy = []
     for r in current:
@@ -367,7 +361,7 @@ def _build_store(repo: GroceryRepository, store_id: int) -> dict[str, Any]:
         "prior_year": year - 1,
         "current_year_window": DateWindow(start=current[0]["date"], end=current[-1]["date"]),
         "totals": StoreTotals(
-            total_sales=money(sum(float(r["total_sales"]) for r in current)),
+            total_sales=money(exact.total(r["total_sales"] for r in current)),
             total_transactions=sum(int(r["transaction_count"]) for r in current),
             avg_labor_cost_pct=_labor_between(
                 repo.store_labor(RowFilter(store_id=store_id)),
@@ -380,7 +374,7 @@ def _build_store(repo: GroceryRepository, store_id: int) -> dict[str, Any]:
             StoreDepartmentShare(
                 department_id=int(r["department_id"]),
                 net_sales=money(r["net_sales"]),
-                revenue_share=_share(float(r["net_sales"]), department_sales),
+                revenue_share=_share(r["net_sales"], department_sales),
             )
             for r in departments
         ],
@@ -402,14 +396,13 @@ def get_store(store_id: int) -> StoreDetailOut:
 # /summary/departments
 # ---------------------------------------------------------------------------
 
-def _margin(weighted: Any, sales: Any) -> float | None:
-    return None if float(sales) == 0 else ratio(float(weighted) / float(sales))
+_margin = exact.margin
 
 
 def _build_departments(repo: GroceryRepository) -> dict[str, Any]:
     overview, duplicates = repo.department_overview()
     rows = _records(overview)
-    all_sales = sum(float(r["net_sales"]) for r in rows)
+    all_sales = exact.total(r["net_sales"] for r in rows)
     first, last = repo.window("department_daily_metrics")
     return {
         "window": _window(first, last),
@@ -421,7 +414,7 @@ def _build_departments(repo: GroceryRepository) -> dict[str, Any]:
                 units_sold=int(r["units_sold"]),
                 store_count=int(r["store_count"]),
                 gross_margin_pct=_margin(r["margin_weighted"], r["net_sales"]),
-                revenue_share=_share(float(r["net_sales"]), all_sales),
+                revenue_share=_share(r["net_sales"], all_sales),
             )
             for r in rows
         ],
@@ -442,14 +435,14 @@ def _department_period(
     own: list[dict[str, Any]], every: list[dict[str, Any]], period: Period
 ) -> DepartmentPeriodKpis:
     days = _between(own, period)
-    sales = sum(float(r["net_sales"]) for r in days)
-    all_sales = sum(float(r["net_sales"]) for r in _between(every, period))
+    sales = exact.total(r["net_sales"] for r in days)
+    all_sales = exact.total(r["net_sales"] for r in _between(every, period))
     return DepartmentPeriodKpis(
         start=period.start,
         end=period.end,
         net_sales=money(sales),
         transactions=sum(int(r["transactions"]) for r in days),
-        avg_daily_sales=money(sales / len(days)) if days else 0.0,
+        avg_daily_sales=money(exact.divide(sales, len(days))) if days else 0.0,
         revenue_share=_share(sales, all_sales),
     )
 
@@ -464,8 +457,8 @@ def _build_department(repo: GroceryRepository, department_id: int) -> dict[str, 
     dims = [store_dimension(r) for r in repo.dim_store_rows()]
     dim_by_id = {d.store_id: d for d in dims}
 
-    sales = sum(float(r["net_sales"]) for r in own)
-    all_sales = sum(float(r["net_sales"]) for r in every)
+    sales = exact.total(r["net_sales"] for r in own)
+    all_sales = exact.total(r["net_sales"] for r in every)
     data_first, data_last = every[0]["date"], every[-1]["date"]
     periods = compute_periods(data_first, data_last)
     department_periods = None
@@ -476,7 +469,7 @@ def _build_department(repo: GroceryRepository, department_id: int) -> dict[str, 
             yoy=None if periods.yoy is None else _department_period(own, every, periods.yoy),
         )
 
-    stores = sorted(by_store, key=lambda r: (-float(r["net_sales"]), int(r["store_id"])))
+    stores = sorted(by_store, key=lambda r: (-exact.dec(r["net_sales"]), int(r["store_id"])))
     return {
         "department_id": department_id,
         "window": DateWindow(start=own[0]["date"], end=own[-1]["date"]),
@@ -485,8 +478,8 @@ def _build_department(repo: GroceryRepository, department_id: int) -> dict[str, 
             net_sales=money(sales),
             transactions=sum(int(r["transactions"]) for r in own),
             units_sold=sum(int(r["units_sold"]) for r in own),
-            gross_margin_pct=_margin(sum(float(r["margin_weighted"]) for r in own), sales),
-            avg_daily_sales=money(sales / len(own)),
+            gross_margin_pct=_margin(exact.total(r["margin_weighted"] for r in own), sales),
+            avg_daily_sales=money(exact.divide(sales, len(own))),
             revenue_share=_share(sales, all_sales),
             store_count=len(by_store),
             total_stores=len(dims),
