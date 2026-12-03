@@ -1,6 +1,6 @@
 # Deploying to Cloud Run
 
-`.github/workflows/deploy.yml` is designed to build this repository's image, push it to Artifact Registry and deploy a new revision to Cloud Run in project `knot-shore`, region `us-central1`. It runs after the Tests workflow passes for a push to this repository's `main`, or by hand from the Actions tab on `main`. Runs started by pull requests or forks never reach the job: it requires the triggering run to be a `push` to `main` in this repository. Until the repository variable `GCP_PROJECT_ID` is set, the job is skipped, so merging it before the cloud setup produces no failed run.
+`.github/workflows/deploy.yml` builds this repository's image, pushes it to Artifact Registry and deploys a new revision to Cloud Run in project `knot-shore`, region `us-central1`. It runs after the Tests workflow passes for a push to this repository's `main`, or by hand from the Actions tab on `main`. Runs started by pull requests or forks never reach the job: it requires the triggering run to be a `push` to `main` in this repository. Until the repository variable `GCP_PROJECT_ID` is set, the job is skipped, so merging it before the cloud setup produces no failed run. GitHub registers workflows, and the `workflow_run` trigger that starts this one, only from the repository's default branch, so the Deploy workflow is registered and triggered only while `main` is the default branch.
 
 GitHub authenticates to Google Cloud with workload identity federation. No service account key is stored in GitHub or in this repository.
 
