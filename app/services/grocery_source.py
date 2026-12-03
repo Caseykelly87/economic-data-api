@@ -220,8 +220,10 @@ _url_warning_logged = False
 def _warn_invalid_url(problem: str) -> None:
     """Log once per process that DATABASE_URL is set but unusable."""
     global _url_warning_logged
-    if not _url_warning_logged:
+    with _lock:
+        first = not _url_warning_logged
         _url_warning_logged = True
+    if first:
         logger.warning("database_url_invalid", problem=problem, serving="bundled files")
 
 
