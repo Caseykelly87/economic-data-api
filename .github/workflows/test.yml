@@ -1,18 +1,29 @@
 name: Tests
 
 # Changes that only touch documentation or repository templates do not
-# run the suite. Anything else, including this workflow, does.
+# run the suite. Anything else, including this workflow, does. The prose
+# files are listed by name instead of "**/*.md" because
+# tests/contracts/etl_database_schema.md is read by the tests: a change to
+# it must run them.
 on:
   push:
     branches: [main, dev]
     paths-ignore:
-      - "**/*.md"
+      - "README.md"
+      - "CHANGELOG.md"
+      - "CONTRIBUTING.md"
+      - "FRONTEND_INTEGRATION.md"
+      - "__TESTING_NOTES.md"
       - "docs/**"
       - ".github/PULL_REQUEST_TEMPLATE.md"
   pull_request:
     branches: [main, dev]
     paths-ignore:
-      - "**/*.md"
+      - "README.md"
+      - "CHANGELOG.md"
+      - "CONTRIBUTING.md"
+      - "FRONTEND_INTEGRATION.md"
+      - "__TESTING_NOTES.md"
       - "docs/**"
       - ".github/PULL_REQUEST_TEMPLATE.md"
 
