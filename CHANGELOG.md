@@ -51,6 +51,10 @@ All notable changes to this project are recorded here. The format follows
 - A `DATABASE_URL` that cannot be parsed counts as not configured instead of failing every request.
 - Only the unfiltered `/summary/exceptions` set is cached, and the cache holds at most 32 entries.
 - Pipeline run times are returned in UTC whatever the database session's time zone.
+- The boot log reports `grocery_data_source` at info with `mode="database"` when `DATABASE_URL` is usable; the fixture warning is kept for a service that will serve the bundled files, and an unusable `DATABASE_URL` is named in it without repeating the value.
+- The one-time invalid `DATABASE_URL` warning flag is checked and set under the module lock.
+- CI no longer skips the suite for every `*.md` file: the root prose files and `docs/` are listed by name, so a change to `tests/contracts/etl_database_schema.md` runs the tests that read it.
+- The dashboard store-cap test runs the real service instead of a list sliced in the test.
 
 ## [1.1.0] - 2026-11-29
 
