@@ -21,7 +21,7 @@ from sqlalchemy import text
 
 from app.core.config import settings
 from app.main import app
-from app.services import grocery_source, mart_summaries, response_cache
+from app.services import grocery_source, mart_summaries, response_cache, summaries
 from tests.integration import grocery_db
 
 STORE_IDS = sorted(
@@ -314,16 +314,72 @@ def test_marts_built_before_source_load_id_are_answered_from_the_landing_tables(
     assert [health["marts"][m]["current"] for m in marts] == [False] * len(marts)
 
 
-def test_mart_answers_are_cached_and_landing_answers_are_not(client, use_database):
-    _get(client, "/summary/stores")
-    _get(client, "/summary/stores")
-    assert response_cache.stats()["hits"] == 1
+class _Clock:
+    def __init__(self) -> None:
+        self.now = 1000.0
+
+    def __call__(self) -> float:
+        return self.now
+
+
+@pytest.fixture
+def clock(monkeypatch) -> _Clock:
+    fake = _Clock()
+    monkeypatch.setattr(response_cache, "clock", fake)
+    return fake
+
+
+def test_landing_answers_are_cached_for_a_short_time(client, use_database, clock):
+    """While the marts are behind, each summary is computed from the
+    landing tables at most once per LANDING_TTL_SECONDS, not on every
+    request."""
     with pytest.MonkeyPatch.context() as m:
         m.setattr(mart_summaries, "_read", _unavailable)
-        response_cache.clear()
+        first = _get(client, "/summary/stores")
+        clock.now += summaries.LANDING_TTL_SECONDS - 1
+        again = _get(client, "/summary/stores")
+        assert response_cache.stats()["hits"] == 1
+        assert again["served_from"] == first["served_from"] == "landing"
+        clock.now += 2
         _get(client, "/summary/stores")
-        _get(client, "/summary/stores")
-        assert response_cache.stats() == {"hits": 0, "misses": 2, "entries": 0}
+        assert response_cache.stats()["hits"] == 1
+
+
+def test_a_mart_that_becomes_current_is_served_within_the_ttl(
+    client, use_database, restore_canonical, clock
+):
+    """Load, then a request answered from landing, then the build: the
+    mart answers once the landing entry has expired."""
+    day = date(2025, 6, 15)
+    run_id = _reload_with_store_raised(use_database, day, STORE_IDS[0], 0)
+    assert _get(client, "/summary/dashboard")["served_from"] == "landing"
+    _rebuilt(use_database, run_id, "dashboard_summary")
+    clock.now += 1
+    assert _get(client, "/summary/dashboard")["served_from"] == "landing"
+    clock.now += summaries.LANDING_TTL_SECONDS
+    assert _get(client, "/summary/dashboard")["served_from"] == "mart"
+
+
+def test_a_newer_load_is_seen_at_once_even_with_a_cached_landing_answer(
+    client, use_database, restore_canonical, clock
+):
+    day = date(2025, 6, 15)
+    _reload_with_store_raised(use_database, day, STORE_IDS[0], 0)
+    before = _get(client, "/summary/dashboard")
+    assert before["served_from"] == "landing"
+    _reload_with_store_raised(use_database, day, STORE_IDS[0], 500)
+    after = _get(client, "/summary/dashboard")
+    assert after["served_from"] == "landing"
+    assert after["totals"]["total_sales"] == pytest.approx(
+        before["totals"]["total_sales"] + 500, abs=0.005
+    )
+
+
+def test_mart_answers_are_cached_until_the_next_run(client, use_database, clock):
+    _get(client, "/summary/stores")
+    clock.now += 10 * summaries.LANDING_TTL_SECONDS
+    assert _get(client, "/summary/stores")["served_from"] == "mart"
+    assert response_cache.stats()["hits"] == 1
 
 
 def test_a_finished_run_invalidates_even_with_the_same_id(client, use_database, restore_canonical):
