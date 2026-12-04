@@ -246,6 +246,75 @@ def test_an_old_date_loaded_again_after_the_build_is_answered_from_the_landing_t
     assert point["total_sales"] == pytest.approx(expected, abs=0.005)
 
 
+def _reload_with_store_raised(engine, day, store_id, amount) -> int:
+    """Load ``day`` again under a new run with one store's sales raised."""
+    with engine.begin() as conn:
+        run_id = grocery_db.record_run(conn, date_from=day, date_to=day)
+        df = pd.read_parquet(grocery_db.FIXTURES / "store_daily_metrics.parquet")
+        df = df[df["date"] == day].copy()
+        df.loc[df["store_id"] == store_id, "total_sales"] += amount
+        grocery_db.insert_daily(conn, "store_daily_metrics", df, run_id)
+    return run_id
+
+
+def _rebuilt(engine, run_id, *marts) -> None:
+    """What a build leaves behind for the marts it got through: they
+    reflect ``run_id``. The others keep the load they were built from."""
+    with engine.begin() as conn:
+        for mart in marts:
+            column = "load_id" if mart == "store_day" else "source_load_id"
+            conn.execute(text(f"UPDATE marts.{mart} SET {column} = :run"), {"run": run_id})
+
+
+def test_serving_marts_behind_the_latest_load_are_answered_from_the_landing_tables(
+    client, use_database, restore_canonical
+):
+    """A build that rebuilt store_day, department_summary and
+    exception_list and then stopped (a failing test skips the rest)
+    after an existing date was loaded again. The window end has not
+    moved and store_day is current, but dashboard_summary and
+    store_summary still hold the old figures: they must not be served
+    as the mart."""
+    day = date(2025, 6, 15)
+    before = _get(client, "/summary/dashboard")
+    run_id = _reload_with_store_raised(use_database, day, STORE_IDS[0], 1000)
+    _rebuilt(use_database, run_id, "store_day", "department_summary", "exception_list")
+    response_cache.clear()
+
+    dashboard = _get(client, "/summary/dashboard")
+    assert dashboard["served_from"] == "landing"
+    assert dashboard["totals"]["total_sales"] == pytest.approx(
+        before["totals"]["total_sales"] + 1000, abs=0.005
+    )
+    assert _get(client, "/summary/stores")["served_from"] == "landing"
+    assert _get(client, f"/summary/stores/{STORE_IDS[0]}")["served_from"] == "landing"
+    assert _get(client, "/summary/departments")["served_from"] == "mart"
+    assert _get(client, "/summary/exceptions")["served_from"] == "mart"
+
+    health = _get(client, "/health")["grocery_pipeline"]
+    assert health["served_from"] == "landing"
+    assert health["marts"]["dashboard_summary"]["current"] is False
+    assert health["marts"]["store_summary"]["current"] is False
+    assert health["marts"]["department_summary"]["current"] is True
+    assert health["marts"]["exception_list"]["current"] is True
+
+
+def test_marts_built_before_source_load_id_are_answered_from_the_landing_tables(
+    client, use_database, restore_marts, monkeypatch
+):
+    """A database whose last build predates the column: not current."""
+    marts = ["dashboard_summary", "store_summary", "department_summary", "exception_list"]
+    with use_database.begin() as conn:
+        for mart in marts:
+            conn.execute(text(f"ALTER TABLE marts.{mart} DROP COLUMN source_load_id"))
+    for path in PORTAL_PATHS:
+        body = _get(client, path)
+        assert body["served_from"] == "landing", path
+    health = _get(client, "/health")["grocery_pipeline"]
+    assert health["served_from"] == "landing"
+    assert [health["marts"][m]["current"] for m in marts] == [False] * len(marts)
+
+
 def test_mart_answers_are_cached_and_landing_answers_are_not(client, use_database):
     _get(client, "/summary/stores")
     _get(client, "/summary/stores")
