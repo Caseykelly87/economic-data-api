@@ -22,10 +22,6 @@
       "rows": 476,
       "sha256": "8373a9a3507b2d578c04a28e9112a573ef9b855bb867b3dab3ad2c0a57f81c31"
     },
-    "store_day": {
-      "rows": 5848,
-      "sha256": "c807b3c294725053a80e529a198aa1901ae25139e9c87cb00f9a27bd079a3f13"
-    },
     "store_summary": {
       "rows": 3484,
       "sha256": "9727ed024ff047d2c00a199d37ecd59d3aa74c2ffb2c81a76f004a97c3a27bb6"

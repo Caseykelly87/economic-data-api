@@ -107,7 +107,7 @@ def test_macro_last_refresh_is_null_without_a_run_log(client, use_database):
 
 
 MARTS = ["dashboard_summary", "store_summary", "department_summary", "exception_list",
-         "store_day", "dim_store"]
+         "dim_store"]
 
 
 def test_health_lists_each_mart_and_what_the_summaries_are_served_from(client, use_database):

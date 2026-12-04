@@ -28,8 +28,6 @@ _DOC_TYPES = {
     "text": "TEXT",
     "timestamptz": "TIMESTAMP WITH TIME ZONE",
     "numeric(14, 2)": "NUMERIC(14, 2)",
-    "numeric(9, 4)": "NUMERIC(9, 4)",
-    "boolean": "BOOLEAN",
 }
 _COLUMN = re.compile(r"`([a-z_]+) (bigserial|bigint|integer|double precision|timestamptz|date|text)"
                      r"( not null)?`")

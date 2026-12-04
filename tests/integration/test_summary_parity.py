@@ -174,7 +174,6 @@ def restore_marts(grocery_engine) -> Iterator[None]:
         ("department_summary", "/summary/departments"),
         ("department_summary", f"/summary/departments/{DEPARTMENT_IDS[-1]}"),
         ("exception_list", "/summary/exceptions"),
-        ("store_day", "/summary/dashboard"),
     ],
 )
 def test_a_missing_mart_is_answered_from_the_landing_tables(
@@ -230,7 +229,7 @@ def test_an_old_date_loaded_again_after_the_build_is_answered_from_the_landing_t
     client, use_database, restore_canonical
 ):
     """The window end does not move, but the mart no longer reflects the
-    landing rows: the store_day watermark shows it."""
+    landing rows: its source_load_id is behind the new run."""
     day = date(2024, 2, 12)
     with use_database.begin() as conn:
         run_id = grocery_db.record_run(conn, date_from=day, date_to=day)
@@ -262,8 +261,7 @@ def _rebuilt(engine, run_id, *marts) -> None:
     reflect ``run_id``. The others keep the load they were built from."""
     with engine.begin() as conn:
         for mart in marts:
-            column = "load_id" if mart == "store_day" else "source_load_id"
-            conn.execute(text(f"UPDATE marts.{mart} SET {column} = :run"), {"run": run_id})
+            conn.execute(text(f"UPDATE marts.{mart} SET source_load_id = :run"), {"run": run_id})
 
 
 def test_serving_marts_behind_the_latest_load_are_answered_from_the_landing_tables(
@@ -278,7 +276,8 @@ def test_serving_marts_behind_the_latest_load_are_answered_from_the_landing_tabl
     day = date(2025, 6, 15)
     before = _get(client, "/summary/dashboard")
     run_id = _reload_with_store_raised(use_database, day, STORE_IDS[0], 1000)
-    _rebuilt(use_database, run_id, "store_day", "department_summary", "exception_list")
+    # store_day was rebuilt too; the API no longer reads it.
+    _rebuilt(use_database, run_id, "department_summary", "exception_list")
     response_cache.clear()
 
     dashboard = _get(client, "/summary/dashboard")

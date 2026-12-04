@@ -6,15 +6,14 @@ worked out and rounded, tests/contracts/etl_database_schema.md section
 2), so this module maps columns to response fields and does no
 arithmetic.
 
-Every statement also reads whether the mart is current, in the same
-round trip:
-
-- its window end equals the latest date in the matching landing table
-  (catches a load the build has not seen yet), and
-- the newest ``load_id`` in ``marts.store_day`` equals the newest in
-  ``grocery.store_daily_metrics`` (catches an old date loaded again
-  after the last build: every load writes store rows, and the build
-  that consumes it rebuilds store_day before the serving marts).
+Every statement also reads whether the mart it answers from is
+current, in the same round trip. Each serving mart records on every row
+the landing load it reflects (``source_load_id``). Every load, of a new
+date or an old date again, writes store rows under a new, higher run
+id, so the mart is current exactly when its ``source_load_id`` equals
+``max(load_id)`` of ``grocery.store_daily_metrics``. The check reads the
+mart itself, not an upstream mart: a build can rebuild the daily marts
+and stop before the serving marts (a failing test skips them).
 
 A mart that is missing (before the first build of a release that adds
 it), unreadable (no grant), of an older shape (a column missing) or not
@@ -92,28 +91,38 @@ class NotFound(LookupError):
 # One statement per request
 # ---------------------------------------------------------------------------
 
-_WATERMARKS = """
-    (select max(load_id) from marts.store_day) as mart_load_id,
-    (select max(load_id) from grocery.store_daily_metrics) as landing_load_id
+def _currency(mart: str, source: str) -> str:
+    """The columns that decide whether ``mart`` is current: the lowest
+    and highest load it reflects (the same on every row of a current
+    build), the landing tables' newest load, and whether ``source`` (the
+    landing table the mart's rows come from) is empty, which makes an
+    empty mart current."""
+    return f"""
+    (select min(source_load_id) from marts.{mart}) as mart_low,
+    (select max(source_load_id) from marts.{mart}) as mart_high,
+    (select max(load_id) from grocery.store_daily_metrics) as landing_load_id,
+    not exists (select 1 from grocery.{source}) as source_empty
 """
+
+
+def _is_current(row: Row) -> bool:
+    if row["mart_low"] is None:
+        return bool(row["source_empty"])
+    return bool(row["mart_low"] == row["mart_high"] == row["landing_load_id"])
 
 
 def _columns(table: Table, alias: str) -> str:
     return ", ".join(f"{alias}.{c.name}" for c in table.columns)
 
 
-def _statement(
-    table: Table, mart_end: str, landing: str, where: str, order: str
-) -> str:
+def _statement(table: Table, source: str, where: str, order: str) -> str:
     """The currency figures, left-joined to the mart's rows for this
     request, so a request that matches no row still gets one row back."""
     return f"""
-select currency.mart_end, currency.landing_end, currency.mart_load_id,
-       currency.landing_load_id, {_columns(table, "r")}
+select currency.mart_low, currency.mart_high, currency.landing_load_id,
+       currency.source_empty, {_columns(table, "r")}
 from (
-    select ({mart_end}) as mart_end,
-           (select max(date) from grocery.{landing}) as landing_end,
-           {_WATERMARKS}
+    select {_currency(table.name, source)}
 ) as currency
 left join lateral (
     select * from marts.{table.name} where {where}
@@ -132,12 +141,7 @@ def _read(engine: Engine, mart: str, sql: str, params: dict[str, Any]) -> list[R
         logger.warning("mart_unreadable", mart=mart, pgcode=pgcode,
                        error_type=type(exc.orig).__name__)
         raise MartUnavailable(mart, "unreadable") from None
-    first = rows[0]
-    current = (
-        first["mart_end"] == first["landing_end"]
-        and first["mart_load_id"] == first["landing_load_id"]
-    )
-    if not current:
+    if not _is_current(rows[0]):
         logger.info("mart_not_current", mart=mart)
         raise MartUnavailable(mart, "not_current")
     return rows
@@ -175,10 +179,11 @@ def _section(rows: Sequence[Row], key: str, value: str) -> list[Row]:
 # /summary/dashboard
 # ---------------------------------------------------------------------------
 
+_DASHBOARD_END = "select period_end from marts.dashboard_summary where section = 'window'"
+
 _DASHBOARD_SQL = _statement(
     dashboard_summary,
-    mart_end="select period_end from marts.dashboard_summary where section = 'window'",
-    landing="store_daily_metrics",
+    source="store_daily_metrics",
     where="true",
     order="r.section, r.sort_order nulls last, r.period nulls last, r.date nulls last",
 )
@@ -257,16 +262,14 @@ _STORE_END = (
 
 _STORES_SQL = _statement(
     store_summary,
-    mart_end=_STORE_END,
-    landing="store_daily_metrics",
+    source="store_daily_metrics",
     where="section = 'store'",
     order="r.store_id",
 )
 
 _STORE_SQL = _statement(
     store_summary,
-    mart_end=_STORE_END,
-    landing="store_daily_metrics",
+    source="store_daily_metrics",
     where="store_id = :store_id",
     order="case r.section when 'store' then 0 when 'day' then 1 when 'department' then 2 "
     "else 3 end, r.date nulls last, r.department_id nulls last, r.rule_id nulls last",
@@ -356,16 +359,14 @@ _DEPARTMENT_END = (
 
 _DEPARTMENTS_SQL = _statement(
     department_summary,
-    mart_end=_DEPARTMENT_END,
-    landing="department_daily_metrics",
+    source="department_daily_metrics",
     where="period_grain = 'window'",
     order="r.department_id",
 )
 
 _DEPARTMENT_SQL = _statement(
     department_summary,
-    mart_end=_DEPARTMENT_END,
-    landing="department_daily_metrics",
+    source="department_daily_metrics",
     where="department_id = :department_id",
     order="case r.period_grain when 'window' then 0 when 'period' then 1 when 'store' then 2 "
     "else 3 end, r.period nulls last, r.sort_order nulls last, r.date nulls last",
@@ -478,9 +479,7 @@ facets as (
     from matching
 ),
 currency as (
-    select (select max(date) from marts.exception_list) as mart_end,
-           (select max(date) from grocery.anomaly_flags) as landing_end,
-           {_WATERMARKS}
+    select {_currency("exception_list", "anomaly_flags")}
 )
 select currency.*, facets.*, page.date, page.store_id, page.rule_id, page.actual_value,
        page.expected_low, page.expected_high, page.distance_from_band, page.severity_score,
@@ -531,48 +530,40 @@ def exceptions(
 # /health
 # ---------------------------------------------------------------------------
 
-# Each mart the summaries read: the statement for its last date and the
-# landing table that date is compared with (None for the dimension).
-_HEALTH: dict[str, tuple[str | None, str | None]] = {
-    "dashboard_summary": (
-        "select period_end from marts.dashboard_summary where section = 'window'",
-        "store_daily_metrics",
-    ),
+# Each serving mart: the statement for its last date (shown, not used to
+# judge currency) and the landing table its rows come from.
+_HEALTH: dict[str, tuple[str, str]] = {
+    "dashboard_summary": (_DASHBOARD_END, "store_daily_metrics"),
     "store_summary": (_STORE_END, "store_daily_metrics"),
     "department_summary": (_DEPARTMENT_END, "department_daily_metrics"),
     "exception_list": ("select max(date) from marts.exception_list", "anomaly_flags"),
-    "store_day": ("select max(date) from marts.store_day", "store_daily_metrics"),
-    "dim_store": (None, None),
 }
+UNREADABLE = {"readable": False, "current": False, "data_through": None}
+
+
+def _probe(engine: Engine, name: str, sql: str) -> Row | None:
+    """One statement; None when the mart cannot be read."""
+    try:
+        with engine.connect() as conn:
+            row = conn.execute(text(sql)).mappings().first()
+    except ProgrammingError as exc:
+        logger.warning("mart_unreadable", mart=name, pgcode=getattr(exc.orig, "pgcode", None),
+                       error_type=type(exc.orig).__name__)
+        return None
+    return {} if row is None else dict(row)
 
 
 def health(engine: Engine) -> dict[str, dict[str, Any]]:
-    """For each mart: readable, current (it would answer a request) and
-    its last date. One statement per mart, so one unreadable mart does
-    not hide the others. Connection errors propagate."""
+    """For each mart the summaries read: readable, current (judged as the
+    summaries judge it, so it says whether they answer from the mart)
+    and its last date. One statement per mart, so one unreadable mart
+    does not hide the others. Connection errors propagate."""
     out: dict[str, dict[str, Any]] = {}
-    for name, (end_sql, landing) in _HEALTH.items():
-        if end_sql is None:
-            sql = f"select null as mart_end, true as current from marts.{name} limit 1"
-        else:
-            sql = f"""
-select ({end_sql}) as mart_end,
-       ({end_sql}) is not distinct from (select max(date) from grocery.{landing})
-       and (select max(load_id) from marts.store_day)
-           is not distinct from (select max(load_id) from grocery.store_daily_metrics)
-       as current
-"""
-        try:
-            with engine.connect() as conn:
-                row = conn.execute(text(sql)).mappings().first()
-        except ProgrammingError as exc:
-            logger.warning("mart_unreadable", mart=name, pgcode=getattr(exc.orig, "pgcode", None),
-                           error_type=type(exc.orig).__name__)
-            out[name] = {"readable": False, "current": False, "data_through": None}
-            continue
-        out[name] = {
-            "readable": True,
-            "current": True if row is None else bool(row["current"]),
-            "data_through": None if row is None else row["mart_end"],
+    for name, (end_sql, source) in _HEALTH.items():
+        row = _probe(engine, name, f"select ({end_sql}) as mart_end, {_currency(name, source)}")
+        out[name] = UNREADABLE if row is None else {
+            "readable": True, "current": _is_current(row), "data_through": row["mart_end"],
         }
+    readable = _probe(engine, "dim_store", "select 1 from marts.dim_store limit 1") is not None
+    out["dim_store"] = {"readable": readable, "current": readable, "data_through": None}
     return out
