@@ -9,8 +9,8 @@ All notable changes to this project are recorded here. The format follows
 ### Added
 - The `/summary/*` endpoints read the ETL's dbt serving marts in database mode, one statement
   per request, and fall back to the landing tables when a mart is missing, unreadable, of an
-  older shape or behind the latest load (its last date, and the newest `load_id` in
-  `marts.store_day`, against the landing tables). Landing answers are not cached.
+  older shape or behind the latest load (each mart's `source_load_id` against the newest
+  `load_id` of the landing store table). Landing answers are cached for 60 seconds.
 - `served_from` (`mart`, `landing` or `fixture`) on every summary response, and
   `grocery_pipeline.served_from` and `grocery_pipeline.marts` (readable, current, last date per
   mart) on `/health`.
@@ -24,6 +24,35 @@ All notable changes to this project are recorded here. The format follows
   database the ETL built.
 - `scripts/check_etl_contract.py` also compares the pinned mart columns with the ETL's dbt
   contracts.
+- `limit` (1 to 1000, default 1000) and `offset` (0 to 100000, default 0) on
+  `/summary/exceptions`. `total` and the counts still cover every flag in the range, and
+  `truncated` is true while flags remain after the page. A call without parameters returns
+  the same payload as before.
+- `macro_pipeline.last_refresh` on `/health`: status, run id and finish time of the latest
+  pipeline run whose `macro_status` is set and not `skipped`, or `null`. It changes no status.
+
+### Changed
+- Summary figures are computed from exact decimals and rounded half away from zero, as the
+  marts do, in the landing fallback and from the files. An exact half cent (common in an average
+  over two stores) used to round either way depending on the float sum. No figure on the frozen
+  window changes.
+- The pinned schema document lists the marts the API reads with their contract columns;
+  `marts.department_summary` has period, store and day rows instead of month rows.
+- The departments summary no longer reads the mart inside the repository; the repository answers
+  from the landing tables only.
+- The boot log reports `grocery_data_source` at info with `mode="database"` when `DATABASE_URL` is usable; the fixture warning is kept for a service that will serve the bundled files, and an unusable `DATABASE_URL` is named in it without repeating the value.
+- The one-time invalid `DATABASE_URL` warning flag is checked and set under the module lock.
+- CI no longer skips the suite for every `*.md` file: the root prose files and `docs/` are listed by name, so a change to `tests/contracts/etl_database_schema.md` runs the tests that read it.
+- The dashboard store-cap test runs the real service instead of a list sliced in the test.
+- The grocery data state (latest date and latest pipeline run) is read in one SQL statement
+  per request instead of three; a database with a missing table still takes the separate
+  checks.
+- Route tests that only returned a mocked response and checked that it came back are removed;
+  the routes are covered by the service, contract and parity tests.
+
+## [1.2.0] - 2026-12-02
+
+### Added
 - Database mode for the grocery endpoints. With `DATABASE_URL` set and rows in
   `grocery.store_daily_metrics`, filters, ordering and pagination run in SQL over the ETL's
   landing tables; otherwise the bundled files are served as before. Ties are ordered by
@@ -50,22 +79,8 @@ All notable changes to this project are recorded here. The format follows
 - `DB_POOL_TIMEOUT`. A busy database (no free pooled connection in time, or a statement
   cancelled by `statement_timeout`) answers 503 with `Retry-After: 5` and leaves database mode on;
   only a failed connection switches to the bundled files.
-- `limit` (1 to 1000, default 1000) and `offset` (0 to 100000, default 0) on
-  `/summary/exceptions`. `total` and the counts still cover every flag in the range, and
-  `truncated` is true while flags remain after the page. A call without parameters returns
-  the same payload as before.
-- `macro_pipeline.last_refresh` on `/health`: status, run id and finish time of the latest
-  pipeline run whose `macro_status` is set and not `skipped`, or `null`. It changes no status.
 
 ### Changed
-- Summary figures are computed from exact decimals and rounded half away from zero, as the
-  marts do, in the landing fallback and from the files. An exact half cent (common in an average
-  over two stores) used to round either way depending on the float sum. No figure on the frozen
-  window changes.
-- The pinned schema document lists the marts the API reads with their contract columns;
-  `marts.department_summary` has period, store and day rows instead of month rows.
-- The departments summary no longer reads the mart inside the repository; the repository answers
-  from the landing tables only.
 - `/health` reports per data set `source`, `readable` and `data_through`, plus `reason`,
   `last_run` and `stale`; `files` is now `datasets`.
 - `store_id` and `department_id` accept any positive integer; unknown ids return an empty page
@@ -82,15 +97,6 @@ All notable changes to this project are recorded here. The format follows
 - A `DATABASE_URL` that cannot be parsed counts as not configured instead of failing every request.
 - Only the unfiltered `/summary/exceptions` set is cached, and the cache holds at most 32 entries.
 - Pipeline run times are returned in UTC whatever the database session's time zone.
-- The boot log reports `grocery_data_source` at info with `mode="database"` when `DATABASE_URL` is usable; the fixture warning is kept for a service that will serve the bundled files, and an unusable `DATABASE_URL` is named in it without repeating the value.
-- The one-time invalid `DATABASE_URL` warning flag is checked and set under the module lock.
-- CI no longer skips the suite for every `*.md` file: the root prose files and `docs/` are listed by name, so a change to `tests/contracts/etl_database_schema.md` runs the tests that read it.
-- The dashboard store-cap test runs the real service instead of a list sliced in the test.
-- The grocery data state (latest date and latest pipeline run) is read in one SQL statement
-  per request instead of three; a database with a missing table still takes the separate
-  checks.
-- Route tests that only returned a mocked response and checked that it came back are removed;
-  the routes are covered by the service, contract and parity tests.
 
 ## [1.1.0] - 2026-11-29
 
