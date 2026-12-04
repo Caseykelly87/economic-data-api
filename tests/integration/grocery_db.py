@@ -151,8 +151,10 @@ def load_marts(engine: Engine, run_id: int) -> None:
     with engine.begin() as conn:
         for table in MART_TABLES:
             rows = pq.read_table(MART_FIXTURES / f"{table.name}.parquet").to_pylist()
-            if "load_id" in table.c:
-                rows = [{**r, "load_id": run_id} for r in rows]
+            # The captured marts reflect the canonical load; here that is run_id.
+            for column in ("load_id", "source_load_id"):
+                if column in table.c:
+                    rows = [{**r, column: run_id} for r in rows]
             if rows:
                 conn.execute(insert(table), rows)
 

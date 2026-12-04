@@ -139,6 +139,7 @@ dashboard_summary = Table(
     Column("info_count", Integer),
     Column("warning_count", Integer),
     Column("critical_count", Integer),
+    Column("source_load_id", BigInteger),
     schema="marts",
 )
 
@@ -184,6 +185,7 @@ store_summary = Table(
     Column("distance_from_band", Double),
     Column("severity_score", Double),
     Column("severity_level", Text),
+    Column("source_load_id", BigInteger),
     schema="marts",
 )
 
@@ -213,6 +215,7 @@ department_summary = Table(
     Column("data_start", Date),
     Column("data_end", Date),
     Column("total_stores", Integer),
+    Column("source_load_id", BigInteger),
     schema="marts",
 )
 
@@ -229,6 +232,7 @@ exception_list = Table(
     Column("severity_score", Double),
     Column("severity_level", Text),
     Column("load_id", BigInteger),
+    Column("source_load_id", BigInteger),
     schema="marts",
 )
 

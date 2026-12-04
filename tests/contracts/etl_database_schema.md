@@ -63,6 +63,7 @@ dbt builds these after every load (`python run_dbt.py build`); each has an enfor
 | `info_count` | integer | Window flags at info severity (window row). |
 | `warning_count` | integer | Window flags at warning severity (window row). |
 | `critical_count` | integer | Window flags at critical severity (window row). |
+| `source_load_id` | bigint | The landing load this mart reflects, on every row: the lowest of what its inputs were built from, each being max(load_id) of grocery.store_daily_metrics when that input read the landing tables. A value below the landing tables' current max(load_id) means the mart is behind them. |
 
 `marts.store_summary`: serves `GET /summary/stores` (the `store` rows) and `GET /summary/stores/{store_id}` (every row of the store); rows told apart by `section` (`store`, `day`, `department`, `flag`); rebuilt in full on every build.
 
@@ -107,6 +108,7 @@ dbt builds these after every load (`python run_dbt.py build`); each has an enfor
 | `distance_from_band` | double precision | As landed (flag rows). |
 | `severity_score` | double precision | As landed (flag rows). |
 | `severity_level` | text | As landed (flag rows). |
+| `source_load_id` | bigint | The landing load this mart reflects, on every row: the lowest of what its inputs were built from, each being max(load_id) of grocery.store_daily_metrics when that input read the landing tables. A value below the landing tables' current max(load_id) means the mart is behind them. |
 
 `marts.department_summary`: serves `GET /summary/departments` (the `window` rows) and `GET /summary/departments/{department_id}` (every row of the department); rows told apart by `period_grain` (`window`, `period`, `store`, `day`); rebuilt in full on every build.
 
@@ -135,6 +137,7 @@ dbt builds these after every load (`python run_dbt.py build`); each has an enfor
 | `data_start` | date | First date of any department row (window rows). |
 | `data_end` | date | Last date of any department row (window rows). |
 | `total_stores` | integer | Stores in the store dimension (window rows). |
+| `source_load_id` | bigint | The landing load this mart reflects, on every row: the lowest of what its inputs were built from, each being max(load_id) of grocery.store_daily_metrics when that input read the landing tables. A value below the landing tables' current max(load_id) means the mart is behind them. |
 
 `marts.exception_list`: serves `GET /summary/exceptions`; one row per flag, primary key `(date, store_id, rule_id)`; incremental by date.
 
@@ -150,6 +153,7 @@ dbt builds these after every load (`python run_dbt.py build`); each has an enfor
 | `severity_score` | double precision | Distance in band half-widths, or abs(z). |
 | `severity_level` | text | info, warning or critical. |
 | `load_id` | bigint | The pipeline run that wrote the landed flag. |
+| `source_load_id` | bigint | The landing load the table reflects, the same on every row: max(load_id) of grocery.store_daily_metrics when the last build read the landing tables. Below the landing tables' current max(load_id) means the table is behind. |
 
 `marts.dim_store`: store names for `GET /summary/exceptions`; one row per store.
 
