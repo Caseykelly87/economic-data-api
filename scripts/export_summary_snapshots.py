@@ -48,8 +48,6 @@ from typing import Any
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-# The app logs every request; a command line tool only needs errors.
-os.environ.setdefault("LOG_LEVEL", "ERROR")
 
 FORMAT = 1
 ENVELOPE = ("freshness", "served_from")
@@ -192,4 +190,8 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
+    # The app logs every request it answers; on the command line only
+    # errors are wanted. Set before the app is imported, and only here, so
+    # importing this module (the tests do) changes nothing.
+    os.environ.setdefault("LOG_LEVEL", "ERROR")
     sys.exit(main())
