@@ -110,13 +110,13 @@ Files are cached in memory, keyed on path, modification time and size. When the 
 
 Each `/summary/*` response says what answered it in `served_from`:
 
-1. **`mart`.** In database mode each endpoint reads its serving mart, built by the ETL's dbt project after every load (`marts.dashboard_summary`, `marts.store_summary`, `marts.department_summary`, `marts.exception_list` with `marts.dim_store`), with one statement. The marts hold the finished figures, so the API maps columns to fields and does no arithmetic. The same statement checks that the mart is current: its last date equals the landing tables' latest date, and the newest `load_id` in `marts.store_day` equals the newest in `grocery.store_daily_metrics` (an old date loaded again after the last build leaves the last date unchanged but moves the load id).
-2. **`landing`.** When the mart is missing (the API can deploy before the first build that creates it), cannot be read (no grant), has an older shape, or is behind the latest load (the daily job records its run before its dbt build), the same figures are computed with SQL over the landing tables and Python.
+1. **`mart`.** In database mode each endpoint reads its serving mart, built by the ETL's dbt project after every load (`marts.dashboard_summary`, `marts.store_summary`, `marts.department_summary`, `marts.exception_list` with `marts.dim_store`), with one statement. The marts hold the finished figures, so the API maps columns to fields and does no arithmetic. The same statement checks that the mart is current: each serving mart records on every row the landing load it reflects (`source_load_id`), and it is current exactly when that equals `max(load_id)` of `grocery.store_daily_metrics`. Every load, of a new date or of an old date again, writes store rows under a new, higher run id, so a mart the last build did not get through (a failing test skips it) is never served as the mart.
+2. **`landing`.** When the mart is missing (the API can deploy before the first build that creates it), cannot be read (no grant), has an older shape (no `source_load_id`), or is behind the latest load (the daily job records its run before its dbt build), the same figures are computed with SQL over the landing tables and Python.
 3. **`fixture`.** In file mode the same code computes them from the bundled files.
 
 All three give identical figures: sums are exact decimals, and money is rounded to 2 decimals and ratios to 6, half away from zero, once, on the final figure (`app/services/exact.py`). That is the marts' rule, so even an exact half cent, common in an average over two stores, rounds the same way on every path. The parity tests hold the three paths equal.
 
-Mart and file answers are cached in memory per process, keyed on the latest `ops.pipeline_runs` row (id, status, finish time) in database mode and on the files' identity in file mode. A new or finished run is visible on the next request. Landing answers are not cached, so the first request after the dbt build reads the mart. The cache holds at most 32 entries; row endpoints and `/summary/exceptions` requests with any parameter are not cached.
+Mart and file answers are cached in memory per process, keyed on the latest `ops.pipeline_runs` row (id, status, finish time) in database mode and on the files' identity in file mode. A new or finished run is visible on the next request. Landing answers are cached for 60 seconds (`LANDING_TTL_SECONDS`): a newer load changes the key and is seen at once, a mart whose build has finished is served at most a minute later, and a fallback that lasts (before the first build, a missing grant, a failing build) costs one landing computation per summary per minute instead of one per request. The cache holds at most 32 entries; row endpoints and `/summary/exceptions` requests with any parameter are not cached.
 
 ---
 
@@ -194,7 +194,6 @@ Every response, including 500s, carries an `X-Request-ID` header, and the CORS h
       "store_summary": {"readable": true, "current": true, "data_through": "2026-12-01"},
       "department_summary": {"readable": true, "current": true, "data_through": "2026-12-01"},
       "exception_list": {"readable": true, "current": true, "data_through": "2026-11-30"},
-      "store_day": {"readable": true, "current": true, "data_through": "2026-12-01"},
       "dim_store": {"readable": true, "current": true, "data_through": null}
     }
   },
@@ -211,7 +210,7 @@ Every response, including 500s, carries an `X-Request-ID` header, and the CORS h
 - `data_through` is the latest date in the store daily metrics; `last_run` is the latest row of `ops.pipeline_runs` (null in file mode); `stale` is true in database mode when `data_through` is more than 2 days before today's date in America/Chicago.
 - `datasets.*.readable` is a real read: a query in database mode; in file mode the parquet footer or the JSON document is parsed. A missing or truncated file is `false`.
 - `grocery_pipeline.status` is `healthy` when every data set is readable, `unavailable` otherwise.
-- `grocery_pipeline.marts` (database mode; `null` in file mode) lists each dbt mart the summaries read: `readable` (the role can read it), `current` (it covers the latest load, so the summaries it serves come from it) and its last date. `served_from` is `mart` when every mart is current, `landing` when at least one summary falls back to the landing tables, `fixture` in file mode. A mart that cannot be read changes no status: the summaries still answer, from the landing tables.
+- `grocery_pipeline.marts` (database mode; `null` in file mode) lists each dbt mart the summaries read: `readable` (the role can read it), `current` (its `source_load_id` is the latest load, so the summaries it serves come from it) and its last date. `served_from` is `mart` when every mart is current, `landing` when at least one summary falls back to the landing tables, `fixture` in file mode. A mart that cannot be read changes no status: the summaries still answer, from the landing tables.
 - The payload is described in the OpenAPI document by `HealthOut` for both 200 and 503.
 - `macro_pipeline.status` is `healthy` (a `SELECT 1` succeeded), `unavailable` (database configured but the query failed; `reason` is `database unreachable`) or `not_configured`.
 - `macro_pipeline.last_refresh` is the latest `ops.pipeline_runs` row whose `macro_status` is set and not `skipped`: `{status, run_id, finished_at}`, with `status` the run's `macro_status` (`succeeded` or `failed`) and `finished_at` in UTC. It is `null` when there is no such run, no database answers, or the run log cannot be read. It is information only: a failed refresh changes no status.
