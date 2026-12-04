@@ -8,9 +8,12 @@ they compute them from the bundled files. ``served_from`` in every
 response says which: "mart", "landing" or "fixture".
 
 Mart and file results are cached per data token
-(app.services.response_cache). Landing results are not: they are the
-fallback while a build is pending, and the next request should find the
-mart as soon as the build is done. The freshness block is computed on
+(app.services.response_cache). Landing results are cached for
+LANDING_TTL_SECONDS only: the daily job records its run before its dbt
+build, so a landing answer cached for the whole run would outlive the
+build, while recomputing it on every request is what the marts exist
+to avoid when the fallback lasts (before the first build, a missing
+grant, a failing build). The freshness block is computed on
 every response because it depends on the clock.
 
 Arithmetic: exact decimals (app.services.exact), money rounded to 2
@@ -68,6 +71,15 @@ from app.services.mart_summaries import TOP_STORES, MartUnavailable, NotFound
 from app.services.periods import Period, compute_periods
 
 T = TypeVar("T")
+
+# How long a landing answer is reused. A newer load changes the data
+# token and is seen at once; a mart that becomes current (its build
+# finished) is served at most this long after. One minute bounds the
+# fallback's cost to one computation per summary per minute per
+# instance, which a cold Neon compute and the read role's 5 s statement
+# timeout absorb, and the delay after a build to well under the time
+# the daily job takes to warm the portal.
+LANDING_TTL_SECONDS = 60
 
 CHICAGO = ZoneInfo("America/Chicago")
 STALE_AFTER_DAYS = 2
@@ -135,20 +147,27 @@ def _serve(
     with ``served_from`` set, and the freshness block."""
 
     def run(repo: GroceryRepository, state: DataState) -> Body:
-        key = (service, args, state.token)
+        def key(source: str) -> Hashable:
+            return (service, args, state.token, source)
 
-        def build(source: str, compute: Callable[[], Body]) -> Body:
-            def labelled() -> Body:
-                return {**compute(), "served_from": source}
+        def cached(source: str) -> Body | None:
+            return response_cache.get(key(source)) if cache else None  # type: ignore[return-value]
 
-            return response_cache.get_or_build(key, labelled) if cache else labelled()
+        def store(source: str, body: Body, ttl: float | None = None) -> Body:
+            body = {**body, "served_from": source}
+            if cache:
+                response_cache.put(key(source), body, ttl)
+            return body
 
-        if isinstance(repo, DatabaseRepository):
-            try:
-                return build("mart", lambda: from_mart(repo.engine))
-            except MartUnavailable:
-                return {**from_rows(repo), "served_from": "landing"}
-        return build("fixture", lambda: from_rows(repo))
+        if not isinstance(repo, DatabaseRepository):
+            return cached("fixture") or store("fixture", from_rows(repo))
+        hit = cached("mart") or cached("landing")
+        if hit is not None:
+            return hit
+        try:
+            return store("mart", from_mart(repo.engine))
+        except MartUnavailable:
+            return store("landing", from_rows(repo), LANDING_TTL_SECONDS)
 
     body, state = read(service, run)
     return body, freshness(state)
