@@ -112,7 +112,10 @@ Fixture mode, no database configured:
       }
     },
     "served_from": "fixture",
-    "marts": null
+    "marts": null,
+    "recent_runs": [],
+    "on_target": null,
+    "target_data_through": "2026-12-01"
   },
   "macro_pipeline": {
     "status": "not_configured",
@@ -137,6 +140,9 @@ Fixture mode, no database configured:
 | `grocery_pipeline.datasets.<name>.data_through` | latest date for the three daily data sets, `null` for the others |
 | `grocery_pipeline.served_from` | what the `/summary/*` endpoints answer from: `mart` (every mart current), `landing` (at least one summary falls back to the landing tables) or `fixture` (file mode) |
 | `grocery_pipeline.marts` | database mode: each dbt mart the summaries read, `{readable, current, data_through}` (`current`: it covers the latest load; `data_through` is `null` for `dim_store`); `null` in file mode. A mart that cannot be read changes no status |
+| `grocery_pipeline.recent_runs` | the last 7 rows of `ops.pipeline_runs`, newest first: `{run_id, status, macro_status, trigger, started_at, finished_at, duration_seconds, rows_store, rows_department, rows_flags}` (times in UTC; `duration_seconds` and `finished_at` are `null` while the run is unfinished; `trigger` is `null` for a run started without one and until the ETL's `trigger` column exists). `[]` in file mode or when the run log cannot be read. Changes no status |
+| `grocery_pipeline.target_data_through` | the date the data should reach now: yesterday in America/Chicago once 09:00 there has passed, the day before yesterday until then. Always present |
+| `grocery_pipeline.on_target` | database mode: `data_through` has reached `target_data_through`. `null` in file mode. Changes no status |
 | `macro_pipeline.status` | `healthy`, `unavailable` (with `reason: "database unreachable"`) or `not_configured` (with a `reason` naming the missing settings) |
 | `macro_pipeline.last_refresh` | `{status, run_id, finished_at}` of the latest pipeline run whose `macro_status` is set and not `skipped` (`status` is that `macro_status`: `succeeded` or `failed`; `finished_at` in UTC, `null` while the run is unfinished), or `null` when there is no such run, no database answers or the run log cannot be read. Information only: it changes no status |
 
