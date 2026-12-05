@@ -1277,6 +1277,18 @@
             "title": "Mode",
             "type": "string"
           },
+          "on_target": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Whether data_through has reached target_data_through. Null when the files are served.",
+            "title": "On Target"
+          },
           "reason": {
             "anyOf": [
               {
@@ -1293,6 +1305,14 @@
               }
             ],
             "title": "Reason"
+          },
+          "recent_runs": {
+            "description": "The last seven rows of ops.pipeline_runs, newest first; empty when the files are served or the run log cannot be read.",
+            "items": {
+              "$ref": "#/components/schemas/RecentRun"
+            },
+            "title": "Recent Runs",
+            "type": "array"
           },
           "served_from": {
             "description": "What answered: 'mart' (the ETL's serving mart, the normal case in database mode), 'landing' (the same figures computed from the landing tables, because the mart is missing, unreadable or behind the latest load) or 'fixture' (the bundled files).",
@@ -1315,6 +1335,12 @@
             ],
             "title": "Status",
             "type": "string"
+          },
+          "target_data_through": {
+            "description": "The date the data should reach now: yesterday in America/Chicago once 09:00 there has passed, the day before yesterday until then.",
+            "format": "date",
+            "title": "Target Data Through",
+            "type": "string"
           }
         },
         "required": [
@@ -1326,7 +1352,10 @@
           "stale",
           "datasets",
           "served_from",
-          "marts"
+          "marts",
+          "recent_runs",
+          "on_target",
+          "target_data_through"
         ],
         "title": "GroceryHealth",
         "type": "object"
@@ -1882,6 +1911,118 @@
           "items"
         ],
         "title": "PaginatedStoreMetricsOut",
+        "type": "object"
+      },
+      "RecentRun": {
+        "additionalProperties": false,
+        "properties": {
+          "duration_seconds": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Seconds from start to finish; null while the run has not finished.",
+            "title": "Duration Seconds"
+          },
+          "finished_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finished At"
+          },
+          "macro_status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Macro Status"
+          },
+          "rows_department": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rows Department"
+          },
+          "rows_flags": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rows Flags"
+          },
+          "rows_store": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rows Store"
+          },
+          "run_id": {
+            "title": "Run Id",
+            "type": "integer"
+          },
+          "started_at": {
+            "format": "date-time",
+            "title": "Started At",
+            "type": "string"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "trigger": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "What started the run (for example schedule or cloud-scheduler). Null for runs started without one and while the ETL's database lacks the column.",
+            "title": "Trigger"
+          }
+        },
+        "required": [
+          "run_id",
+          "status",
+          "macro_status",
+          "trigger",
+          "started_at",
+          "finished_at",
+          "duration_seconds",
+          "rows_store",
+          "rows_department",
+          "rows_flags"
+        ],
+        "title": "RecentRun",
         "type": "object"
       },
       "ScopeOut": {
@@ -3251,7 +3392,7 @@
     },
     "/health": {
       "get": {
-        "description": "Component-level health check.\n\ngrocery_pipeline: the source being served (mode \"database\", or\n\"live\", \"fixture\" or \"mixed\" for the files), why the files are served\nwhen a database is configured (reason), the latest date covered, the\nlatest pipeline run, whether the data is stale, and for each data set\nits source, whether it can be read and the latest date it covers. If\na data set cannot be read, the grocery status is \"unavailable\" and the\nresponse is 503. In database mode, marts lists each dbt mart the\nsummaries read (readable, current: it covers the latest load, and its\nlast date) and served_from says what the summaries come from: \"mart\"\nwhen every mart is current, \"landing\" when at least one summary falls\nback to the landing tables, \"fixture\" for the files (marts is then\nnull). A mart that cannot be read does not change any status.\n\nmacro_pipeline: \"healthy\", \"unavailable\" (database configured but not\nanswering; overall status \"degraded\", still 200) or \"not_configured\"\n(no database settings; overall status unaffected). last_refresh is\nthe latest ops.pipeline_runs row that tried to refresh the macro\ntables (status, run_id, finished_at in UTC), or null when there is\nnone, no database answers, or the run log cannot be read. A failed\nrefresh does not change any status.\n\nThe payload never contains filesystem paths, hosts or credentials.",
+        "description": "Component-level health check.\n\ngrocery_pipeline: the source being served (mode \"database\", or\n\"live\", \"fixture\" or \"mixed\" for the files), why the files are served\nwhen a database is configured (reason), the latest date covered, the\nlatest pipeline run, whether the data is stale, and for each data set\nits source, whether it can be read and the latest date it covers. If\na data set cannot be read, the grocery status is \"unavailable\" and the\nresponse is 503. In database mode, marts lists each dbt mart the\nsummaries read (readable, current: it covers the latest load, and its\nlast date) and served_from says what the summaries come from: \"mart\"\nwhen every mart is current, \"landing\" when at least one summary falls\nback to the landing tables, \"fixture\" for the files (marts is then\nnull). A mart that cannot be read does not change any status.\n\nrecent_runs lists the last seven ops.pipeline_runs rows, newest\nfirst (run_id, status, macro_status, trigger, started_at,\nfinished_at, duration_seconds, rows_store, rows_department,\nrows_flags; times in UTC). trigger is null for a run started\nwithout one and while the database lacks the column; the list is\nempty for the files or when the run log cannot be read.\ntarget_data_through is the date the data should reach now:\nyesterday in America/Chicago once 09:00 there has passed, the day\nbefore yesterday until then. on_target says whether data_through\nhas reached it (null for the files). Neither changes any status.\n\nmacro_pipeline: \"healthy\", \"unavailable\" (database configured but not\nanswering; overall status \"degraded\", still 200) or \"not_configured\"\n(no database settings; overall status unaffected). last_refresh is\nthe latest ops.pipeline_runs row that tried to refresh the macro\ntables (status, run_id, finished_at in UTC), or null when there is\nnone, no database answers, or the run log cannot be read. A failed\nrefresh does not change any status.\n\nThe payload never contains filesystem paths, hosts or credentials.",
         "operationId": "health_check_health_get",
         "responses": {
           "200": {

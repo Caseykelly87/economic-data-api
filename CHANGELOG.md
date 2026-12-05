@@ -7,6 +7,15 @@ All notable changes to this project are recorded here. The format follows
 ## [Unreleased]
 
 ### Added
+- `grocery_pipeline.recent_runs` on `/health`: the last 7 rows of `ops.pipeline_runs`, newest
+  first (run id, status, macro status, trigger, start and finish times, duration, row counts),
+  read in one statement. `trigger` is `null` for runs started without one and while the ETL's
+  `trigger` column does not exist; a missing or unreadable run log gives an empty list.
+- `grocery_pipeline.on_target` and `grocery_pipeline.target_data_through` on `/health`: the data
+  should reach yesterday in America/Chicago once 09:00 there has passed (`ON_TARGET_CUTOFF_LOCAL`),
+  the day before yesterday until then. `on_target` is `null` when the files are served. The
+  three fields are additive and change no status; `openapi.json` gains `RecentRun` and the new
+  properties.
 - The `/summary/*` endpoints read the ETL's dbt serving marts in database mode, one statement
   per request, and fall back to the landing tables when a mart is missing, unreadable, of an
   older shape or behind the latest load (each mart's `source_load_id` against the newest

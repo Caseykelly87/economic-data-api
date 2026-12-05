@@ -9,18 +9,19 @@ logs a path, a host or a credential.
 """
 from __future__ import annotations
 
-from datetime import UTC
+from datetime import UTC, datetime
 from typing import Any
 
 import structlog
 from sqlalchemy import select, text
-from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.engine import Engine
+from sqlalchemy.exc import ProgrammingError, SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
 from app.db.session import get_engine
 from app.models.grocery import pipeline_runs
-from app.services import grocery_source, mart_summaries
+from app.services import freshness_target, grocery_source, mart_summaries, summaries
 from app.services.grocery_files import probe_files
 from app.services.grocery_repository import DatabaseRepository, FileRepository
 from app.services.summaries import freshness
@@ -28,6 +29,21 @@ from app.services.summaries import freshness
 logger = structlog.get_logger(__name__)
 
 DAILY = ("store_daily_metrics", "department_daily_metrics", "anomaly_flags")
+
+RECENT_RUNS = 7
+UNDEFINED_COLUMN = "42703"
+
+# One statement per read. ``trigger`` is the ETL's 0004 column: until the
+# database is migrated the statement fails with 42703 and is asked again
+# with a null in its place.
+_RECENT_RUNS_SQL = """
+    SELECT run_id, status, macro_status, {trigger} AS trigger, started_at, finished_at,
+           EXTRACT(EPOCH FROM (finished_at - started_at)) AS duration_seconds,
+           rows_store, rows_department, rows_flags
+    FROM ops.pipeline_runs
+    ORDER BY run_id DESC
+    LIMIT :limit
+"""
 
 
 def _file_datasets() -> dict[str, dict[str, Any]]:
@@ -58,20 +74,25 @@ def grocery_health() -> dict[str, Any]:
     state = grocery_source.resolve_state()
     datasets: dict[str, dict[str, Any]] | None = None
     marts: dict[str, dict[str, Any]] | None = None
+    runs: list[dict[str, Any]] = []
     mode = "database"
     if state.is_database:
         try:
             datasets = _database_datasets(DatabaseRepository(get_engine()))
             marts = mart_summaries.health(get_engine())
+            runs = recent_runs(get_engine())
         except SQLAlchemyError as exc:
             if grocery_source.classify(exc) == "busy":
                 raise grocery_source.DatabaseBusyError() from None
             grocery_source.mark_database_failed(exc)
             state = grocery_source.resolve_state()
     if datasets is None or marts is None:
-        datasets, marts = _file_datasets(), None
+        datasets, marts, runs = _file_datasets(), None, []
         mode = settings.grocery_data_source
     fresh = freshness(state)
+    clock = summaries.now()
+    target = freshness_target.target_data_through(clock)
+    database_mode = marts is not None
     available = all(d["readable"] for d in datasets.values())
     return {
         "status": "healthy" if available else "unavailable",
@@ -83,7 +104,60 @@ def grocery_health() -> dict[str, Any]:
         "datasets": datasets,
         "served_from": _served_from(marts),
         "marts": marts,
+        "recent_runs": runs,
+        "on_target": (
+            freshness_target.is_on_target(fresh.data_through, clock) if database_mode else None
+        ),
+        "target_data_through": target,
     }
+
+
+def _utc_z(value: datetime | None) -> str | None:
+    """A timestamptz as UTC written with a Z, like the other run times."""
+    return None if value is None else value.astimezone(UTC).isoformat().replace("+00:00", "Z")
+
+
+def recent_runs(engine: Engine) -> list[dict[str, Any]]:
+    """The last RECENT_RUNS rows of ops.pipeline_runs, newest first. A
+    database not yet migrated to the trigger column gives a null trigger;
+    a missing run log, or one that cannot be read, gives an empty list.
+    Neither changes any status; a failed read is logged with the error
+    type only."""
+    rows = None
+    for trigger in ("trigger", "NULL::text"):
+        try:
+            with engine.connect() as conn:
+                rows = conn.execute(
+                    text(_RECENT_RUNS_SQL.format(trigger=trigger)), {"limit": RECENT_RUNS}
+                ).mappings().all()
+            break
+        except ProgrammingError as exc:
+            if trigger == "trigger" and getattr(exc.orig, "pgcode", None) == UNDEFINED_COLUMN:
+                continue
+            logger.warning("health_recent_runs_unknown", error_type=type(exc).__name__)
+            return []
+        except SQLAlchemyError as exc:
+            logger.warning("health_recent_runs_unknown", error_type=type(exc).__name__)
+            return []
+    if rows is None:
+        return []
+    return [
+        {
+            "run_id": int(r["run_id"]),
+            "status": str(r["status"]),
+            "macro_status": r["macro_status"],
+            "trigger": r["trigger"],
+            "started_at": _utc_z(r["started_at"]),
+            "finished_at": _utc_z(r["finished_at"]),
+            "duration_seconds": None
+            if r["duration_seconds"] is None
+            else round(float(r["duration_seconds"]), 3),
+            "rows_store": r["rows_store"],
+            "rows_department": r["rows_department"],
+            "rows_flags": r["rows_flags"],
+        }
+        for r in rows
+    ]
 
 
 def _served_from(marts: dict[str, dict[str, Any]] | None) -> str:
@@ -126,7 +200,5 @@ def macro_last_refresh(db: Session) -> dict[str, Any] | None:
         "status": str(row[1]),
         "run_id": int(row[0]),
         # Written with a Z, like the grocery last_run times.
-        "finished_at": None
-        if finished_at is None
-        else finished_at.astimezone(UTC).isoformat().replace("+00:00", "Z"),
+        "finished_at": _utc_z(finished_at),
     }

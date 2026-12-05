@@ -195,7 +195,13 @@ Every response, including 500s, carries an `X-Request-ID` header, and the CORS h
       "department_summary": {"readable": true, "current": true, "data_through": "2026-12-01"},
       "exception_list": {"readable": true, "current": true, "data_through": "2026-11-30"},
       "dim_store": {"readable": true, "current": true, "data_through": null}
-    }
+    },
+    "recent_runs": [
+      {"run_id": 42, "status": "succeeded", "macro_status": "skipped", "trigger": "cloud-scheduler", "started_at": "2026-12-02T11:05:12Z", "finished_at": "2026-12-02T11:06:40Z", "duration_seconds": 88.0, "rows_store": 8, "rows_department": 160, "rows_flags": 2},
+      {"run_id": 41, "status": "failed", "macro_status": "failed", "trigger": null, "started_at": "2026-12-01T11:05:10Z", "finished_at": "2026-12-01T11:06:02Z", "duration_seconds": 52.0, "rows_store": null, "rows_department": null, "rows_flags": null}
+    ],
+    "on_target": true,
+    "target_data_through": "2026-12-01"
   },
   "macro_pipeline": {
     "status": "healthy",
@@ -211,6 +217,8 @@ Every response, including 500s, carries an `X-Request-ID` header, and the CORS h
 - `datasets.*.readable` is a real read: a query in database mode; in file mode the parquet footer or the JSON document is parsed. A missing or truncated file is `false`.
 - `grocery_pipeline.status` is `healthy` when every data set is readable, `unavailable` otherwise.
 - `grocery_pipeline.marts` (database mode; `null` in file mode) lists each dbt mart the summaries read: `readable` (the role can read it), `current` (its `source_load_id` is the latest load, so the summaries it serves come from it) and its last date. `served_from` is `mart` when every mart is current, `landing` when at least one summary falls back to the landing tables, `fixture` in file mode. A mart that cannot be read changes no status: the summaries still answer, from the landing tables.
+- `grocery_pipeline.recent_runs` is the last 7 rows of `ops.pipeline_runs`, newest first: `run_id`, `status`, `macro_status`, `trigger`, `started_at`, `finished_at` (UTC), `duration_seconds` (`null` while the run has not finished), `rows_store`, `rows_department` and `rows_flags`. `trigger` is what started the run (`schedule`, `cloud-scheduler`, ...) and is `null` for a run started without one and while the database has not been migrated to the ETL's `trigger` column. It is an empty list in file mode and when the run log is missing or cannot be read; neither changes a status.
+- `grocery_pipeline.target_data_through` is the date the data should reach now: yesterday in America/Chicago once `ON_TARGET_CUTOFF_LOCAL` (09:00 there, in `app/services/freshness_target.py`) has passed, the day before yesterday until then. `on_target` is true when `data_through` has reached it, `false` when it has not and `null` in file mode. It is separate from `stale`, which allows two days.
 - The payload is described in the OpenAPI document by `HealthOut` for both 200 and 503.
 - `macro_pipeline.status` is `healthy` (a `SELECT 1` succeeded), `unavailable` (database configured but the query failed; `reason` is `database unreachable`) or `not_configured`.
 - `macro_pipeline.last_refresh` is the latest `ops.pipeline_runs` row whose `macro_status` is set and not `skipped`: `{status, run_id, finished_at}`, with `status` the run's `macro_status` (`succeeded` or `failed`) and `finished_at` in UTC. It is `null` when there is no such run, no database answers, or the run log cannot be read. It is information only: a failed refresh changes no status.
@@ -398,7 +406,8 @@ app/
     exact.py                exact decimal sums, divisions and half-away-from-zero rounding
     periods.py              recent / prior / year-earlier comparison periods
     response_cache.py       in-process summary cache keyed on the data token
-    health.py               the grocery half of /health
+    health.py               the grocery half of /health, including the run history
+    freshness_target.py     the date the data should reach, from the clock
     insights.py             detection-quality report and verdict
   fixtures/                 bundled copies of the ETL canonical files
 docs/

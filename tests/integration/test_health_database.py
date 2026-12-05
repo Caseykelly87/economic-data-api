@@ -1,13 +1,14 @@
 """/health in database mode: every data set from the landing tables, the
 latest run, staleness, and nothing that locates the database."""
 from collections.abc import Iterator
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime, timedelta
 
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import text
 
 from app.main import app
+from app.schemas.health import HealthOut
 from app.services import summaries
 from tests.integration import grocery_db
 
@@ -157,4 +158,157 @@ def test_health_marks_marts_behind_the_latest_load(client, use_database, restore
     assert grocery["served_from"] == "landing"
     assert grocery["marts"]["store_summary"] == {
         "readable": True, "current": False, "data_through": "2025-12-31",
+    }
+
+
+# --- run history and the freshness target -------------------------------
+
+RUN_FIELDS = {
+    "run_id", "status", "macro_status", "trigger", "started_at", "finished_at",
+    "duration_seconds", "rows_store", "rows_department", "rows_flags",
+}
+
+
+@pytest.fixture
+def trigger_column(use_database, restore_canonical):
+    """ops.pipeline_runs as the ETL's migration 0004 leaves it: the same
+    nullable, pattern-checked trigger column, added last."""
+    with use_database.begin() as conn:
+        conn.execute(text(
+            "ALTER TABLE ops.pipeline_runs ADD COLUMN trigger TEXT "
+            "CONSTRAINT pipeline_runs_trigger_check CHECK (trigger ~ '^[a-z0-9_-]{1,32}$')"
+        ))
+    yield use_database
+    with use_database.begin() as conn:
+        conn.execute(text("ALTER TABLE ops.pipeline_runs DROP COLUMN IF EXISTS trigger"))
+
+
+def _add_run(conn, *, started, seconds, status="succeeded", trigger=None, with_trigger=False,
+             rows=(10, 20, 3), macro="skipped"):
+    values = {
+        "started": started,
+        "finished": None if seconds is None else started + timedelta(seconds=seconds),
+        "status": status, "macro": macro,
+        "rs": rows[0], "rd": rows[1], "rf": rows[2], "trigger": trigger,
+    }
+    columns = ("started_at, finished_at, status, macro_status, rows_store, rows_department, "
+               "rows_flags")
+    params = ":started, :finished, :status, :macro, :rs, :rd, :rf"
+    if with_trigger:
+        columns += ", trigger"
+        params += ", :trigger"
+    return conn.execute(
+        text(f"INSERT INTO ops.pipeline_runs ({columns}) VALUES ({params}) RETURNING run_id"),
+        values,
+    ).scalar_one()
+
+
+def test_recent_runs_without_the_trigger_column_give_a_null_trigger(
+    client, use_database, restore_canonical
+):
+    """The canonical load is one run; the test schema has no trigger
+    column yet (the database is not migrated to 0004)."""
+    with use_database.begin() as conn:
+        started = datetime(2026, 12, 3, 10, 7, 4, tzinfo=UTC)
+        run_id = _add_run(conn, started=started, seconds=95.5, rows=(1, 2, 3))
+    body = client.get("/health").json()
+    HealthOut.model_validate(body)
+    runs = body["grocery_pipeline"]["recent_runs"]
+    assert [r["run_id"] for r in runs] == [run_id, run_id - 1]
+    assert set(runs[0]) == RUN_FIELDS
+    assert runs[0] == {
+        "run_id": run_id, "status": "succeeded", "macro_status": "skipped", "trigger": None,
+        "started_at": "2026-12-03T10:07:04Z", "finished_at": "2026-12-03T10:08:39.500000Z",
+        "duration_seconds": 95.5, "rows_store": 1, "rows_department": 2, "rows_flags": 3,
+    }
+    assert body["status"] == "healthy"
+
+
+def test_recent_runs_are_the_last_seven_newest_first_with_their_trigger(client, trigger_column):
+    engine = trigger_column
+    base = datetime(2026, 12, 1, 10, 7, tzinfo=UTC)
+    triggers = [None, "schedule", "cloud-scheduler", "manual", None, "schedule", "cloud-scheduler",
+                "workflow_dispatch", "cloud-scheduler"]
+    with engine.begin() as conn:
+        ids = [
+            _add_run(conn, started=base + timedelta(hours=i), seconds=60, trigger=t,
+                     with_trigger=True)
+            for i, t in enumerate(triggers)
+        ]
+    body = client.get("/health").json()
+    HealthOut.model_validate(body)
+    runs = body["grocery_pipeline"]["recent_runs"]
+    assert [r["run_id"] for r in runs] == list(reversed(ids))[:7]
+    assert [r["trigger"] for r in runs] == list(reversed(triggers))[:7]
+    assert all(set(r) == RUN_FIELDS for r in runs)
+
+
+def test_a_run_that_has_not_finished_has_no_finish_time_or_duration(
+    client, use_database, restore_canonical
+):
+    with use_database.begin() as conn:
+        run_id = _add_run(
+            conn, started=datetime(2026, 12, 3, 10, 7, tzinfo=UTC), seconds=None,
+            status="running", macro=None, rows=(None, None, None),
+        )
+    run = client.get("/health").json()["grocery_pipeline"]["recent_runs"][0]
+    assert run["run_id"] == run_id
+    assert (run["status"], run["macro_status"], run["finished_at"], run["duration_seconds"]) == (
+        "running", None, None, None,
+    )
+    assert (run["rows_store"], run["rows_department"], run["rows_flags"]) == (None, None, None)
+
+
+def test_run_history_times_are_utc_whatever_the_session_zone(client, use_database, monkeypatch):
+    from app.db import session as session_module
+    from app.services import grocery_source
+
+    monkeypatch.setenv("PGTZ", "America/Chicago")
+    session_module.get_engine().dispose()
+    session_module.get_engine.cache_clear()
+    grocery_source.reset()
+    run = client.get("/health").json()["grocery_pipeline"]["recent_runs"][0]
+    assert run["started_at"].endswith("Z")
+    assert run["finished_at"].endswith("Z")
+
+
+def test_recent_runs_are_empty_without_a_run_log(client, use_database):
+    with use_database.begin() as conn:
+        conn.execute(text("ALTER TABLE ops.pipeline_runs RENAME TO pipeline_runs_x"))
+    try:
+        resp = client.get("/health")
+    finally:
+        with use_database.begin() as conn:
+            conn.execute(text("ALTER TABLE ops.pipeline_runs_x RENAME TO pipeline_runs"))
+    assert resp.status_code == 200
+    body = resp.json()
+    HealthOut.model_validate(body)
+    assert body["grocery_pipeline"]["recent_runs"] == []
+    assert body["grocery_pipeline"]["data_through"] == "2025-12-31"
+
+
+@pytest.mark.parametrize(
+    ("now", "on_target", "target"),
+    [
+        # data_through is 2025-12-31
+        (datetime(2026, 1, 1, 14, 59, tzinfo=UTC), True, "2025-12-30"),
+        (datetime(2026, 1, 1, 15, 0, tzinfo=UTC), True, "2025-12-31"),
+        (datetime(2026, 1, 2, 14, 59, tzinfo=UTC), True, "2025-12-31"),
+        (datetime(2026, 1, 2, 15, 0, tzinfo=UTC), False, "2026-01-01"),
+    ],
+)
+def test_on_target_follows_the_cutoff(client, use_database, monkeypatch, now, on_target, target):
+    monkeypatch.setattr(summaries, "now", lambda: now)
+    grocery = client.get("/health").json()["grocery_pipeline"]
+    assert grocery["on_target"] is on_target
+    assert grocery["target_data_through"] == target
+    assert date.fromisoformat(grocery["target_data_through"])
+
+
+def test_the_run_history_does_not_change_the_existing_fields(client, use_database):
+    grocery = client.get("/health").json()["grocery_pipeline"]
+    additions = {"recent_runs", "on_target", "target_data_through"}
+    assert set(grocery) - additions == {
+        "status", "mode", "reason", "data_through", "last_run", "stale", "datasets",
+        "served_from", "marts",
     }
