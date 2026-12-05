@@ -282,6 +282,7 @@ def test_health_writes_run_times_with_z_like_freshness(client, monkeypatch):
     monkeypatch.setattr(health, "DatabaseRepository", lambda engine: None)
     monkeypatch.setattr(health, "_database_datasets", lambda repo: health._file_datasets())
     monkeypatch.setattr(health.mart_summaries, "health", lambda engine: {})
+    monkeypatch.setattr(health, "recent_runs", lambda engine: [])
 
     last_run = client.get("/health").json()["grocery_pipeline"]["last_run"]
     assert last_run["started_at"] == "2026-12-02T11:05:12Z"
@@ -300,3 +301,69 @@ def test_health_matches_its_documented_model(client):
     from app.schemas.health import HealthOut
 
     HealthOut.model_validate(client.get("/health").json())
+
+
+def test_health_in_file_mode_has_no_run_history_and_no_target_verdict(client, monkeypatch):
+    from datetime import UTC, datetime
+
+    from app.services import summaries
+
+    monkeypatch.setattr(summaries, "now", lambda: datetime(2026, 7, 15, 14, 0, tzinfo=UTC))
+    grocery = client.get("/health").json()["grocery_pipeline"]
+    assert grocery["recent_runs"] == []
+    assert grocery["on_target"] is None
+    assert grocery["target_data_through"] == "2026-07-14"
+
+
+def _fake_engine(*errors):
+    """An engine whose connections raise each error in turn, then return
+    one run row."""
+    from contextlib import contextmanager
+
+    from sqlalchemy.exc import ProgrammingError
+
+    calls: list[str] = []
+    pending = list(errors)
+
+    class Conn:
+        def execute(self, statement, *args, **kwargs):
+            calls.append(str(statement))
+            if pending:
+                code = pending.pop(0)
+                orig = type("Orig", (Exception,), {"pgcode": code})()
+                raise ProgrammingError("statement", {}, orig)
+
+            class Result:
+                @staticmethod
+                def mappings():
+                    return type("M", (), {"all": staticmethod(lambda: [{
+                        "run_id": 1, "status": "succeeded", "macro_status": None, "trigger": None,
+                        "started_at": None, "finished_at": None, "duration_seconds": None,
+                        "rows_store": None, "rows_department": None, "rows_flags": None,
+                    }])})()
+            return Result()
+
+    class Engine:
+        @contextmanager
+        def connect(self):
+            yield Conn()
+
+    return Engine(), calls
+
+
+def test_a_missing_trigger_column_is_asked_for_again_without_it():
+    from app.services import health
+
+    engine, calls = _fake_engine("42703")
+    runs = health.recent_runs(engine)
+    assert len(runs) == 1 and runs[0]["trigger"] is None
+    assert "trigger" in calls[0] and "NULL" in calls[1]
+
+
+@pytest.mark.parametrize("code", ["42P01", "42703", "42501", None])
+def test_a_run_log_that_cannot_be_read_gives_an_empty_history(code):
+    from app.services import health
+
+    errors = ["42703", code] if code == "42703" else [code]
+    engine, _ = _fake_engine(*errors)
+    assert health.recent_runs(engine) == []
