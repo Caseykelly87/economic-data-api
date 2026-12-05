@@ -1,4 +1,5 @@
-"""Read models for the grocery landing tables and the pipeline run log.
+"""Read models for the grocery landing tables, the pipeline run log and
+the dbt marts the summaries read.
 
 The ETL owns these tables through its migrations; this module declares
 the columns the API reads, in the ETL's column order, so queries are
@@ -20,6 +21,7 @@ from sqlalchemy import (
     Index,
     Integer,
     MetaData,
+    Numeric,
     Table,
     Text,
 )
@@ -111,17 +113,95 @@ pipeline_runs = Table(
     schema="ops",
 )
 
-# Built by the ETL's dbt project after each load; may not exist yet. The
-# API reads only the whole-window rows and checks that they cover the
-# landing tables' latest date before trusting them.
+# The serving marts, built by the ETL's dbt project after each load. A
+# mart may not exist yet (before the first build of a release that adds
+# it), be unreadable (no grant) or be behind the latest load (its
+# source_load_id); the summaries then answer from the landing tables
+# (app.services.mart_summaries).
+dashboard_summary = Table(
+    "dashboard_summary",
+    grocery_metadata,
+    Column("section", Text),
+    Column("period", Text),
+    Column("period_start", Date),
+    Column("period_end", Date),
+    Column("date", Date),
+    Column("store_id", Integer),
+    Column("store_name", Text),
+    Column("trade_area_profile", Text),
+    Column("sort_order", Integer),
+    Column("store_count", Integer),
+    Column("total_sales", Double),
+    Column("total_transactions", BigInteger),
+    Column("avg_labor_cost_pct", Double),
+    Column("avg_sales_per_store", Double),
+    Column("exception_count", Integer),
+    Column("info_count", Integer),
+    Column("warning_count", Integer),
+    Column("critical_count", Integer),
+    Column("source_load_id", BigInteger),
+    schema="marts",
+)
+
+store_summary = Table(
+    "store_summary",
+    grocery_metadata,
+    Column("section", Text),
+    Column("store_id", Integer),
+    Column("store_name", Text),
+    Column("address", Text),
+    Column("city", Text),
+    Column("zip", Text),
+    Column("county_fips", Text),
+    Column("trade_area_profile", Text),
+    Column("sqft", Integer),
+    Column("open_date", Date),
+    Column("base_daily_revenue", Double),
+    Column("window_start", Date),
+    Column("window_end", Date),
+    Column("total_sales", Double),
+    Column("total_transactions", BigInteger),
+    Column("exception_count", Integer),
+    Column("info_count", Integer),
+    Column("warning_count", Integer),
+    Column("critical_count", Integer),
+    Column("current_year", Integer),
+    Column("prior_year", Integer),
+    Column("year_start", Date),
+    Column("year_end", Date),
+    Column("year_total_sales", Double),
+    Column("year_total_transactions", BigInteger),
+    Column("year_avg_labor_cost_pct", Double),
+    Column("year_duplicate_rows_dropped", Integer),
+    Column("date", Date),
+    Column("prior_year_total_sales", Double),
+    Column("department_id", Integer),
+    Column("net_sales", Double),
+    Column("revenue_share", Double),
+    Column("rule_id", Text),
+    Column("actual_value", Double),
+    Column("expected_low", Double),
+    Column("expected_high", Double),
+    Column("distance_from_band", Double),
+    Column("severity_score", Double),
+    Column("severity_level", Text),
+    Column("source_load_id", BigInteger),
+    schema="marts",
+)
+
 department_summary = Table(
     "department_summary",
     grocery_metadata,
     Column("period_grain", Text),
-    Column("period_month", Date),
+    Column("period", Text),
     Column("period_start", Date),
     Column("period_end", Date),
     Column("department_id", Integer),
+    Column("date", Date),
+    Column("store_id", Integer),
+    Column("store_name", Text),
+    Column("trade_area_profile", Text),
+    Column("sort_order", Integer),
     Column("net_sales", Double),
     Column("transactions", BigInteger),
     Column("units_sold", BigInteger),
@@ -129,9 +209,49 @@ department_summary = Table(
     Column("days_with_sales", Integer),
     Column("gross_margin_dollars", Double),
     Column("gross_margin_pct", Double),
+    Column("avg_daily_sales", Double),
     Column("revenue_share", Double),
     Column("exact_duplicate_rows_dropped", Integer),
+    Column("data_start", Date),
+    Column("data_end", Date),
+    Column("total_stores", Integer),
+    Column("source_load_id", BigInteger),
     schema="marts",
 )
+
+exception_list = Table(
+    "exception_list",
+    grocery_metadata,
+    Column("date", Date),
+    Column("store_id", Integer),
+    Column("rule_id", Text),
+    Column("actual_value", Double),
+    Column("expected_low", Double),
+    Column("expected_high", Double),
+    Column("distance_from_band", Double),
+    Column("severity_score", Double),
+    Column("severity_level", Text),
+    Column("load_id", BigInteger),
+    Column("source_load_id", BigInteger),
+    schema="marts",
+)
+
+dim_store = Table(
+    "dim_store",
+    grocery_metadata,
+    Column("store_id", Integer),
+    Column("store_name", Text),
+    Column("address", Text),
+    Column("city", Text),
+    Column("zip_code", Text),
+    Column("county_fips", Text),
+    Column("trade_area_profile", Text),
+    Column("square_feet", Integer),
+    Column("open_date", Date),
+    Column("base_daily_revenue", Numeric(14, 2)),
+    schema="marts",
+)
+
+MART_TABLES = (dashboard_summary, store_summary, department_summary, exception_list, dim_store)
 
 LANDING_TABLES = (store_daily_metrics, department_daily_metrics, anomaly_flags, dim_stores)

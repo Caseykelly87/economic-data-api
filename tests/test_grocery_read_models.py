@@ -12,7 +12,7 @@ from pathlib import Path
 import pytest
 from sqlalchemy.dialects import postgresql
 
-from app.models.grocery import grocery_metadata
+from app.models.grocery import MART_TABLES, grocery_metadata
 
 DOC = (Path(__file__).parent / "contracts" / "etl_database_schema.md").read_text(
     encoding="utf-8"
@@ -27,6 +27,7 @@ _DOC_TYPES = {
     "double precision": "DOUBLE PRECISION",
     "text": "TEXT",
     "timestamptz": "TIMESTAMP WITH TIME ZONE",
+    "numeric(14, 2)": "NUMERIC(14, 2)",
 }
 _COLUMN = re.compile(r"`([a-z_]+) (bigserial|bigint|integer|double precision|timestamptz|date|text)"
                      r"( not null)?`")
@@ -53,7 +54,7 @@ def _mart(name: str) -> list[tuple[str, str]]:
     columns: list[tuple[str, str]] = []
     for line in section.splitlines()[2:]:
         cells = [c.strip() for c in line.strip("|").split("|")]
-        for col in re.findall(r"`([a-z_]+)`", cells[0]):
+        for col in re.findall(r"`([a-z_0-9]+)`", cells[0]):
             columns.append((col, _DOC_TYPES[cells[1]]))
     return columns
 
@@ -93,12 +94,15 @@ def test_landing_columns_types_nullability_and_order_match(key):
     assert _declared(key) == LANDING[key]
 
 
-def test_department_summary_mart_matches():
-    assert _declared("marts.department_summary", with_nullable=False) == _mart(
-        "marts.department_summary"
-    )
+MARTS = sorted(f"{t.schema}.{t.name}" for t in MART_TABLES)
+
+
+@pytest.mark.parametrize("key", MARTS)
+def test_mart_columns_types_and_order_match(key):
+    assert _declared(key, with_nullable=False) == _mart(key)
 
 
 def test_every_declared_table_is_in_the_document():
-    documented = set(LANDING) | {"marts.department_summary"}
+    documented = set(LANDING) | set(MARTS)
     assert set(grocery_metadata.tables) <= documented
+    assert all(f"`{key}`:" in DOC for key in MARTS)

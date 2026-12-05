@@ -7,6 +7,7 @@ answers: same rows, same order, same totals.
 """
 from collections.abc import Iterator
 from datetime import date
+from decimal import Decimal
 
 import pytest
 from fastapi.testclient import TestClient
@@ -123,14 +124,15 @@ def _plain(value):
 
 
 def _expect_frames_equal(a, b):
+    """Equal value for value. The money and margin sums are exact
+    decimals from both sources, so they compare exactly too."""
     assert list(a.columns) == list(b.columns)
     assert len(a) == len(b)
     for column in a.columns:
         left, right = list(a[column]), list(b[column])
         if column in {"total_sales", "net_sales", "margin_weighted"}:
-            assert left == pytest.approx(right, rel=1e-12)
-        else:
-            assert [_plain(v) for v in left] == [_plain(v) for v in right]
+            assert all(isinstance(v, Decimal) for v in left + right)
+        assert [_plain(v) for v in left] == [_plain(v) for v in right]
 
 
 @pytest.mark.parametrize(

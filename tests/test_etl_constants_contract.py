@@ -8,6 +8,7 @@ API drifts from that file. scripts/check_etl_contract.py covers the
 other side: it compares the file with an ETL checkout, which this repo's
 CI does not have.
 """
+import importlib.util
 import json
 import subprocess
 import sys
@@ -26,6 +27,17 @@ from app.schemas.grocery import (
 from app.services import grocery, insights
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
+
+
+def _load_script(name: str):
+    spec = importlib.util.spec_from_file_location(name, REPO_ROOT / "scripts" / f"{name}.py")
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+check_etl_contract = _load_script("check_etl_contract")
 CONTRACT_PATH = REPO_ROOT / "tests" / "contracts" / "etl_contract.json"
 CONTRACT = {
     name: entry["value"]
@@ -90,7 +102,27 @@ def _fake_etl(root: Path, contract: dict) -> Path:
         path = root / file
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text("".join(lines), encoding="utf-8")
+    _fake_mart_contracts(root, PINNED_MARTS)
     return root
+
+
+PINNED_MARTS = check_etl_contract.pinned_marts(
+    check_etl_contract.SCHEMA_DOC_PATH.read_text(encoding="utf-8")
+)
+
+
+def _fake_mart_contracts(root: Path, marts: dict) -> None:
+    """Write the marts as a dbt properties file in the ETL's layout."""
+    lines = ["version: 2\n", "\n", "models:\n"]
+    for name, columns in marts.items():
+        lines += [f"  - name: {name}\n", "    config:\n", "      contract:\n",
+                  "        enforced: true\n", "    columns:\n"]
+        for column, data_type in columns:
+            lines += [f"      - name: {column}\n", f"        data_type: {data_type}\n",
+                      "        description: A column.\n"]
+    path = root / "warehouse" / "models" / "marts" / "_summaries.yml"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("".join(lines), encoding="utf-8")
 
 
 def _run_check(etl_root: Path) -> subprocess.CompletedProcess:
@@ -111,3 +143,32 @@ def test_check_script_fails_and_names_the_drifted_constant(tmp_path):
     result = _run_check(_fake_etl(tmp_path, drifted))
     assert result.returncode == 1
     assert "CONTRACT_FPR" in result.stdout
+
+
+def test_the_schema_document_pins_every_mart_the_api_reads():
+    from app.models.grocery import MART_TABLES
+
+    assert set(PINNED_MARTS) == {t.name for t in MART_TABLES}
+    assert all(PINNED_MARTS.values())
+
+
+def test_check_script_fails_and_names_a_drifted_mart_column(tmp_path):
+    root = _fake_etl(tmp_path, CONTRACT)
+    drifted = {**PINNED_MARTS}
+    drifted["dashboard_summary"] = [
+        (c, "numeric(14, 2)" if c == "total_sales" else t)
+        for c, t in drifted["dashboard_summary"]
+    ]
+    _fake_mart_contracts(root, drifted)
+    result = _run_check(root)
+    assert result.returncode == 1
+    assert "DRIFT  marts.dashboard_summary" in result.stdout
+    assert "total_sales" in result.stdout
+
+
+def test_check_script_fails_when_a_mart_has_no_contract(tmp_path):
+    root = _fake_etl(tmp_path, CONTRACT)
+    _fake_mart_contracts(root, {k: v for k, v in PINNED_MARTS.items() if k != "exception_list"})
+    result = _run_check(root)
+    assert result.returncode == 1
+    assert "DRIFT  marts.exception_list: no dbt contract" in result.stdout

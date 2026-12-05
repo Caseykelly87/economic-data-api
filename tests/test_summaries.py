@@ -286,3 +286,20 @@ def test_fixture_data_is_never_stale(monkeypatch):
     )
     state = DataState("fixture", "not_configured", date(2025, 12, 31), None, ("fixture",))
     assert summaries.freshness(state).stale is False
+
+
+FIRST_STORE = int(pd.read_parquet(f"{FIXTURES}/dim_stores.parquet")["store_id"].min())
+FIRST_DEPARTMENT = int(
+    pd.read_parquet(f"{FIXTURES}/department_daily_metrics.parquet")["department_id"].min()
+)
+
+
+@pytest.mark.parametrize(
+    "path",
+    ["/summary/dashboard", "/summary/stores", f"/summary/stores/{FIRST_STORE}",
+     "/summary/departments", f"/summary/departments/{FIRST_DEPARTMENT}", "/summary/exceptions",
+     "/summary/exceptions?limit=3"],
+)
+def test_file_mode_says_the_fixture_answered(client, path):
+    body = client.get(path).json()
+    assert (body["served_from"], body["freshness"]["source"]) == ("fixture", "fixture")

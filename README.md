@@ -92,10 +92,10 @@ The macro database counts as configured when `DATABASE_URL` is set, or `DB_HOST`
 
 The source is decided on every request:
 
-1. **Database.** `DATABASE_URL` is set and `grocery.store_daily_metrics` has rows. Store, department, flag and store dimension data come from the landing tables the ETL writes (schema in `app/models/grocery.py`). Filters, ordering and pagination run in SQL; ties are broken by `line_no`, the row's position in the ETL's output, so pages match the files exactly. The departments summary reads the dbt mart `marts.department_summary` when it exists and covers the latest loaded date, and computes the same figures from the landing tables otherwise.
+1. **Database.** `DATABASE_URL` is set and `grocery.store_daily_metrics` has rows. Store, department, flag and store dimension data come from the landing tables the ETL writes (schema in `app/models/grocery.py`). Filters, ordering and pagination run in SQL; ties are broken by `line_no`, the row's position in the ETL's output, so pages match the files exactly. The `/summary/*` endpoints read the ETL's dbt serving marts, one statement per request (see [Page summaries](#page-summaries-marts-landing-tables-files)).
 2. **Files.** Anything else: no usable `DATABASE_URL`, a database whose connection fails, missing tables or no rows. `/health` and `/freshness` give the reason (`not_configured`, `unreachable`, `error`, `empty`). `error` means the database answered with an error, such as a missing grant, rather than not answering. After a failed connection the files are served for `DB_RETRY_AFTER_SECONDS` before the database is tried again, and a request whose connection fails part way is answered from the files.
 
-A database that is reachable but busy is not a reason to switch: when no pooled connection is free within `DB_POOL_TIMEOUT`, or the server cancels a statement (`statement_timeout`), the request gets 503 with `Retry-After: 5` and the next one reads the database again. A department mart the API's role cannot read affects only the departments summary, which is then computed from the landing tables.
+A database that is reachable but busy is not a reason to switch: when no pooled connection is free within `DB_POOL_TIMEOUT`, or the server cancels a statement (`statement_timeout`), the request gets 503 with `Retry-After: 5` and the next one reads the database again. A mart that is missing or that the API's role cannot read affects only the summaries it serves, which are then computed from the landing tables.
 
 All grocery data sets switch together, so one request never mixes sources. The detection report is always a file. In file mode, each of the five files resolves on its own:
 
@@ -106,7 +106,17 @@ So a deployment that sets only some of the paths serves those files live and the
 
 Files are cached in memory, keyed on path, modification time and size. When the ETL rewrites a live file at the same path, the next request reads the new contents; no restart is needed.
 
-Summary responses are cached in memory per process, keyed on the latest `ops.pipeline_runs` row (id, status, finish time) in database mode and on the files' identity in file mode. A new or finished run is visible on the next request. The cache holds at most 32 entries; row endpoints and `/summary/exceptions` requests with any parameter are not cached.
+### Page summaries: marts, landing tables, files
+
+Each `/summary/*` response says what answered it in `served_from`:
+
+1. **`mart`.** In database mode each endpoint reads its serving mart, built by the ETL's dbt project after every load (`marts.dashboard_summary`, `marts.store_summary`, `marts.department_summary`, `marts.exception_list` with `marts.dim_store`), with one statement. The marts hold the finished figures, so the API maps columns to fields and does no arithmetic. The same statement checks that the mart is current: each serving mart records on every row the landing load it reflects (`source_load_id`), and it is current exactly when that equals `max(load_id)` of `grocery.store_daily_metrics`. Every load, of a new date or of an old date again, writes store rows under a new, higher run id, so a mart the last build did not get through (a failing test skips it) is never served as the mart.
+2. **`landing`.** When the mart is missing (the API can deploy before the first build that creates it), cannot be read (no grant), has an older shape (no `source_load_id`), or is behind the latest load (the daily job records its run before its dbt build), the same figures are computed with SQL over the landing tables and Python.
+3. **`fixture`.** In file mode the same code computes them from the bundled files.
+
+All three give identical figures: sums are exact decimals, and money is rounded to 2 decimals and ratios to 6, half away from zero, once, on the final figure (`app/services/exact.py`). That is the marts' rule, so even an exact half cent, common in an average over two stores, rounds the same way on every path. The parity tests hold the three paths equal.
+
+Mart and file answers are cached in memory per process, keyed on the latest `ops.pipeline_runs` row (id, status, finish time) in database mode and on the files' identity in file mode. A new or finished run is visible on the next request. Landing answers are cached for 60 seconds (`LANDING_TTL_SECONDS`): a newer load changes the key and is seen at once, a mart whose build has finished is served at most a minute later, and a fallback that lasts (before the first build, a missing grant, a failing build) costs one landing computation per summary per minute instead of one per request. The cache holds at most 32 entries; row endpoints and `/summary/exceptions` requests with any parameter are not cached.
 
 ---
 
@@ -118,12 +128,12 @@ All endpoints are `GET`. Paginated endpoints take `limit` (1 to 200, default 50)
 |---|---|---|---|
 | `/health` | all | none | Component health, see below |
 | `/freshness` | grocery source | none | Source, reason, `data_through`, last pipeline run, `stale` |
-| `/summary/dashboard` | all grocery data | none | Whole-window totals, daily trend, top 5 stores, severity counts, recent / prior / year-earlier KPIs, trade areas |
-| `/summary/stores` | store metrics + flags + stores | none | One entry per store: sales, transactions, flags by severity |
-| `/summary/stores/{store_id}` | same + department metrics | none | Latest calendar year against the year before, department mix, every flag for the store; 404 if unknown |
-| `/summary/departments` | department metrics (or the dbt mart) | none | One entry per department: sales, units, transactions, stores, weighted margin, share |
-| `/summary/departments/{department_id}` | department metrics + stores | none | Totals, period KPIs, sales by store, daily trend; 404 if the department has no rows |
-| `/summary/exceptions` | flags + stores | `start_date`, `end_date`, `limit` (1 to 1000, default 1000), `offset` (0 to 100000, default 0) | Newest first with store names, counts and filter values over the whole range; one page of flags, `truncated` when more remain after it |
+| `/summary/dashboard` | `marts.dashboard_summary` (fallback: store metrics + flags + stores) | none | Whole-window totals, daily trend, top 5 stores, severity counts, recent / prior / year-earlier KPIs, trade areas |
+| `/summary/stores` | `marts.store_summary` (fallback: store metrics + flags + stores) | none | One entry per store: sales, transactions, flags by severity |
+| `/summary/stores/{store_id}` | `marts.store_summary` (fallback: same + department metrics) | none | Latest calendar year against the year before, department mix, every flag for the store; 404 if unknown |
+| `/summary/departments` | `marts.department_summary` (fallback: department metrics) | none | One entry per department: sales, units, transactions, stores, weighted margin, share |
+| `/summary/departments/{department_id}` | `marts.department_summary` (fallback: department metrics + stores) | none | Totals, period KPIs, sales by store, daily trend; 404 if the department has no rows |
+| `/summary/exceptions` | `marts.exception_list` + `marts.dim_store` (fallback: flags + stores) | `start_date`, `end_date`, `limit` (1 to 1000, default 1000), `offset` (0 to 100000, default 0) | Newest first with store names, counts and filter values over the whole range; one page of flags, `truncated` when more remain after it |
 | `/store-metrics` | `store_daily_metrics` | `start_date`, `end_date`, `store_id` | Paginated, sorted by `date`, `store_id` |
 | `/department-metrics` | `department_daily_metrics` | `start_date`, `end_date`, `store_id`, `department_id` | Paginated, sorted by `date`, `store_id`, `department_id` |
 | `/anomalies` | `anomaly_flags` | `start_date`, `end_date`, `store_id`, `severity_level`, `rule_id` | Paginated, sorted by `date`, `store_id`, `rule_id` |
@@ -137,13 +147,13 @@ All endpoints are `GET`. Paginated endpoints take `limit` (1 to 200, default 50)
 | `/metrics/unemployment` | `public_analytics.mart_labor_market` | same | same |
 | `/metrics/gdp` | `public_analytics.mart_gdp` | same | same |
 | `/metrics` | process | none | Prometheus text format, see [Metrics](#metrics) |
-| `/docs`, `/redoc`, `/openapi.json` | FastAPI | none | Interactive and machine-readable docs |
+| `/docs`, `/redoc`, `/openapi.json` | FastAPI | none | Interactive and machine-readable docs; the same document is committed as `openapi.json` |
 
 `store_id` and `department_id` accept any positive integer; an id the data does not have returns an empty page. `severity_level` accepts `info`, `warning`, `critical`. `rule_id` accepts the nine rule ids the ETL defines: `revenue_band`, `labor_pct_band`, `avg_ticket_band`, `transactions_band`, `yoy_comp`, `revenue_zscore_28d`, `department_coverage`, `gross_margin_band`, `department_reconciliation`. Some of them may never fire in a given dataset; filtering on one of those returns `total: 0`.
 
 `/insights/detection-quality` serves the ETL's detection report. Its recall and false-positive figures cover only the three rules that have injected anomalies to score against (`department_coverage`, `department_reconciliation`, `gross_margin_band`); the other six rules are reported as unlabelled flag counts. The API adds `contract`, a pass/fail regression floor for those three rules only: recall at least 0.35 and false-positive rate at most 0.10, thresholds copied from the ETL's `scripts/evaluate_detection.py`. It is not a measure of overall detection accuracy, and the payload says so (`contract.covers`, `contract.description`). The report also says the thresholds were derived from the same simulated data (`scope.thresholds_derived_from_this_data`) and states its limits in `scope.limits`. `scope.window` and `scope.training_seed` say which simulated data was scored. The report may also carry a `holdout` block: the same scoring on a second simulation seed the thresholds were not fitted on. It tests against fitting to the specific injected instances; it does not test other anomaly types, rates or magnitude ranges, so it is not proof of general accuracy. The `holdout` block is `null` when the report has none, and `contract` does not use it.
 
-`/department-metrics` rows are not unique on (`date`, `store_id`, `department_id`): the data keeps injected exact duplicate department rows so detection can flag them. The row endpoint serves them as they are. Every summary that sums department rows drops exact duplicates first and reports how many it dropped (`deduplication.exact_duplicate_rows_dropped`); margins in summaries are weighted by net sales. Summary money figures are rounded to 2 decimals and ratios to 6. Summing department `net_sales` for a store-day with a duplicate overstates it (details in [FRONTEND_INTEGRATION.md](FRONTEND_INTEGRATION.md#43-get-department-metrics)).
+`/department-metrics` rows are not unique on (`date`, `store_id`, `department_id`): the data keeps injected exact duplicate department rows so detection can flag them. The row endpoint serves them as they are. Every summary that sums department rows drops exact duplicates first and reports how many it dropped (`deduplication.exact_duplicate_rows_dropped`); margins in summaries are weighted by net sales. Summary money figures are rounded to 2 decimals and ratios to 6, half away from zero, from exact decimals. Summing department `net_sales` for a store-day with a duplicate overstates it (details in [FRONTEND_INTEGRATION.md](FRONTEND_INTEGRATION.md#43-get-department-metrics)).
 
 ### Status codes
 
@@ -177,6 +187,14 @@ Every response, including 500s, carries an `X-Request-ID` header, and the CORS h
       "anomaly_flags": {"source": "database", "readable": true, "data_through": "2026-11-30"},
       "dim_stores": {"source": "database", "readable": true, "data_through": null},
       "detection_quality": {"source": "fixture", "readable": true, "data_through": null}
+    },
+    "served_from": "mart",
+    "marts": {
+      "dashboard_summary": {"readable": true, "current": true, "data_through": "2026-12-01"},
+      "store_summary": {"readable": true, "current": true, "data_through": "2026-12-01"},
+      "department_summary": {"readable": true, "current": true, "data_through": "2026-12-01"},
+      "exception_list": {"readable": true, "current": true, "data_through": "2026-11-30"},
+      "dim_store": {"readable": true, "current": true, "data_through": null}
     }
   },
   "macro_pipeline": {
@@ -192,6 +210,8 @@ Every response, including 500s, carries an `X-Request-ID` header, and the CORS h
 - `data_through` is the latest date in the store daily metrics; `last_run` is the latest row of `ops.pipeline_runs` (null in file mode); `stale` is true in database mode when `data_through` is more than 2 days before today's date in America/Chicago.
 - `datasets.*.readable` is a real read: a query in database mode; in file mode the parquet footer or the JSON document is parsed. A missing or truncated file is `false`.
 - `grocery_pipeline.status` is `healthy` when every data set is readable, `unavailable` otherwise.
+- `grocery_pipeline.marts` (database mode; `null` in file mode) lists each dbt mart the summaries read: `readable` (the role can read it), `current` (its `source_load_id` is the latest load, so the summaries it serves come from it) and its last date. `served_from` is `mart` when every mart is current, `landing` when at least one summary falls back to the landing tables, `fixture` in file mode. A mart that cannot be read changes no status: the summaries still answer, from the landing tables.
+- The payload is described in the OpenAPI document by `HealthOut` for both 200 and 503.
 - `macro_pipeline.status` is `healthy` (a `SELECT 1` succeeded), `unavailable` (database configured but the query failed; `reason` is `database unreachable`) or `not_configured`.
 - `macro_pipeline.last_refresh` is the latest `ops.pipeline_runs` row whose `macro_status` is set and not `skipped`: `{status, run_id, finished_at}`, with `status` the run's `macro_status` (`succeeded` or `failed`) and `finished_at` in UTC. It is `null` when there is no such run, no database answers, or the run log cannot be read. It is information only: a failed refresh changes no status.
 - Top-level `status`: `unhealthy` with HTTP 503 when the grocery pipeline is unavailable; otherwise `degraded` when the macro pipeline is `unavailable`; otherwise `healthy`. A database that is not configured does not degrade the status.
@@ -248,8 +268,11 @@ These are the checks CI runs (`.github/workflows/test.yml`, Python 3.12), follow
 - The grocery tests run against the bundled fixtures, or against files written to a temporary directory. The summary tests recompute every figure from the parquet files with pandas.
 - `tests/test_etl_contract.py` pins the bundled fixtures by SHA-256 and asserts values read off them.
 - `tests/test_etl_constants_contract.py` checks the rule ids, severity levels, response columns and detection thresholds against `tests/contracts/etl_contract.json`.
-- `tests/test_grocery_read_models.py` compares the grocery read models with a pinned copy of the ETL's schema document (`tests/contracts/etl_database_schema.md`).
-- `tests/integration/` runs against a real PostgreSQL database: the macro service and routes, and the grocery side with the bundled files loaded into the landing tables. The grocery tests assert that every row and summary endpoint returns the same payload from the database as from the files, and cover an empty or missing database, data after 2025, the dbt mart and cache invalidation by a new run. These tests are skipped unless `TEST_DATABASE_URL` is set.
+- `tests/test_grocery_read_models.py` compares the grocery read models with a pinned copy of the ETL's schema document and mart contracts (`tests/contracts/etl_database_schema.md`).
+- `tests/test_openapi.py` fails when the committed `openapi.json` differs from the app.
+- `tests/test_summary_snapshots.py` covers the snapshot export (see [Summary snapshots](#summary-snapshots)).
+- `tests/integration/` runs against a real PostgreSQL database: the macro service and routes, and the grocery side with the bundled files loaded into the landing tables and the ETL's marts for the same window loaded from `tests/fixtures/marts/`. The grocery tests assert that every row endpoint returns the same payload from the database as from the files, and that every summary request the portal makes returns the same figures from the mart, the landing tables and the files. They also cover a missing, unreadable, older-shaped or stale mart, an empty or missing database, data after 2025 and cache invalidation by a new run. These tests are skipped unless `TEST_DATABASE_URL` is set.
+- `tests/integration/test_mart_parity_live.py` compares mart and landing answers on a database the ETL really built, for windows past the frozen one. It only reads, and runs only when `ETL_MARTS_DATABASE_URL` is set.
 
 ### Running the PostgreSQL tests
 
@@ -265,13 +288,48 @@ CI runs them against a `postgres:16` service container.
 
 ### Checking the ETL contract
 
-`tests/contracts/etl_contract.json` records every constant the API copies from the ETL, with the ETL file and commit it came from. With an ETL checkout next to this repo:
+`tests/contracts/etl_contract.json` records every constant the API copies from the ETL, with the ETL file and commit it came from, and section 2 of `tests/contracts/etl_database_schema.md` lists the columns and types of every mart the API reads. With an ETL checkout next to this repo:
 
 ```bash
 python scripts/check_etl_contract.py ../economic-data-etl
 ```
 
-It prints one line per constant and exits 1 if any differ.
+It prints one line per constant and per mart (compared with the dbt contracts in the ETL's `warehouse/models/marts/*.yml`) and exits 1 if any differ.
+
+### Refreshing the captured marts
+
+`tests/fixtures/marts/` holds the ETL's marts for the frozen window, one parquet file per mart, and a manifest with the ETL commit and each file's SHA-256. After a change to the marts, build them with the ETL (in its checkout: `alembic upgrade head`, `python -m src.grocery_cli load-canonical`, then `python run_dbt.py build` in `warehouse/`) against a scratch database, then here:
+
+```bash
+DATABASE_URL=<that database> python scripts/capture_mart_fixtures.py --etl-commit <ETL commit>
+```
+
+### Checking against a database the ETL built
+
+```bash
+ETL_MARTS_DATABASE_URL=<database the ETL loaded and built> python -m pytest -q tests/integration/test_mart_parity_live.py
+```
+
+It reads every summary the portal requests from the marts and from the landing tables and fails on any difference; on the frozen window it compares the files as well.
+
+### OpenAPI document
+
+`openapi.json` is the app's OpenAPI document, committed so that clients (the portal) generate their types from it. After changing a response model:
+
+```bash
+python scripts/export_openapi.py           # rewrite openapi.json
+python scripts/export_openapi.py --check   # what CI runs: exit 1 if it is out of date
+```
+
+### Summary snapshots
+
+The portal's offline mode replays captured `/summary/*` responses. To write them:
+
+```bash
+python scripts/export_summary_snapshots.py --out <folder>
+```
+
+It runs the app in-process on the bundled files (it ignores `DATABASE_URL` and the `*_PATH` settings) and writes every request the portal makes (dashboard, stores, each store, departments, each department, exceptions; the ids come from the stores and departments responses) under `<folder>/summary/`, without the `freshness` block and `served_from`, with sorted keys, plus `<folder>/manifest.json` with each file's request, size and SHA-256. Two runs write identical bytes, and a database holding the same data gives the same files: `--base-url http://<api>` reads a running API instead, and `--check` compares a folder with a fresh export (exit 1 on any difference).
 
 ### Refreshing the bundled fixtures
 
@@ -327,15 +385,17 @@ app/
   db/session.py             lazy engine and pool settings, get_db and get_optional_db dependencies
   models/
     economic.py             ORM models for raw.* and public_analytics.* (read-only)
-    grocery.py              read models for the grocery landing tables, ops.pipeline_runs, the mart
-  schemas/                  Pydantic response models: economic, grocery, insights, summaries
+    grocery.py              read models for the grocery landing tables, ops.pipeline_runs, the marts
+  schemas/                  Pydantic response models: economic, grocery, health, insights, summaries
   services/
     economic.py             macro queries
     grocery.py              row endpoints and /dashboard-summary
     grocery_source.py       per-request choice of database or files, with fallback
     grocery_repository.py   the same reads from the database (SQL) and from the files (pandas)
     grocery_files.py        cached parquet readers and the file probe
-    summaries.py            page summaries and the freshness block
+    summaries.py            page summaries (mart, then landing tables or files) and the freshness block
+    mart_summaries.py       one statement per summary against its dbt mart, and the marts' health
+    exact.py                exact decimal sums, divisions and half-away-from-zero rounding
     periods.py              recent / prior / year-earlier comparison periods
     response_cache.py       in-process summary cache keyed on the data token
     health.py               the grocery half of /health
@@ -345,13 +405,18 @@ docs/
   deploy.md                 Cloud Run deploy: variables, secret, service settings
   scale_and_performance.md
 scripts/
-  check_etl_contract.py     compare the pinned ETL constants with an ETL checkout
+  check_etl_contract.py     compare the pinned ETL constants and mart columns with an ETL checkout
+  capture_mart_fixtures.py  copy the ETL's marts for the frozen window into tests/fixtures/marts
+  export_openapi.py         write or check openapi.json
+  export_summary_snapshots.py  write or check the /summary/* snapshot files for the portal
   inspect_schema.py         print the schemas and macro table columns of the configured database
   generate_smoke_sql.py     writes smoke_init.sql from the models
   smoke_init.sql            empty tables for the smoke stack (generated)
   smoke_test_container.sh   container smoke test
 tests/                      pytest suite; contracts/ holds the pinned ETL constants and schema,
+                            fixtures/marts/ the ETL's marts for the frozen window,
                             integration/ needs PostgreSQL
+openapi.json                the OpenAPI document clients generate types from (generated)
 mypy.ini                    type-check settings
 ```
 

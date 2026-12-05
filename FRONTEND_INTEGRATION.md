@@ -110,7 +110,9 @@ Fixture mode, no database configured:
         "readable": true,
         "data_through": null
       }
-    }
+    },
+    "served_from": "fixture",
+    "marts": null
   },
   "macro_pipeline": {
     "status": "not_configured",
@@ -133,6 +135,8 @@ Fixture mode, no database configured:
 | `grocery_pipeline.datasets.<name>.source` | `database`, `live` or `fixture` |
 | `grocery_pipeline.datasets.<name>.readable` | `true` if the data set can be read |
 | `grocery_pipeline.datasets.<name>.data_through` | latest date for the three daily data sets, `null` for the others |
+| `grocery_pipeline.served_from` | what the `/summary/*` endpoints answer from: `mart` (every mart current), `landing` (at least one summary falls back to the landing tables) or `fixture` (file mode) |
+| `grocery_pipeline.marts` | database mode: each dbt mart the summaries read, `{readable, current, data_through}` (`current`: it covers the latest load; `data_through` is `null` for `dim_store`); `null` in file mode. A mart that cannot be read changes no status |
 | `macro_pipeline.status` | `healthy`, `unavailable` (with `reason: "database unreachable"`) or `not_configured` (with a `reason` naming the missing settings) |
 | `macro_pipeline.last_refresh` | `{status, run_id, finished_at}` of the latest pipeline run whose `macro_status` is set and not `skipped` (`status` is that `macro_status`: `succeeded` or `failed`; `finished_at` in UTC, `null` while the run is unfinished), or `null` when there is no such run, no database answers or the run log cannot be read. Information only: it changes no status |
 
@@ -465,7 +469,9 @@ One array entry per series in `public_analytics.mart_inflation`, `mart_labor_mar
 
 ### 4.12 Page summaries and `GET /freshness`
 
-Each `/summary/*` endpoint returns what one portal page shows in one response, over the whole loaded window. Money is rounded to 2 decimals and ratios to 6. Margins are weighted by net sales: `sum(net_sales * gross_margin_pct) / sum(net_sales)`. Department figures are computed after dropping exact duplicate rows, and `deduplication.exact_duplicate_rows_dropped` says how many. Every summary carries `freshness`, the same object `/freshness` returns. Arrays in the examples are shortened to two items.
+Each `/summary/*` endpoint returns what one portal page shows in one response, over the whole loaded window. Sums are exact; money is rounded to 2 decimals and ratios to 6, half away from zero, once, on the final figure. Margins are weighted by net sales: `sum(net_sales * gross_margin_pct) / sum(net_sales)`. Department figures are computed after dropping exact duplicate rows, and `deduplication.exact_duplicate_rows_dropped` says how many. Every summary carries `freshness`, the same object `/freshness` returns, and `served_from`: `mart` (the ETL's dbt serving mart, the normal case in database mode), `landing` (the same figures computed from the landing tables while the mart is missing, unreadable or behind the latest load) or `fixture` (the bundled files). The figures are the same whichever answered; `served_from` is for operations, not for display. Arrays in the examples are shortened to two items.
+
+Types: `openapi.json` in this repository is the app's OpenAPI document (named schemas for every summary, `FreshnessOut` and `HealthOut`); generate client types from it rather than copying these examples. Snapshots: `python scripts/export_summary_snapshots.py --out <folder>` writes every summary the portal requests, without `freshness` and `served_from`, for replay when the API is not available (see the README).
 
 `GET /freshness`:
 
@@ -574,6 +580,7 @@ Each `/summary/*` endpoint returns what one portal page shows in one response, o
       "exception_count": 153
     }
   ],
+  "served_from": "fixture",
   "freshness": {
     "source": "fixture",
     "reason": "not_configured",
@@ -621,6 +628,7 @@ Each `/summary/*` endpoint returns what one portal page shows in one response, o
       }
     }
   ],
+  "served_from": "fixture",
   "freshness": {
     "source": "fixture",
     "reason": "not_configured",
@@ -711,6 +719,7 @@ Each `/summary/*` endpoint returns what one portal page shows in one response, o
       "severity_level": "info"
     }
   ],
+  "served_from": "fixture",
   "freshness": {
     "source": "fixture",
     "reason": "not_configured",
@@ -753,6 +762,7 @@ Each `/summary/*` endpoint returns what one portal page shows in one response, o
   "deduplication": {
     "exact_duplicate_rows_dropped": 29
   },
+  "served_from": "fixture",
   "freshness": {
     "source": "fixture",
     "reason": "not_configured",
@@ -842,6 +852,7 @@ Each `/summary/*` endpoint returns what one portal page shows in one response, o
   "deduplication": {
     "exact_duplicate_rows_dropped": 6
   },
+  "served_from": "fixture",
   "freshness": {
     "source": "fixture",
     "reason": "not_configured",
@@ -903,6 +914,7 @@ Each `/summary/*` endpoint returns what one portal page shows in one response, o
       "store_name": "Knot Shore - North County"
     }
   ],
+  "served_from": "fixture",
   "freshness": {
     "source": "fixture",
     "reason": "not_configured",
@@ -929,4 +941,4 @@ Prometheus metrics in text format, for scrapers rather than UI clients. It share
 
 ## 6. Data modes
 
-In database mode the grocery endpoints read the ETL's tables in Postgres, which the pipeline is designed to extend by one day per run. Otherwise they read each file from its configured live path, or from the copy bundled with the API when no live path is set. The bundled copies are the ETL's canonical output for a two-year run of the simulation engine (2024-01-01 to 2025-12-31): synthetic data for eight stores and ten departments. Response shapes are identical in every mode, and on the same dates so are the values; switching is a server setting and needs no client change.
+In database mode the grocery endpoints read the ETL's tables in Postgres, which the pipeline is designed to extend by one day per run. Otherwise they read each file from its configured live path, or from the copy bundled with the API when no live path is set. The bundled copies are the ETL's canonical output for a two-year run of the simulation engine (2024-01-01 to 2025-12-31): synthetic data for eight stores and ten departments. Response shapes are identical in every mode, and on the same dates so are the values; switching is a server setting and needs no client change. In database mode the summaries come from the ETL's dbt marts, with the landing tables as the fallback; `served_from` says which.

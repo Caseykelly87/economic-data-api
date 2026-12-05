@@ -1,14 +1,26 @@
 """Page summaries: everything one portal page needs in one response.
 
-Every builder reads through the repository of the request's data source
-(app.services.grocery_source), so the database and the files give the
-same payload on the same data. Results are cached per data token
-(app.services.response_cache); the freshness block is computed on every
-response because it depends on the clock.
+In database mode each summary is read from its dbt serving mart with
+one statement (app.services.mart_summaries). When the mart cannot
+answer (missing, unreadable, or behind the latest load) the builders
+below compute the same figures from the landing tables; in file mode
+they compute them from the bundled files. ``served_from`` in every
+response says which: "mart", "landing" or "fixture".
 
-Rounding: money to 2 decimals, ratios to 6, applied once to the final
-figure. SQL and pandas can differ in the last bits of a float sum; the
-rounding is what makes the two sources agree.
+Mart and file results are cached per data token
+(app.services.response_cache). Landing results are cached for
+LANDING_TTL_SECONDS only: the daily job records its run before its dbt
+build, so a landing answer cached for the whole run would outlive the
+build, while recomputing it on every request is what the marts exist
+to avoid when the fallback lasts (before the first build, a missing
+grant, a failing build). The freshness block is computed on
+every response because it depends on the clock.
+
+Arithmetic: exact decimals (app.services.exact), money rounded to 2
+decimals and ratios to 6, half away from zero, once, on the final
+figure. That is the serving marts' rule, so the marts, the landing
+tables and the files give the same figures on every window, including
+on an exact half cent.
 """
 from __future__ import annotations
 
@@ -18,6 +30,7 @@ from typing import Any, TypeVar
 from zoneinfo import ZoneInfo
 
 import pandas as pd
+from sqlalchemy.engine import Engine
 
 from app.schemas.grocery import AnomalyFlagOut, StoreDimensionOut
 from app.schemas.summaries import (
@@ -50,25 +63,30 @@ from app.schemas.summaries import (
     TradeAreaSummary,
     YoyPoint,
 )
-from app.services import response_cache
+from app.services import exact, mart_summaries, response_cache
 from app.services.grocery import read, store_dimension
-from app.services.grocery_repository import GroceryRepository, RowFilter, labor_mean
+from app.services.grocery_repository import DatabaseRepository, GroceryRepository, RowFilter
 from app.services.grocery_source import DataState
+from app.services.mart_summaries import TOP_STORES, MartUnavailable, NotFound
 from app.services.periods import Period, compute_periods
 
 T = TypeVar("T")
 
+# How long a landing answer is reused. A newer load changes the data
+# token and is seen at once; a mart that becomes current (its build
+# finished) is served at most this long after. One minute bounds the
+# fallback's cost to one computation per summary per minute per
+# instance, which a cold Neon compute and the read role's 5 s statement
+# timeout absorb, and the delay after a build to well under the time
+# the daily job takes to warm the portal.
+LANDING_TTL_SECONDS = 60
+
 CHICAGO = ZoneInfo("America/Chicago")
 STALE_AFTER_DAYS = 2
 EXCEPTIONS_ROW_CAP = 1000
-TOP_STORES = 5
 TRADE_AREA_ORDER = ("suburban-family", "urban-dense", "value-market")
 # Internal read size for "all rows of one store"; far above any real count.
 ALL_ROWS = 1_000_000
-
-
-class NotFound(LookupError):
-    """The requested store or department does not exist in the data."""
 
 
 def now() -> datetime:
@@ -76,21 +94,13 @@ def now() -> datetime:
     return datetime.now(UTC)
 
 
-def money(value: Any) -> float:
-    return round(float(value), 2)
-
-
-def ratio(value: Any) -> float:
-    return round(float(value), 6)
-
-
-def _share(part: float, whole: float) -> float:
-    return 0.0 if whole == 0 else ratio(part / whole)
+money = exact.money
+_share = exact.share
 
 
 def _labor_between(labor: pd.DataFrame, period: Period) -> float | None:
     mask = (labor["date"] >= period.start) & (labor["date"] <= period.end)
-    return labor_mean(labor.loc[mask, "labor_cost_pct"])
+    return exact.mean(labor.loc[mask, "labor_cost_pct"])
 
 
 def freshness(state: DataState) -> FreshnessOut:
@@ -122,13 +132,42 @@ def get_freshness() -> FreshnessOut:
     return freshness(grocery_source.resolve_state())
 
 
-def _cached(
+Body = dict[str, Any]
+
+
+def _serve(
     service: str,
     args: Hashable,
-    build: Callable[[GroceryRepository], dict[str, Any]],
-) -> tuple[dict[str, Any], FreshnessOut]:
-    def run(repo: GroceryRepository, state: DataState) -> dict[str, Any]:
-        return response_cache.get_or_build((service, args, state.token), lambda: build(repo))
+    from_mart: Callable[[Engine], Body],
+    from_rows: Callable[[GroceryRepository], Body],
+    *,
+    cache: bool = True,
+) -> tuple[Body, FreshnessOut]:
+    """The response body from the mart, the landing tables or the files,
+    with ``served_from`` set, and the freshness block."""
+
+    def run(repo: GroceryRepository, state: DataState) -> Body:
+        def key(source: str) -> Hashable:
+            return (service, args, state.token, source)
+
+        def cached(source: str) -> Body | None:
+            return response_cache.get(key(source)) if cache else None  # type: ignore[return-value]
+
+        def store(source: str, body: Body, ttl: float | None = None) -> Body:
+            body = {**body, "served_from": source}
+            if cache:
+                response_cache.put(key(source), body, ttl)
+            return body
+
+        if not isinstance(repo, DatabaseRepository):
+            return cached("fixture") or store("fixture", from_rows(repo))
+        hit = cached("mart") or cached("landing")
+        if hit is not None:
+            return hit
+        try:
+            return store("mart", from_mart(repo.engine))
+        except MartUnavailable:
+            return store("landing", from_rows(repo), LANDING_TTL_SECONDS)
 
     body, state = read(service, run)
     return body, freshness(state)
@@ -173,7 +212,7 @@ def _store_period(
     return StorePeriodKpis(
         start=period.start,
         end=period.end,
-        total_sales=money(sum(float(r["total_sales"]) for r in days)),
+        total_sales=money(exact.total(r["total_sales"] for r in days)),
         total_transactions=sum(int(r["transaction_count"]) for r in days),
         avg_labor_cost_pct=_labor_between(labor, period),
         exception_count=sum(int(r["n"]) for r in _between(flags, period)),
@@ -201,7 +240,7 @@ def _build_dashboard(repo: GroceryRepository) -> dict[str, Any]:
     flags = _records(repo.flag_counts(RowFilter(start_date=first, end_date=last)))
     stores = _records(repo.store_totals(RowFilter()))
 
-    ranked = sorted(stores, key=lambda r: (-float(r["total_sales"]), int(r["store_id"])))
+    ranked = sorted(stores, key=lambda r: (-exact.dec(r["total_sales"]), int(r["store_id"])))
     top = [
         TopStore(
             store_id=int(r["store_id"]),
@@ -220,7 +259,7 @@ def _build_dashboard(repo: GroceryRepository) -> dict[str, Any]:
             yoy=None if periods.yoy is None else _store_period(daily, labor, flags, periods.yoy),
         )
 
-    sales_by_store = {int(r["store_id"]): float(r["total_sales"]) for r in stores}
+    sales_by_store = {int(r["store_id"]): exact.dec(r["total_sales"]) for r in stores}
     flags_by_store: dict[int, int] = {}
     for r in flags:
         sid = int(r["store_id"])
@@ -234,13 +273,13 @@ def _build_dashboard(repo: GroceryRepository) -> dict[str, Any]:
     trade_areas = []
     for profile in order:
         members = profiles[profile]
-        sales = sum(sales_by_store.get(s, 0.0) for s in members)
+        sales = exact.total(sales_by_store.get(s, exact.ZERO) for s in members)
         trade_areas.append(
             TradeAreaSummary(
                 trade_area_profile=profile,
                 store_count=len(members),
                 total_sales=money(sales),
-                avg_sales_per_store=money(sales / len(members)),
+                avg_sales_per_store=money(exact.divide(sales, len(members))),
                 exception_count=sum(flags_by_store.get(s, 0) for s in members),
             )
         )
@@ -248,9 +287,9 @@ def _build_dashboard(repo: GroceryRepository) -> dict[str, Any]:
     return {
         "window": DateWindow(start=first, end=last),
         "totals": DashboardTotals(
-            total_sales=money(sum(float(r["total_sales"]) for r in daily)),
+            total_sales=money(exact.total(r["total_sales"] for r in daily)),
             total_transactions=sum(int(r["transaction_count"]) for r in daily),
-            avg_labor_cost_pct=labor_mean(labor["labor_cost_pct"]),
+            avg_labor_cost_pct=exact.mean(labor["labor_cost_pct"]),
             exception_count=sum(int(r["n"]) for r in flags),
         ),
         "severity_counts": _severity(flags),
@@ -269,7 +308,7 @@ def _build_dashboard(repo: GroceryRepository) -> dict[str, Any]:
 
 
 def get_dashboard() -> DashboardOut:
-    body, fresh = _cached("summary_dashboard", (), _build_dashboard)
+    body, fresh = _serve("summary_dashboard", (), mart_summaries.dashboard, _build_dashboard)
     return DashboardOut(**body, freshness=fresh)
 
 
@@ -302,7 +341,7 @@ def _build_stores(repo: GroceryRepository) -> dict[str, Any]:
 
 
 def get_stores() -> StoresOut:
-    body, fresh = _cached("summary_stores", (), _build_stores)
+    body, fresh = _serve("summary_stores", (), mart_summaries.stores, _build_stores)
     return StoresOut(**body, freshness=fresh)
 
 
@@ -342,12 +381,12 @@ def _build_store(repo: GroceryRepository, store_id: int) -> dict[str, Any]:
 
     year = daily[-1]["date"].year
     current = [r for r in daily if r["date"].year == year]
-    prior = {r["date"]: float(r["total_sales"]) for r in daily if r["date"].year == year - 1}
+    prior = {r["date"]: r["total_sales"] for r in daily if r["date"].year == year - 1}
     year_filter = RowFilter(
         store_id=store_id, start_date=date(year, 1, 1), end_date=date(year, 12, 31)
     )
     departments = _records(repo.department_totals(["department_id"], year_filter))
-    department_sales = sum(float(r["net_sales"]) for r in departments)
+    department_sales = exact.total(r["net_sales"] for r in departments)
 
     yoy = []
     for r in current:
@@ -367,7 +406,7 @@ def _build_store(repo: GroceryRepository, store_id: int) -> dict[str, Any]:
         "prior_year": year - 1,
         "current_year_window": DateWindow(start=current[0]["date"], end=current[-1]["date"]),
         "totals": StoreTotals(
-            total_sales=money(sum(float(r["total_sales"]) for r in current)),
+            total_sales=money(exact.total(r["total_sales"] for r in current)),
             total_transactions=sum(int(r["transaction_count"]) for r in current),
             avg_labor_cost_pct=_labor_between(
                 repo.store_labor(RowFilter(store_id=store_id)),
@@ -380,7 +419,7 @@ def _build_store(repo: GroceryRepository, store_id: int) -> dict[str, Any]:
             StoreDepartmentShare(
                 department_id=int(r["department_id"]),
                 net_sales=money(r["net_sales"]),
-                revenue_share=_share(float(r["net_sales"]), department_sales),
+                revenue_share=_share(r["net_sales"], department_sales),
             )
             for r in departments
         ],
@@ -392,8 +431,11 @@ def _build_store(repo: GroceryRepository, store_id: int) -> dict[str, Any]:
 
 
 def get_store(store_id: int) -> StoreDetailOut:
-    body, fresh = _cached(
-        "summary_store", store_id, lambda repo: _build_store(repo, store_id)
+    body, fresh = _serve(
+        "summary_store",
+        store_id,
+        lambda engine: mart_summaries.store(engine, store_id),
+        lambda repo: _build_store(repo, store_id),
     )
     return StoreDetailOut(**body, freshness=fresh)
 
@@ -402,14 +444,13 @@ def get_store(store_id: int) -> StoreDetailOut:
 # /summary/departments
 # ---------------------------------------------------------------------------
 
-def _margin(weighted: Any, sales: Any) -> float | None:
-    return None if float(sales) == 0 else ratio(float(weighted) / float(sales))
+_margin = exact.margin
 
 
 def _build_departments(repo: GroceryRepository) -> dict[str, Any]:
     overview, duplicates = repo.department_overview()
     rows = _records(overview)
-    all_sales = sum(float(r["net_sales"]) for r in rows)
+    all_sales = exact.total(r["net_sales"] for r in rows)
     first, last = repo.window("department_daily_metrics")
     return {
         "window": _window(first, last),
@@ -421,7 +462,7 @@ def _build_departments(repo: GroceryRepository) -> dict[str, Any]:
                 units_sold=int(r["units_sold"]),
                 store_count=int(r["store_count"]),
                 gross_margin_pct=_margin(r["margin_weighted"], r["net_sales"]),
-                revenue_share=_share(float(r["net_sales"]), all_sales),
+                revenue_share=_share(r["net_sales"], all_sales),
             )
             for r in rows
         ],
@@ -430,7 +471,9 @@ def _build_departments(repo: GroceryRepository) -> dict[str, Any]:
 
 
 def get_departments() -> DepartmentsOut:
-    body, fresh = _cached("summary_departments", (), _build_departments)
+    body, fresh = _serve(
+        "summary_departments", (), mart_summaries.departments, _build_departments
+    )
     return DepartmentsOut(**body, freshness=fresh)
 
 
@@ -442,14 +485,14 @@ def _department_period(
     own: list[dict[str, Any]], every: list[dict[str, Any]], period: Period
 ) -> DepartmentPeriodKpis:
     days = _between(own, period)
-    sales = sum(float(r["net_sales"]) for r in days)
-    all_sales = sum(float(r["net_sales"]) for r in _between(every, period))
+    sales = exact.total(r["net_sales"] for r in days)
+    all_sales = exact.total(r["net_sales"] for r in _between(every, period))
     return DepartmentPeriodKpis(
         start=period.start,
         end=period.end,
         net_sales=money(sales),
         transactions=sum(int(r["transactions"]) for r in days),
-        avg_daily_sales=money(sales / len(days)) if days else 0.0,
+        avg_daily_sales=money(exact.divide(sales, len(days))) if days else 0.0,
         revenue_share=_share(sales, all_sales),
     )
 
@@ -464,8 +507,8 @@ def _build_department(repo: GroceryRepository, department_id: int) -> dict[str, 
     dims = [store_dimension(r) for r in repo.dim_store_rows()]
     dim_by_id = {d.store_id: d for d in dims}
 
-    sales = sum(float(r["net_sales"]) for r in own)
-    all_sales = sum(float(r["net_sales"]) for r in every)
+    sales = exact.total(r["net_sales"] for r in own)
+    all_sales = exact.total(r["net_sales"] for r in every)
     data_first, data_last = every[0]["date"], every[-1]["date"]
     periods = compute_periods(data_first, data_last)
     department_periods = None
@@ -476,7 +519,7 @@ def _build_department(repo: GroceryRepository, department_id: int) -> dict[str, 
             yoy=None if periods.yoy is None else _department_period(own, every, periods.yoy),
         )
 
-    stores = sorted(by_store, key=lambda r: (-float(r["net_sales"]), int(r["store_id"])))
+    stores = sorted(by_store, key=lambda r: (-exact.dec(r["net_sales"]), int(r["store_id"])))
     return {
         "department_id": department_id,
         "window": DateWindow(start=own[0]["date"], end=own[-1]["date"]),
@@ -485,8 +528,8 @@ def _build_department(repo: GroceryRepository, department_id: int) -> dict[str, 
             net_sales=money(sales),
             transactions=sum(int(r["transactions"]) for r in own),
             units_sold=sum(int(r["units_sold"]) for r in own),
-            gross_margin_pct=_margin(sum(float(r["margin_weighted"]) for r in own), sales),
-            avg_daily_sales=money(sales / len(own)),
+            gross_margin_pct=_margin(exact.total(r["margin_weighted"] for r in own), sales),
+            avg_daily_sales=money(exact.divide(sales, len(own))),
             revenue_share=_share(sales, all_sales),
             store_count=len(by_store),
             total_stores=len(dims),
@@ -516,8 +559,11 @@ def _build_department(repo: GroceryRepository, department_id: int) -> dict[str, 
 
 
 def get_department(department_id: int) -> DepartmentDetailOut:
-    body, fresh = _cached(
-        "summary_department", department_id, lambda repo: _build_department(repo, department_id)
+    body, fresh = _serve(
+        "summary_department",
+        department_id,
+        lambda engine: mart_summaries.department(engine, department_id),
+        lambda repo: _build_department(repo, department_id),
     )
     return DepartmentDetailOut(**body, freshness=fresh)
 
@@ -565,16 +611,11 @@ def get_exceptions(
     Any other request is computed each time: every distinct range or
     page would otherwise be a cache entry of up to 1000 rows, and anyone
     can send many of them."""
-    if (start_date, end_date, limit, offset) == (None, None, EXCEPTIONS_ROW_CAP, 0):
-        body, fresh = _cached(
-            "summary_exceptions",
-            (),
-            lambda repo: _build_exceptions(repo, None, None, EXCEPTIONS_ROW_CAP, 0),
-        )
-    else:
-        body, state = read(
-            "summary_exceptions",
-            lambda repo, _s: _build_exceptions(repo, start_date, end_date, limit, offset),
-        )
-        fresh = freshness(state)
+    body, fresh = _serve(
+        "summary_exceptions",
+        (start_date, end_date, limit, offset),
+        lambda engine: mart_summaries.exceptions(engine, start_date, end_date, limit, offset),
+        lambda repo: _build_exceptions(repo, start_date, end_date, limit, offset),
+        cache=(start_date, end_date, limit, offset) == (None, None, EXCEPTIONS_ROW_CAP, 0),
+    )
     return ExceptionsOut(**body, freshness=fresh)

@@ -9,6 +9,11 @@ order; the services build responses from them without knowing which
 one answered. tests/integration/test_grocery_parity.py loads the
 bundled files into Postgres and holds the two to identical payloads.
 
+Money sums and the margin-weighted sums come back as exact ``Decimal``
+values from both sources (the database sums ``numeric`` casts, the files
+sum the decimals the floats spell), so the summaries can round them the
+way the serving marts do (app.services.exact).
+
 Row order: store rows by (date, store_id), department rows by (date,
 store_id, department_id), flags by (date, store_id, rule_id). The only
 ties are exact duplicate department rows; the files keep them in
@@ -23,20 +28,19 @@ from datetime import date
 from typing import Any, Protocol, cast
 
 import pandas as pd
-import structlog
-from sqlalchemy import Table, func, select, text
+from sqlalchemy import Numeric, Table, func, select
+from sqlalchemy import cast as sql_cast
 from sqlalchemy.engine import Engine
-from sqlalchemy.exc import ProgrammingError
 from sqlalchemy.sql.elements import ColumnElement
 from sqlalchemy.sql.selectable import Subquery
 
 from app.models.grocery import (
     anomaly_flags,
     department_daily_metrics,
-    department_summary,
     dim_stores,
     store_daily_metrics,
 )
+from app.services.exact import dec
 from app.services.grocery_files import (
     load_anomaly_flags_df,
     load_department_metrics_df,
@@ -77,8 +81,6 @@ OVERVIEW_COLUMNS = (
 )
 
 Record = dict[str, Any]
-
-logger = structlog.get_logger(__name__)
 
 
 @dataclass(frozen=True)
@@ -179,6 +181,13 @@ def _empty(columns: Sequence[str]) -> pd.DataFrame:
     return pd.DataFrame({c: pd.Series(dtype="object") for c in columns})
 
 
+def _with_decimals(df: pd.DataFrame, columns: Sequence[str]) -> pd.DataFrame:
+    """``df`` with the given float columns as exact decimals."""
+    return df.assign(
+        **{c: pd.Series([dec(v) for v in df[c]], index=df.index, dtype="object") for c in columns}
+    )
+
+
 class FileRepository:
     """Reads the parquet files through the cached loaders."""
 
@@ -206,6 +215,7 @@ class FileRepository:
         df = _frame_filter(load_store_metrics_df(), f)
         if df.empty:
             return _empty(DAILY_COLUMNS)
+        df = _with_decimals(df, ["total_sales"])
         out = df.groupby("date", sort=True).agg(
             total_sales=("total_sales", "sum"),
             transaction_count=("transaction_count", "sum"),
@@ -216,6 +226,7 @@ class FileRepository:
         df = _frame_filter(load_store_metrics_df(), f)
         if df.empty:
             return _empty(STORE_TOTAL_COLUMNS)
+        df = _with_decimals(df, ["total_sales"])
         out = df.groupby("store_id", sort=True).agg(
             total_sales=("total_sales", "sum"),
             transaction_count=("transaction_count", "sum"),
@@ -245,6 +256,7 @@ class FileRepository:
         columns = (*by, *DEPARTMENT_SUM_COLUMNS)
         if df.empty:
             return _empty(columns)
+        df = _with_decimals(df, ["net_sales", "gross_margin_pct"])
         df = df.assign(margin_weighted=df["net_sales"] * df["gross_margin_pct"])
         out = df.groupby(list(by), sort=True).agg(
             net_sales=("net_sales", "sum"),
@@ -405,7 +417,7 @@ class DatabaseRepository:
         stmt = (
             select(
                 t.c[key],
-                func.sum(t.c.total_sales),
+                func.sum(sql_cast(t.c.total_sales, Numeric)),
                 func.sum(t.c.transaction_count),
             )
             .where(*_conditions(t, f))
@@ -460,10 +472,12 @@ class DatabaseRepository:
         stmt = (
             select(
                 *keys,
-                func.sum(d.c.net_sales),
+                func.sum(sql_cast(d.c.net_sales, Numeric)),
                 func.sum(d.c.transactions),
                 func.sum(d.c.units_sold),
-                func.sum(d.c.net_sales * d.c.gross_margin_pct),
+                func.sum(
+                    sql_cast(d.c.net_sales, Numeric) * sql_cast(d.c.gross_margin_pct, Numeric)
+                ),
                 func.count(),
             )
             .group_by(*keys)
@@ -481,65 +495,9 @@ class DatabaseRepository:
             return int(conn.execute(select(all_rows - distinct_rows)).scalar_one())
 
     def department_overview(self) -> tuple[pd.DataFrame, int]:
-        """From marts.department_summary when it exists and covers the
-        landing tables' latest date; otherwise computed from the landing
-        tables. The mart is an optimisation: dbt may not have run yet,
-        or may have failed after a load."""
-        mart = self._current_department_mart()
-        if mart is not None:
-            return mart
         totals = self.department_totals(["department_id"], RowFilter())
         pairs = self.department_totals(["department_id", "store_id"], RowFilter())
         return _overview(totals, pairs), self.department_duplicate_rows(RowFilter())
-
-    def _current_department_mart(self) -> tuple[pd.DataFrame, int] | None:
-        """The mart's figures, or None to compute them from the landing
-        tables. A mart the role cannot read (dbt rebuilt it without
-        default privileges) or one dropped between the check and the read
-        raises ProgrammingError; that affects this aggregate only, so it
-        is answered from the landing tables instead of failing the
-        request or switching the service to the files."""
-        try:
-            return self._read_department_mart()
-        except ProgrammingError as exc:
-            logger.warning(
-                "department_mart_unreadable",
-                error_type=type(exc.orig).__name__,
-                pgcode=getattr(exc.orig, "pgcode", None),
-            )
-            return None
-
-    def _read_department_mart(self) -> tuple[pd.DataFrame, int] | None:
-        m = department_summary
-        whole = m.c.period_grain == "window"
-        with self.engine.connect() as conn:
-            exists = conn.execute(
-                text("SELECT to_regclass('marts.department_summary') IS NOT NULL")
-            ).scalar_one()
-            if not exists:
-                return None
-            mart_end = conn.execute(select(func.max(m.c.period_end)).where(whole)).scalar_one()
-            landing_end = conn.execute(
-                select(func.max(department_daily_metrics.c.date))
-            ).scalar_one()
-            if mart_end is None or mart_end != landing_end:
-                logger.info("department_mart_not_current")
-                return None
-            rows = conn.execute(
-                select(
-                    m.c.department_id,
-                    m.c.net_sales,
-                    m.c.transactions,
-                    m.c.units_sold,
-                    m.c.gross_margin_dollars,
-                    m.c.store_count,
-                    m.c.exact_duplicate_rows_dropped,
-                )
-                .where(whole)
-                .order_by(m.c.department_id)
-            ).all()
-        frame = _frame([r[:6] for r in rows], OVERVIEW_COLUMNS)
-        return frame, int(sum(r[6] or 0 for r in rows))
 
     def window(self, dataset: str) -> tuple[date | None, date | None]:
         tables = {

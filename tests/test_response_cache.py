@@ -82,3 +82,16 @@ def test_the_cache_holds_a_few_dozen_entries_at_most():
     # One data token needs 3 index summaries plus one per store and per
     # department (8 + 10 today) plus the exceptions set.
     assert response_cache.MAX_ENTRIES <= 32
+
+
+def test_an_entry_with_a_ttl_expires_and_one_without_does_not(monkeypatch):
+    now = [100.0]
+    monkeypatch.setattr(response_cache, "clock", lambda: now[0])
+    response_cache.put("short", {"a": 1}, ttl=60)
+    response_cache.put("long", {"b": 2})
+    now[0] += 59.9
+    assert response_cache.get("short") == {"a": 1}
+    now[0] += 0.1
+    assert response_cache.get("short") is None
+    assert response_cache.get("long") == {"b": 2}
+    assert response_cache.stats()["entries"] == 1

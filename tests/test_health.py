@@ -59,6 +59,9 @@ def test_health_returns_503_when_grocery_files_missing(client, tmp_path):
     assert resp.status_code == 503
     assert resp.json()["status"] == "unhealthy"
     assert resp.json()["macro_pipeline"]["status"] == "healthy"
+    from app.schemas.health import HealthOut
+
+    HealthOut.model_validate(resp.json())
 
 
 @pytest.mark.parametrize("name", sorted(GROCERY_FILES))
@@ -278,6 +281,7 @@ def test_health_writes_run_times_with_z_like_freshness(client, monkeypatch):
     monkeypatch.setattr(health, "get_engine", lambda: None)
     monkeypatch.setattr(health, "DatabaseRepository", lambda engine: None)
     monkeypatch.setattr(health, "_database_datasets", lambda repo: health._file_datasets())
+    monkeypatch.setattr(health.mart_summaries, "health", lambda engine: {})
 
     last_run = client.get("/health").json()["grocery_pipeline"]["last_run"]
     assert last_run["started_at"] == "2026-12-02T11:05:12Z"
@@ -285,3 +289,14 @@ def test_health_writes_run_times_with_z_like_freshness(client, monkeypatch):
     freshness = client.get("/freshness").json()["last_run"]
     assert freshness["started_at"] == last_run["started_at"]
     assert freshness["finished_at"] == last_run["finished_at"]
+
+
+def test_health_in_file_mode_has_no_marts(client):
+    grocery = client.get("/health").json()["grocery_pipeline"]
+    assert (grocery["served_from"], grocery["marts"]) == ("fixture", None)
+
+
+def test_health_matches_its_documented_model(client):
+    from app.schemas.health import HealthOut
+
+    HealthOut.model_validate(client.get("/health").json())
