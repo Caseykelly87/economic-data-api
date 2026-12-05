@@ -234,6 +234,17 @@ def health_check(db: Session | None = Depends(get_optional_db)):
     back to the landing tables, "fixture" for the files (marts is then
     null). A mart that cannot be read does not change any status.
 
+    recent_runs lists the last seven ops.pipeline_runs rows, newest
+    first (run_id, status, macro_status, trigger, started_at,
+    finished_at, duration_seconds, rows_store, rows_department,
+    rows_flags; times in UTC). trigger is null for a run started
+    without one and while the database lacks the column; the list is
+    empty for the files or when the run log cannot be read.
+    target_data_through is the date the data should reach now:
+    yesterday in America/Chicago once 09:00 there has passed, the day
+    before yesterday until then. on_target says whether data_through
+    has reached it (null for the files). Neither changes any status.
+
     macro_pipeline: "healthy", "unavailable" (database configured but not
     answering; overall status "degraded", still 200) or "not_configured"
     (no database settings; overall status unaffected). last_refresh is

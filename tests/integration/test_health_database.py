@@ -170,7 +170,7 @@ RUN_FIELDS = {
 
 
 @pytest.fixture
-def trigger_column(use_database):
+def trigger_column(use_database, restore_canonical):
     """ops.pipeline_runs as the ETL's migration 0004 leaves it: the same
     nullable, pattern-checked trigger column, added last."""
     with use_database.begin() as conn:
@@ -203,7 +203,9 @@ def _add_run(conn, *, started, seconds, status="succeeded", trigger=None, with_t
     ).scalar_one()
 
 
-def test_recent_runs_without_the_trigger_column_give_a_null_trigger(client, use_database):
+def test_recent_runs_without_the_trigger_column_give_a_null_trigger(
+    client, use_database, restore_canonical
+):
     """The canonical load is one run; the test schema has no trigger
     column yet (the database is not migrated to 0004)."""
     with use_database.begin() as conn:
@@ -241,7 +243,9 @@ def test_recent_runs_are_the_last_seven_newest_first_with_their_trigger(client, 
     assert all(set(r) == RUN_FIELDS for r in runs)
 
 
-def test_a_run_that_has_not_finished_has_no_finish_time_or_duration(client, use_database):
+def test_a_run_that_has_not_finished_has_no_finish_time_or_duration(
+    client, use_database, restore_canonical
+):
     with use_database.begin() as conn:
         run_id = _add_run(
             conn, started=datetime(2026, 12, 3, 10, 7, tzinfo=UTC), seconds=None,

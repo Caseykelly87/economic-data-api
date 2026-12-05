@@ -34,6 +34,24 @@ class MartHealth(_Strict):
     data_through: date | None = Field(description="Last date in the mart; null for dim_store.")
 
 
+class RecentRun(_Strict):
+    run_id: int
+    status: str
+    macro_status: str | None
+    trigger: str | None = Field(
+        description="What started the run (for example schedule or cloud-scheduler). Null for "
+        "runs started without one and while the ETL's database lacks the column."
+    )
+    started_at: datetime
+    finished_at: datetime | None
+    duration_seconds: float | None = Field(
+        description="Seconds from start to finish; null while the run has not finished."
+    )
+    rows_store: int | None
+    rows_department: int | None
+    rows_flags: int | None
+
+
 class GroceryHealth(_Strict):
     status: Literal["healthy", "unavailable"]
     mode: Literal["database", "live", "fixture", "mixed"]
@@ -45,6 +63,18 @@ class GroceryHealth(_Strict):
     served_from: ServedFrom = SERVED_FROM
     marts: dict[str, MartHealth] | None = Field(
         description="Each dbt mart the summaries read; null when the files are served."
+    )
+    recent_runs: list[RecentRun] = Field(
+        description="The last seven rows of ops.pipeline_runs, newest first; empty when the "
+        "files are served or the run log cannot be read."
+    )
+    on_target: bool | None = Field(
+        description="Whether data_through has reached target_data_through. Null when the files "
+        "are served."
+    )
+    target_data_through: date = Field(
+        description="The date the data should reach now: yesterday in America/Chicago once "
+        "09:00 there has passed, the day before yesterday until then."
     )
 
 
