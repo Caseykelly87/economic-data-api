@@ -4,7 +4,7 @@
 
 A read-only HTTP API with two independent halves:
 
-- **Grocery side.** Serves the Knot Shore grocery data (store-day metrics, store-day-department metrics, anomaly flags, the store dimension and the detection-quality report) produced by [`economic-data-etl`](https://github.com/Caseykelly87/economic-data-etl). With `DATABASE_URL` set and data in the ETL's landing tables, it reads Postgres and the data grows by one day per pipeline run. Otherwise it serves a two-year reference copy (2024-01-01 to 2025-12-31) bundled in `app/fixtures/`, and says so. Both sources return identical payloads for the same data. Row endpoints page through the data; summary endpoints give each portal page what it shows in one response. This is the side the portal uses.
+- **Grocery side.** Serves the Knot Shore grocery data (store-day metrics, store-day-department metrics, anomaly flags, the store dimension and the detection-quality report) produced by [`economic-data-etl`](https://github.com/Caseykelly87/economic-data-etl). With `DATABASE_URL` set and data in the ETL's landing tables, it reads Postgres and the data grows by one day per pipeline run. Otherwise it serves a two-year copy of the knot-shore chain (2024-01-01 to 2025-12-31) bundled in `app/fixtures/`, and says so. Both sources return identical payloads for the same data. Row endpoints page through the data; summary endpoints give each portal page what it shows in one response. This is the side the portal uses.
 - **Macro side.** Serves FRED and BLS economic series from the ETL's Postgres tables. It is optional: without a database the macro endpoints answer 503 and everything else works.
 
 Built with FastAPI, SQLAlchemy 2.0, Pydantic v2 and pandas.
@@ -110,9 +110,11 @@ Files are cached in memory, keyed on path, modification time and size. When the 
 
 Each `/summary/*` response says what answered it in `served_from`:
 
-1. **`mart`.** In database mode each endpoint reads its serving mart, built by the ETL's dbt project after every load (`marts.dashboard_summary`, `marts.store_summary`, `marts.department_summary`, `marts.exception_list` with `marts.dim_store`), with one statement. The marts hold the finished figures, so the API maps columns to fields and does no arithmetic. The same statement checks that the mart is current: each serving mart records on every row the landing load it reflects (`source_load_id`), and it is current exactly when that equals `max(load_id)` of `grocery.store_daily_metrics`. Every load, of a new date or of an old date again, writes store rows under a new, higher run id, so a mart the last build did not get through (a failing test skips it) is never served as the mart.
-2. **`landing`.** When the mart is missing (the API can deploy before the first build that creates it), cannot be read (no grant), has an older shape (no `source_load_id`), or is behind the latest load (the daily job records its run before its dbt build), the same figures are computed with SQL over the landing tables and Python.
+1. **`mart`.** In database mode each endpoint reads its serving mart, built by the ETL's dbt project after every load (`marts.dashboard_summary`, `marts.store_summary`, `marts.department_summary`, `marts.exception_list` with `marts.dim_store`), with one statement. The marts hold the finished figures, so the API maps columns to fields and does no arithmetic. The same statement checks that the mart is current: each build of a serving mart writes one row to `marts.mart_builds` with the landing load it reflects, and the mart is current exactly when that equals `max(load_id)` of `grocery.store_daily_metrics` (the ETL's own check, joined to the mart's rows). Every load, of a new date or of an old date again, writes store rows under a new, higher run id, so a mart the last build did not get through (a failing test skips it) is never served as the mart. A database the ETL has not yet built with `marts.mart_builds` (the API deploys first) is judged by the `source_load_id` the earlier release kept on every mart row, at the cost of a second statement until that build.
+2. **`landing`.** When the mart is missing (the API can deploy before the first build that creates it), cannot be read (no grant), has an older shape (a column the API reads is missing), or is behind the latest load (the daily job records its run before its dbt build), the same figures are computed with SQL over the landing tables and Python.
 3. **`fixture`.** In file mode the same code computes them from the bundled files.
+
+Stores count only while they trade, as the ETL's marts count them. The store dimension lists every store of the chain, including stores that open later; a store whose `open_date` is after the last date of the store data is left out of `/dim-stores`, `/summary/stores` and every figure, and its page is a 404 until the data reaches its opening day. A listed store carries `is_open`, false once its `close_date` has passed. A trade area's `store_count` is its stores open on the window's last day, its sales per store add up each day's sales over the stores that traded that day, a department's `total_stores` counts the stores that traded, and `store_days` (dashboard totals and periods, exceptions) counts store rows for a flag rate.
 
 All three give identical figures: sums are exact decimals, and money is rounded to 2 decimals and ratios to 6, half away from zero, once, on the final figure (`app/services/exact.py`). That is the marts' rule, so even an exact half cent, common in an average over two stores, rounds the same way on every path. The parity tests hold the three paths equal.
 
@@ -129,8 +131,8 @@ All endpoints are `GET`. Paginated endpoints take `limit` (1 to 200, default 50)
 | `/health` | all | none | Component health, see below |
 | `/freshness` | grocery source | none | Source, reason, `data_through`, last pipeline run, `stale` |
 | `/summary/dashboard` | `marts.dashboard_summary` (fallback: store metrics + flags + stores) | none | Whole-window totals, daily trend, top 5 stores, severity counts, recent / prior / year-earlier KPIs, trade areas |
-| `/summary/stores` | `marts.store_summary` (fallback: store metrics + flags + stores) | none | One entry per store: sales, transactions, flags by severity |
-| `/summary/stores/{store_id}` | `marts.store_summary` (fallback: same + department metrics) | none | Latest calendar year against the year before, department mix, every flag for the store; 404 if unknown |
+| `/summary/stores` | `marts.store_summary` (fallback: store metrics + flags + stores) | none | One entry per store open by the last date: place, open and close dates, `is_open`, sales, transactions, flags by severity |
+| `/summary/stores/{store_id}` | `marts.store_summary` (fallback: same + department metrics) | none | Latest calendar year against the year before, department mix, every flag for the store; 404 if unknown or not open yet |
 | `/summary/departments` | `marts.department_summary` (fallback: department metrics) | none | One entry per department: sales, units, transactions, stores, weighted margin, share |
 | `/summary/departments/{department_id}` | `marts.department_summary` (fallback: department metrics + stores) | none | Totals, period KPIs, sales by store, daily trend; 404 if the department has no rows |
 | `/summary/exceptions` | `marts.exception_list` + `marts.dim_store` (fallback: flags + stores) | `start_date`, `end_date`, `limit` (1 to 1000, default 1000), `offset` (0 to 100000, default 0) | Newest first with store names, counts and filter values over the whole range; one page of flags, `truncated` when more remain after it |
@@ -197,8 +199,8 @@ Every response, including 500s, carries an `X-Request-ID` header, and the CORS h
       "dim_store": {"readable": true, "current": true, "data_through": null}
     },
     "recent_runs": [
-      {"run_id": 42, "status": "succeeded", "macro_status": "skipped", "trigger": "cloud-scheduler", "started_at": "2026-12-02T11:05:12Z", "finished_at": "2026-12-02T11:06:40Z", "duration_seconds": 88.0, "rows_store": 8, "rows_department": 160, "rows_flags": 2},
-      {"run_id": 41, "status": "failed", "macro_status": "failed", "trigger": null, "started_at": "2026-12-01T11:05:10Z", "finished_at": "2026-12-01T11:06:02Z", "duration_seconds": 52.0, "rows_store": null, "rows_department": null, "rows_flags": null}
+      {"run_id": 42, "status": "succeeded", "macro_status": "skipped", "trigger": "cloud-scheduler", "chain_id": "knot-shore", "started_at": "2026-12-02T11:05:12Z", "finished_at": "2026-12-02T11:06:40Z", "duration_seconds": 88.0, "rows_store": 8, "rows_department": 160, "rows_flags": 2},
+      {"run_id": 41, "status": "failed", "macro_status": "failed", "trigger": null, "chain_id": "knot-shore", "started_at": "2026-12-01T11:05:10Z", "finished_at": "2026-12-01T11:06:02Z", "duration_seconds": 52.0, "rows_store": null, "rows_department": null, "rows_flags": null}
     ],
     "on_target": true,
     "target_data_through": "2026-12-01"
@@ -216,13 +218,15 @@ Every response, including 500s, carries an `X-Request-ID` header, and the CORS h
 - `data_through` is the latest date in the store daily metrics; `last_run` is the latest row of `ops.pipeline_runs` (null in file mode); `stale` is true in database mode when `data_through` is more than 2 days before today's date in America/Chicago.
 - `datasets.*.readable` is a real read: a query in database mode; in file mode the parquet footer or the JSON document is parsed. A missing or truncated file is `false`.
 - `grocery_pipeline.status` is `healthy` when every data set is readable, `unavailable` otherwise.
-- `grocery_pipeline.marts` (database mode; `null` in file mode) lists each dbt mart the summaries read: `readable` (the role can read it), `current` (its `source_load_id` is the latest load, so the summaries it serves come from it) and its last date. `served_from` is `mart` when every mart is current, `landing` when at least one summary falls back to the landing tables, `fixture` in file mode. A mart that cannot be read changes no status: the summaries still answer, from the landing tables.
-- `grocery_pipeline.recent_runs` is the last 7 rows of `ops.pipeline_runs`, newest first: `run_id`, `status`, `macro_status`, `trigger`, `started_at`, `finished_at` (UTC), `duration_seconds` (`null` while the run has not finished), `rows_store`, `rows_department` and `rows_flags`. `trigger` is what started the run, as the platform records it (`cloud-scheduler`, `github-schedule`, `manual` or `compose-rehearsal`) and is `null` for a run started without one and while the database has not been migrated to the ETL's `trigger` column. It is an empty list in file mode and when the run log is missing or cannot be read; neither changes a status.
+- `grocery_pipeline.marts` (database mode; `null` in file mode) lists each dbt mart the summaries read: `readable` (the role can read it), `current` (its `marts.mart_builds` row names the latest load, so the summaries it serves come from it) and its last date. A mart without a column the summaries read (an earlier build) counts as not readable. `served_from` is `mart` when every mart is current, `landing` when at least one summary falls back to the landing tables, `fixture` in file mode. A mart that cannot be read changes no status: the summaries still answer, from the landing tables.
+- `grocery_pipeline.chain_id` is the chain the database holds (`reference-8`, `knot-shore`, ...): the chain of its latest successful run that names one, the ETL's rule. It is `null` in file mode and before any run names a chain.
+- `grocery_pipeline.recent_runs` is the last 7 rows of `ops.pipeline_runs`, newest first: `run_id`, `status`, `macro_status`, `trigger`, `chain_id`, `started_at`, `finished_at` (UTC), `duration_seconds` (`null` while the run has not finished), `rows_store`, `rows_department` and `rows_flags`. `trigger` is what started the run, as the platform records it (`cloud-scheduler`, `github-schedule`, `manual` or `compose-rehearsal`) and is `null` for a run started without one and while the database has not been migrated to the ETL's `trigger` column. It is an empty list in file mode and when the run log is missing or cannot be read; neither changes a status.
 - `grocery_pipeline.target_data_through` is the date the data should reach now: yesterday in America/Chicago once `ON_TARGET_CUTOFF_LOCAL` (09:00 there, in `app/services/freshness_target.py`) has passed, the day before yesterday until then. `on_target` is true when `data_through` has reached it, `false` when it has not and `null` in file mode. It is separate from `stale`, which allows two days.
 - The payload is described in the OpenAPI document by `HealthOut` for both 200 and 503.
-- `macro_pipeline.status` is `healthy` (a `SELECT 1` succeeded), `unavailable` (database configured but the query failed; `reason` is `database unreachable`) or `not_configured`.
+- `macro_pipeline.status` is `healthy` (the database answered the last-refresh query, even with an error such as a missing table or grant), `unavailable` (database configured but the query failed; `reason` is `database unreachable`) or `not_configured`.
 - `macro_pipeline.last_refresh` is the latest `ops.pipeline_runs` row whose `macro_status` is set and not `skipped`: `{status, run_id, finished_at}`, with `status` the run's `macro_status` (`succeeded` or `failed`) and `finished_at` in UTC. It is `null` when there is no such run, no database answers, or the run log cannot be read. It is information only: a failed refresh changes no status.
 - Top-level `status`: `unhealthy` with HTTP 503 when the grocery pipeline is unavailable; otherwise `degraded` when the macro pipeline is `unavailable`; otherwise `healthy`. A database that is not configured does not degrade the status.
+- In database mode a call makes three statements: the data state, one for the grocery half and one for the macro half. A database that does not fully match this release (before the ETL's migrations 0004 and 0005 or its first build of `marts.mart_builds`, or a mart without a grant) costs more: the grocery half then reads the landing tables and run log on their own and probes each mart separately, so one unreadable mart does not hide the others.
 - The payload contains no filesystem paths, hosts or credentials, and no log line does either: database and file errors are logged by exception type only.
 
 ---
@@ -302,11 +306,11 @@ CI runs them against a `postgres:16` service container.
 python scripts/check_etl_contract.py ../economic-data-etl
 ```
 
-It prints one line per constant and per mart (compared with the dbt contracts in the ETL's `warehouse/models/marts/*.yml`) and exits 1 if any differ.
+It prints one line per constant and per mart (compared with the dbt contracts in the ETL's `warehouse/models/marts/*.yml`), one for the trade area profiles' display order (the ETL's `config/profiles/trade_area_profiles.csv` against the order the dashboard lists trade areas in) and one for the bundled fixtures (the SHA-256 of the detection rules of the chain they hold, `config/chains/knot-shore/detection_rules.yaml`, as LF text: a refit there means the fixtures must be rebuilt), and exits 1 if any differ.
 
 ### Refreshing the captured marts
 
-`tests/fixtures/marts/` holds the ETL's marts for the frozen window, one parquet file per mart, and a manifest with the ETL commit and each file's SHA-256. After a change to the marts, build them with the ETL (in its checkout: `alembic upgrade head`, `python -m src.grocery_cli load-canonical`, then `python run_dbt.py build` in `warehouse/`) against a scratch database, then here:
+`tests/fixtures/marts/` holds the ETL's marts for the frozen window of the bundled chain (knot-shore), one parquet file per mart, and a manifest with the ETL commit, the chain and each file's SHA-256. After a change to the marts, build them with the ETL against a scratch database (in its checkout: `alembic upgrade head`, `python -m src.grocery_cli backfill --sim-output-root <knot-shore sim tree> --start 2024-01-01 --end 2025-12-31`, then `python run_dbt.py build` in `warehouse/`; the sim tree comes from the simulator's `knot-shore init --chain knot-shore --seed 42 --output <tree>` and `knot-shore backfill --chain knot-shore --seed 42 --output <tree> --start-date 2024-01-01 --days 731`), then here:
 
 ```bash
 DATABASE_URL=<that database> python scripts/capture_mart_fixtures.py --etl-commit <ETL commit>
@@ -318,7 +322,7 @@ DATABASE_URL=<that database> python scripts/capture_mart_fixtures.py --etl-commi
 ETL_MARTS_DATABASE_URL=<database the ETL loaded and built> python -m pytest -q tests/integration/test_mart_parity_live.py
 ```
 
-It reads every summary the portal requests from the marts and from the landing tables and fails on any difference; on the frozen window it compares the files as well.
+It reads every summary the portal requests from the marts and from the landing tables and fails on any difference; on the frozen window it compares the files as well, the bundled ones by default. For a database of another chain, point `ETL_FILES_DIR` at that chain's files: for the reference chain, the ETL's `data/processed/canonical` (a database built with `load-canonical`).
 
 ### OpenAPI document
 
@@ -341,7 +345,7 @@ It runs the app in-process on the bundled files (it ignores `DATABASE_URL` and t
 
 ### Refreshing the bundled fixtures
 
-The files in `app/fixtures/` are copies of `data/processed/canonical/` in `economic-data-etl`. To refresh them, copy the five files over and update `EXPECTED_FIXTURE_SHA256` in `tests/test_etl_contract.py` with the values from:
+The files in `app/fixtures/` are the knot-shore chain's frozen window (2024-01-01 to 2025-12-31), the chain the live site serves, so fixture mode shows the same stores as the site it stands in for. They are what the ETL's `scripts/build_canonical_fixtures.py` writes for that chain: run it with `--sim-output-root <knot-shore seed 42 tree> --rules-path config/chains/knot-shore/detection_rules.yaml --training-seed 42 --holdout-sim-output-root <seed 43 tree> --holdout-seed 43` (the full command is with the hashes in `tests/test_etl_contract.py`). The ETL's own `data/processed/canonical/` holds the reference-8 chain, its regression baseline, and is not bundled here. To refresh them, copy the five files over and update `EXPECTED_FIXTURE_SHA256` in `tests/test_etl_contract.py` with the values from:
 
 ```bash
 python -c "import hashlib,pathlib; [print(p.name, hashlib.sha256(p.read_bytes()).hexdigest()) for p in sorted(pathlib.Path('app/fixtures').iterdir())]"
@@ -366,7 +370,7 @@ docker run -p 8000:8000 -e DATABASE_URL='postgresql://<user>:<password>@<host>/<
     economic-data-api                                          # the ETL's database
 ```
 
-`PORT` and `WORKERS` set the uvicorn port and worker count inside the container. File mode with live paths still works: mount the ETL's canonical directory and set the `*_PATH` variables.
+`PORT` and `WORKERS` set the uvicorn port and worker count inside the container. File mode with live paths still works: mount a directory of the ETL's files and set the `*_PATH` variables.
 
 The repository deploys to Cloud Run (min 0, max 1 instances, concurrency 8) from GitHub Actions with workload identity federation, reading `DATABASE_URL` from Secret Manager. Only pushes to this repository's `main` deploy. The workflow does nothing until its repository variables are set; [docs/deploy.md](docs/deploy.md) lists them, the roles each account needs, the one-time setup and the database role (grants, default privileges, `statement_timeout`).
 
@@ -409,7 +413,7 @@ app/
     health.py               the grocery half of /health, including the run history
     freshness_target.py     the date the data should reach, from the clock
     insights.py             detection-quality report and verdict
-  fixtures/                 bundled copies of the ETL canonical files
+  fixtures/                 the knot-shore chain's frozen window, built by the ETL
 docs/
   deploy.md                 Cloud Run deploy: variables, secret, service settings
   scale_and_performance.md
@@ -436,5 +440,5 @@ I built this project with AI coding assistance. I set the direction, made the de
 ## Related repositories
 
 - [`Knot-shore-grocery-simulation-engine`](https://github.com/Caseykelly87/Knot-shore-grocery-simulation-engine) generates the daily store data the ETL ingests.
-- [`economic-data-etl`](https://github.com/Caseykelly87/economic-data-etl) produces the canonical files bundled here, owns the grocery and macro tables this API reads, and loads them.
+- [`economic-data-etl`](https://github.com/Caseykelly87/economic-data-etl) builds the knot-shore files bundled here, owns the grocery and macro tables this API reads, and loads them.
 - [`knot-shore-portal`](https://github.com/Caseykelly87/knot-shore-portal) is the Next.js portal that calls this API.

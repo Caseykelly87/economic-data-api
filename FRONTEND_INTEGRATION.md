@@ -111,6 +111,7 @@ Fixture mode, no database configured:
         "data_through": null
       }
     },
+    "chain_id": null,
     "served_from": "fixture",
     "marts": null,
     "recent_runs": [],
@@ -139,8 +140,9 @@ Fixture mode, no database configured:
 | `grocery_pipeline.datasets.<name>.readable` | `true` if the data set can be read |
 | `grocery_pipeline.datasets.<name>.data_through` | latest date for the three daily data sets, `null` for the others |
 | `grocery_pipeline.served_from` | what the `/summary/*` endpoints answer from: `mart` (every mart current), `landing` (at least one summary falls back to the landing tables) or `fixture` (file mode) |
+| `grocery_pipeline.chain_id` | the chain the database holds (`reference-8`, `knot-shore`, ...): the chain of its latest successful run that names one. `null` in file mode and before any run names a chain |
 | `grocery_pipeline.marts` | database mode: each dbt mart the summaries read, `{readable, current, data_through}` (`current`: it covers the latest load; `data_through` is `null` for `dim_store`); `null` in file mode. A mart that cannot be read changes no status |
-| `grocery_pipeline.recent_runs` | the last 7 rows of `ops.pipeline_runs`, newest first: `{run_id, status, macro_status, trigger, started_at, finished_at, duration_seconds, rows_store, rows_department, rows_flags}` (times in UTC; `duration_seconds` and `finished_at` are `null` while the run is unfinished; `trigger` is what started the run, as the platform records it: `cloud-scheduler`, `github-schedule`, `manual` or `compose-rehearsal`; `null` for a run started without one and until the ETL's `trigger` column exists). `[]` in file mode or when the run log cannot be read. Changes no status |
+| `grocery_pipeline.recent_runs` | the last 7 rows of `ops.pipeline_runs`, newest first: `{run_id, status, macro_status, trigger, chain_id, started_at, finished_at, duration_seconds, rows_store, rows_department, rows_flags}` (times in UTC; `duration_seconds` and `finished_at` are `null` while the run is unfinished; `trigger` is what started the run, as the platform records it: `cloud-scheduler`, `github-schedule`, `manual` or `compose-rehearsal`; `null` for a run started without one and until the ETL's `trigger` column exists). `[]` in file mode or when the run log cannot be read. Changes no status |
 | `grocery_pipeline.target_data_through` | the date the data should reach now: yesterday in America/Chicago once 09:00 there has passed, the day before yesterday until then. Always present |
 | `grocery_pipeline.on_target` | database mode: `data_through` has reached `target_data_through`. `null` in file mode. Changes no status |
 | `macro_pipeline.status` | `healthy`, `unavailable` (with `reason: "database unreachable"`) or `not_configured` (with a `reason` naming the missing settings) |
@@ -228,7 +230,7 @@ Detection flags from `anomaly_flags`, sorted by `date`, `store_id`, `rule_id`.
 
 ```json
 {
-  "total": 69,
+  "total": 158,
   "limit": 1,
   "offset": 0,
   "items": [
@@ -237,10 +239,10 @@ Detection flags from `anomaly_flags`, sorted by `date`, `store_id`, `rule_id`.
       "store_id": 7,
       "rule_id": "labor_pct_band",
       "actual_value": 0.1678,
-      "expected_low": 0.1152,
-      "expected_high": 0.1368,
-      "distance_from_band": 0.031,
-      "severity_score": 2.8703703703703702,
+      "expected_low": 0.11670000000000001,
+      "expected_high": 0.13670000000000002,
+      "distance_from_band": 0.03109999999999999,
+      "severity_score": 3.109999999999999,
       "severity_level": "critical"
     }
   ]
@@ -259,24 +261,24 @@ One request with the totals for a window. `start_date` and `end_date` are both r
 {
   "start_date": "2025-07-01",
   "end_date": "2025-07-31",
-  "total_sales": 19806324.21,
-  "total_transactions": 578515,
-  "average_labor_cost_pct": 0.119931,
+  "total_sales": 59978319.93,
+  "total_transactions": 1705431,
+  "average_labor_cost_pct": 0.118631,
   "top_stores_by_revenue": [
     {"store_id": 2, "total_sales": 3676463.0},
-    {"store_id": 1, "total_sales": 3203311.76},
-    {"store_id": 3, "total_sales": 2861502.98},
-    {"store_id": 4, "total_sales": 2314011.62},
-    {"store_id": 6, "total_sales": 2121993.73}
+    {"store_id": 13, "total_sales": 3584130.39},
+    {"store_id": 18, "total_sales": 3509033.56},
+    {"store_id": 10, "total_sales": 3421126.88},
+    {"store_id": 21, "total_sales": 3310519.19}
   ],
   "exception_count_by_severity": [
-    {"severity_level": "info", "count": 1},
-    {"severity_level": "warning", "count": 10},
-    {"severity_level": "critical", "count": 3}
+    {"severity_level": "info", "count": 2},
+    {"severity_level": "warning", "count": 25},
+    {"severity_level": "critical", "count": 6}
   ],
   "daily_sales_trend": [
-    {"date": "2025-07-01", "total_sales": 591852.69, "transaction_count": 17465},
-    {"date": "2025-07-02", "total_sales": 618648.66, "transaction_count": 18058}
+    {"date": "2025-07-01", "total_sales": 1785487.77, "transaction_count": 50814},
+    {"date": "2025-07-02", "total_sales": 1872288.11, "transaction_count": 53140}
   ]
 }
 ```
@@ -288,24 +290,29 @@ One request with the totals for a window. `start_date` and `end_date` are both r
 
 ### 4.6 `GET /dim-stores`
 
-All stores as a flat array, sorted by `store_id`. No parameters, no pagination. First entry:
+The stores open by the last date of the store data, as a flat array sorted by `store_id`. No parameters, no pagination. A store of the chain that opens later is not listed until the data reaches its opening day. First entry:
 
 ```json
 {
   "store_id": 1,
   "store_name": "Knot Shore - Kirkwood",
-  "address": "10250 Manchester Rd",
+  "street": "Manchester Rd",
+  "subdivision": "Kirkwood",
   "city": "Kirkwood",
   "zip": "63122",
   "county_fips": "29189",
   "trade_area_profile": "suburban-family",
   "sqft": 45000,
   "open_date": "2009-04-15",
-  "base_daily_revenue": 95000.0
+  "base_daily_revenue": 95000.0,
+  "close_date": null,
+  "region": "St. Louis County West",
+  "address": "Manchester Rd",
+  "is_open": true
 }
 ```
 
-`trade_area_profile` is one of `suburban-family`, `urban-dense`, `value-market`. `base_daily_revenue` is a simulation parameter, not an observed value.
+`street` is a street name without a house number and `subdivision` the neighbourhood or subdivision; `city`, `zip`, `county_fips`, `street`, `subdivision` and `region` are `null` for a chain without places (the shipped chains have them). `close_date` is the first day the store no longer trades (`null` while it trades) and `is_open` says whether it trades on the last date of the data. `address` holds the same value as `street`, for clients written before `street` existed; on a database the ETL has not yet migrated it holds the earlier street line and `street` is `null`. `trade_area_profile` is the store's profile (`suburban-family`, `urban-dense` or `value-market` in the shipped chains; read the values from the data). `base_daily_revenue` is a simulation parameter, not an observed value.
 
 ### 4.7 `GET /insights/detection-quality`
 
@@ -317,33 +324,33 @@ Scope matters here. Only three rules have injected anomalies to be scored agains
 
 ```json
 {
-  "global": {"injected_pairs": 297, "matched_pairs": 295, "recall": 0.9932659932659933},
+  "global": {"injected_pairs": 828, "matched_pairs": 824, "recall": 0.9951690821256038},
   "by_anomaly_type": {
-    "duplicate_row": {"injected": 29, "matched": 29, "recall": 1.0},
-    "integrity_breach": {"injected": 111, "matched": 111, "recall": 1.0},
-    "margin_outlier": {"injected": 69, "matched": 67, "recall": 0.9710144927536232},
-    "missing_department": {"injected": 88, "matched": 88, "recall": 1.0}
+    "duplicate_row": {"injected": 90, "matched": 90, "recall": 1.0},
+    "integrity_breach": {"injected": 336, "matched": 336, "recall": 1.0},
+    "margin_outlier": {"injected": 167, "matched": 163, "recall": 0.9760479041916168},
+    "missing_department": {"injected": 235, "matched": 235, "recall": 1.0}
   },
   "false_positive_rate": 0.0,
   "false_positives": 0,
-  "negative_universe": 5551,
-  "flag_rate": 0.08139534883720931,
-  "total_flags": 476,
-  "total_metric_rows": 5848,
+  "negative_universe": 15253,
+  "flag_rate": 0.08015670667247062,
+  "total_flags": 1289,
+  "total_metric_rows": 16081,
   "scored_rules": {
-    "department_coverage": {"target_anomaly_types": ["missing_department", "duplicate_row"], "target_store_days": 117, "flagged_store_days": 117, "true_positives": 117, "recall": 1.0, "false_positives": 0, "other_injected_store_days": 0},
-    "department_reconciliation": {"target_anomaly_types": ["integrity_breach"], "target_store_days": 111, "flagged_store_days": 140, "true_positives": 111, "recall": 1.0, "false_positives": 0, "other_injected_store_days": 29},
-    "gross_margin_band": {"target_anomaly_types": ["margin_outlier"], "target_store_days": 69, "flagged_store_days": 67, "true_positives": 67, "recall": 0.9710144927536232, "false_positives": 0, "other_injected_store_days": 0}
+    "department_coverage": {"target_anomaly_types": ["missing_department", "duplicate_row"], "target_store_days": 325, "flagged_store_days": 325, "true_positives": 325, "recall": 1.0, "false_positives": 0, "other_injected_store_days": 0},
+    "department_reconciliation": {"target_anomaly_types": ["integrity_breach"], "target_store_days": 336, "flagged_store_days": 426, "true_positives": 336, "recall": 1.0, "false_positives": 0, "other_injected_store_days": 90},
+    "gross_margin_band": {"target_anomaly_types": ["margin_outlier"], "target_store_days": 167, "flagged_store_days": 163, "true_positives": 163, "recall": 0.9760479041916168, "false_positives": 0, "other_injected_store_days": 0}
   },
   "unscored_rules": {
-    "revenue_band": {"flagged_store_days": 19, "on_clean_store_days": 12, "on_injected_store_days": 7},
-    "labor_pct_band": {"flagged_store_days": 64, "on_clean_store_days": 11, "on_injected_store_days": 53},
-    "avg_ticket_band": {"flagged_store_days": 10, "on_clean_store_days": 10, "on_injected_store_days": 0},
-    "transactions_band": {"flagged_store_days": 22, "on_clean_store_days": 12, "on_injected_store_days": 10},
-    "yoy_comp": {"flagged_store_days": 18, "on_clean_store_days": 12, "on_injected_store_days": 6},
-    "revenue_zscore_28d": {"flagged_store_days": 19, "on_clean_store_days": 11, "on_injected_store_days": 8}
+    "revenue_band": {"flagged_store_days": 46, "on_clean_store_days": 31, "on_injected_store_days": 15},
+    "labor_pct_band": {"flagged_store_days": 166, "on_clean_store_days": 26, "on_injected_store_days": 140},
+    "avg_ticket_band": {"flagged_store_days": 31, "on_clean_store_days": 29, "on_injected_store_days": 2},
+    "transactions_band": {"flagged_store_days": 52, "on_clean_store_days": 32, "on_injected_store_days": 20},
+    "yoy_comp": {"flagged_store_days": 40, "on_clean_store_days": 23, "on_injected_store_days": 17},
+    "revenue_zscore_28d": {"flagged_store_days": 40, "on_clean_store_days": 27, "on_injected_store_days": 13}
   },
-  "unlabelled_outlier_store_days": 61,
+  "unlabelled_outlier_store_days": 141,
   "scope": {
     "matching": "store_day",
     "injected_anomaly_types": ["duplicate_row", "integrity_breach", "margin_outlier", "missing_department"],
@@ -359,33 +366,33 @@ Scope matters here. Only three rules have injected anomalies to be scored agains
     "seed": 43,
     "window": {"start": "2024-01-01", "end": "2025-12-31"},
     "thresholds_refit": false,
-    "global": {"injected_pairs": 313, "matched_pairs": 313, "recall": 1.0},
+    "global": {"injected_pairs": 820, "matched_pairs": 818, "recall": 0.9975609756097561},
     "by_anomaly_type": {
-      "duplicate_row": {"injected": 27, "matched": 27, "recall": 1.0},
-      "integrity_breach": {"injected": 133, "matched": 133, "recall": 1.0},
-      "margin_outlier": {"injected": 60, "matched": 60, "recall": 1.0},
-      "missing_department": {"injected": 93, "matched": 93, "recall": 1.0}
+      "duplicate_row": {"injected": 80, "matched": 80, "recall": 1.0},
+      "integrity_breach": {"injected": 326, "matched": 326, "recall": 1.0},
+      "margin_outlier": {"injected": 161, "matched": 159, "recall": 0.9875776397515528},
+      "missing_department": {"injected": 253, "matched": 253, "recall": 1.0}
     },
     "false_positive_rate": 0.0,
     "false_positives": 0,
-    "negative_universe": 5535,
-    "flag_rate": 0.08378932968536251,
-    "total_flags": 490,
-    "total_metric_rows": 5848,
+    "negative_universe": 15261,
+    "flag_rate": 0.07723400286051862,
+    "total_flags": 1242,
+    "total_metric_rows": 16081,
     "scored_rules": {
-      "department_coverage": {"target_anomaly_types": ["missing_department", "duplicate_row"], "target_store_days": 120, "flagged_store_days": 120, "true_positives": 120, "recall": 1.0, "false_positives": 0, "other_injected_store_days": 0},
-      "department_reconciliation": {"target_anomaly_types": ["integrity_breach"], "target_store_days": 133, "flagged_store_days": 160, "true_positives": 133, "recall": 1.0, "false_positives": 0, "other_injected_store_days": 27},
-      "gross_margin_band": {"target_anomaly_types": ["margin_outlier"], "target_store_days": 60, "flagged_store_days": 60, "true_positives": 60, "recall": 1.0, "false_positives": 0, "other_injected_store_days": 0}
+      "department_coverage": {"target_anomaly_types": ["missing_department", "duplicate_row"], "target_store_days": 333, "flagged_store_days": 333, "true_positives": 333, "recall": 1.0, "false_positives": 0, "other_injected_store_days": 0},
+      "department_reconciliation": {"target_anomaly_types": ["integrity_breach"], "target_store_days": 326, "flagged_store_days": 406, "true_positives": 326, "recall": 1.0, "false_positives": 0, "other_injected_store_days": 80},
+      "gross_margin_band": {"target_anomaly_types": ["margin_outlier"], "target_store_days": 161, "flagged_store_days": 159, "true_positives": 159, "recall": 0.9875776397515528, "false_positives": 0, "other_injected_store_days": 0}
     },
     "unscored_rules": {
-      "revenue_band": {"flagged_store_days": 10, "on_clean_store_days": 5, "on_injected_store_days": 5},
-      "labor_pct_band": {"flagged_store_days": 77, "on_clean_store_days": 16, "on_injected_store_days": 61},
-      "avg_ticket_band": {"flagged_store_days": 15, "on_clean_store_days": 15, "on_injected_store_days": 0},
-      "transactions_band": {"flagged_store_days": 8, "on_clean_store_days": 3, "on_injected_store_days": 5},
-      "yoy_comp": {"flagged_store_days": 20, "on_clean_store_days": 9, "on_injected_store_days": 11},
-      "revenue_zscore_28d": {"flagged_store_days": 20, "on_clean_store_days": 17, "on_injected_store_days": 3}
+      "revenue_band": {"flagged_store_days": 26, "on_clean_store_days": 14, "on_injected_store_days": 12},
+      "labor_pct_band": {"flagged_store_days": 188, "on_clean_store_days": 38, "on_injected_store_days": 150},
+      "avg_ticket_band": {"flagged_store_days": 23, "on_clean_store_days": 22, "on_injected_store_days": 1},
+      "transactions_band": {"flagged_store_days": 25, "on_clean_store_days": 11, "on_injected_store_days": 14},
+      "yoy_comp": {"flagged_store_days": 37, "on_clean_store_days": 16, "on_injected_store_days": 21},
+      "revenue_zscore_28d": {"flagged_store_days": 45, "on_clean_store_days": 31, "on_injected_store_days": 14}
     },
-    "unlabelled_outlier_store_days": 61
+    "unlabelled_outlier_store_days": 120
   },
   "contract": {"covers": "scored_rules", "rule_ids": ["department_coverage", "department_reconciliation", "gross_margin_band"], "description": "Regression floor for the scored department rules only (rules with injected anomalies to score against). It is not a measure of overall detection accuracy; the other rules are reported under unscored_rules without recall or precision.", "global_recall_threshold": 0.35, "fpr_threshold": 0.1, "passes": true, "reasons": []}
 }
@@ -501,7 +508,7 @@ Types: `openapi.json` in this repository is the app's OpenAPI document (named sc
 | `stale` | database mode: `data_through` more than 2 days before today's America/Chicago date |
 | `as_of` | when the block was computed |
 
-`GET /summary/dashboard`: totals, the daily trend, the top five stores by sales, flag counts, KPIs for the recent, prior (`pop`) and year-earlier (`yoy`) periods and trade-area totals. `recent` is the latest three complete months; `pop` the three before; `yoy` the same months a year earlier; a comparison that would start before the data is `null`. `avg_labor_cost_pct` is the mean of the store-day values.
+`GET /summary/dashboard`: totals, the daily trend, the top five stores by sales, flag counts, KPIs for the recent, prior (`pop`) and year-earlier (`yoy`) periods and trade-area totals. `recent` is the latest three complete months; `pop` the three before; `yoy` the same months a year earlier; a comparison that would start before the data is `null`. `avg_labor_cost_pct` is the mean of the store-day values. `store_days` (in `totals` and each period) counts the store rows in the window or period: the denominator for a flag rate, which stays right when stores open part-way through. A trade area is listed for each profile with store data: `store_count` is its stores open on the window's last day, and `avg_sales_per_store` adds up each day's sales divided by the profile's stores that traded that day (with the same stores every day this is sales over the store count).
 
 ```json
 {
@@ -510,26 +517,27 @@ Types: `openapi.json` in this repository is the app's OpenAPI document (named sc
     "end": "2025-12-31"
   },
   "totals": {
-    "total_sales": 456705957.38,
-    "total_transactions": 13476137,
-    "avg_labor_cost_pct": 0.11852,
-    "exception_count": 476
+    "total_sales": 1317246242.16,
+    "total_transactions": 37820905,
+    "avg_labor_cost_pct": 0.117558,
+    "exception_count": 1289,
+    "store_days": 16081
   },
   "severity_counts": {
-    "info": 135,
-    "warning": 272,
-    "critical": 69
+    "info": 340,
+    "warning": 791,
+    "critical": 158
   },
   "daily_trend": [
     {
       "date": "2024-01-01",
-      "total_sales": 511974.07,
-      "transaction_count": 15569
+      "total_sales": 1328709.26,
+      "transaction_count": 39029
     },
     {
       "date": "2024-01-02",
-      "total_sales": 533233.17,
-      "transaction_count": 16095
+      "total_sales": 1376038.17,
+      "transaction_count": 40693
     }
   ],
   "top_stores": [
@@ -539,51 +547,54 @@ Types: `openapi.json` in this repository is the app's OpenAPI document (named sc
       "total_sales": 85310677.48
     },
     {
-      "store_id": 1,
-      "store_name": "Knot Shore - Kirkwood",
-      "total_sales": 73619182.82
+      "store_id": 13,
+      "store_name": "Knot Shore - St. Peters",
+      "total_sales": 82241628.21
     }
   ],
   "periods": {
     "recent": {
       "start": "2025-10-01",
       "end": "2025-12-31",
-      "total_sales": 61843916.77,
-      "total_transactions": 1796384,
-      "avg_labor_cost_pct": 0.121794,
-      "exception_count": 87
+      "total_sales": 192757804.87,
+      "total_transactions": 5445964,
+      "avg_labor_cost_pct": 0.120763,
+      "exception_count": 204,
+      "store_days": 2208
     },
     "pop": {
       "start": "2025-07-01",
       "end": "2025-09-30",
-      "total_sales": 58860288.24,
-      "total_transactions": 1711750,
-      "avg_labor_cost_pct": 0.120389,
-      "exception_count": 54
+      "total_sales": 179140090.48,
+      "total_transactions": 5068866,
+      "avg_labor_cost_pct": 0.119147,
+      "exception_count": 116,
+      "store_days": 2132
     },
     "yoy": {
       "start": "2024-10-01",
       "end": "2024-12-31",
-      "total_sales": 59588308.58,
-      "total_transactions": 1766532,
-      "avg_labor_cost_pct": 0.1172,
-      "exception_count": 62
+      "total_sales": 170744676.93,
+      "total_transactions": 4948000,
+      "avg_labor_cost_pct": 0.116087,
+      "exception_count": 180,
+      "store_days": 2018
     }
   },
   "trade_areas": [
     {
       "trade_area_profile": "suburban-family",
-      "store_count": 3,
-      "total_sales": 224925609.11,
-      "avg_sales_per_store": 74975203.04,
-      "exception_count": 159
+      "store_count": 11,
+      "total_sales": 772916646.15,
+      "avg_sales_per_store": 75361768.45,
+      "exception_count": 581
     },
     {
       "trade_area_profile": "urban-dense",
-      "store_count": 3,
-      "total_sales": 146721569.67,
-      "avg_sales_per_store": 48907189.89,
-      "exception_count": 153
+      "store_count": 7,
+      "total_sales": 326222733.7,
+      "avg_sales_per_store": 49241673.31,
+      "exception_count": 332
     }
   ],
   "served_from": "fixture",
@@ -598,7 +609,7 @@ Types: `openapi.json` in this repository is the app's OpenAPI document (named sc
 }
 ```
 
-`GET /summary/stores`: every store in `dim_stores`, by `store_id`.
+`GET /summary/stores`: every store open by the last date of the data, by `store_id`, with its place (`street`, `subdivision`, `city`, `zip`, `region`), `open_date`, `close_date` and `is_open`. A store that opens later is not listed, and its page is a 404 until the data reaches its opening day; it never enters a total, count or average before then.
 
 ```json
 {
@@ -613,12 +624,20 @@ Types: `openapi.json` in this repository is the app's OpenAPI document (named sc
       "trade_area_profile": "suburban-family",
       "total_sales": 73619182.82,
       "total_transactions": 1891066,
-      "exception_count": 42,
+      "exception_count": 41,
       "severity_counts": {
-        "info": 10,
+        "info": 9,
         "warning": 26,
         "critical": 6
-      }
+      },
+      "street": "Manchester Rd",
+      "subdivision": "Kirkwood",
+      "city": "Kirkwood",
+      "zip": "63122",
+      "region": "St. Louis County West",
+      "open_date": "2009-04-15",
+      "close_date": null,
+      "is_open": true
     },
     {
       "store_id": 2,
@@ -626,12 +645,20 @@ Types: `openapi.json` in this repository is the app's OpenAPI document (named sc
       "trade_area_profile": "suburban-family",
       "total_sales": 85310677.48,
       "total_transactions": 2186616,
-      "exception_count": 63,
+      "exception_count": 61,
       "severity_counts": {
-        "info": 13,
+        "info": 11,
         "warning": 40,
         "critical": 10
-      }
+      },
+      "street": "Chesterfield Airport Rd",
+      "subdivision": "Chesterfield Valley",
+      "city": "Chesterfield",
+      "zip": "63017",
+      "region": "St. Louis County West",
+      "open_date": "2011-08-22",
+      "close_date": null,
+      "is_open": true
     }
   ],
   "served_from": "fixture",
@@ -653,14 +680,19 @@ Types: `openapi.json` in this repository is the app's OpenAPI document (named sc
   "store": {
     "store_id": 3,
     "store_name": "Knot Shore - Oakville",
-    "address": "5740 Telegraph Rd",
+    "street": "Telegraph Rd",
+    "subdivision": "Oakville",
     "city": "Oakville",
     "zip": "63129",
     "county_fips": "29189",
     "trade_area_profile": "suburban-family",
     "sqft": 42000,
     "open_date": "2013-03-10",
-    "base_daily_revenue": 85000.0
+    "base_daily_revenue": 85000.0,
+    "close_date": null,
+    "region": "St. Louis County South",
+    "address": "Telegraph Rd",
+    "is_open": true
   },
   "current_year": 2025,
   "prior_year": 2024,
@@ -673,7 +705,7 @@ Types: `openapi.json` in this repository is the app's OpenAPI document (named sc
     "total_transactions": 848344,
     "avg_labor_cost_pct": 0.112491
   },
-  "exception_count": 54,
+  "exception_count": 53,
   "yoy_trend": [
     {
       "date": "2025-01-01",
@@ -707,10 +739,10 @@ Types: `openapi.json` in this repository is the app's OpenAPI document (named sc
       "store_id": 3,
       "rule_id": "avg_ticket_band",
       "actual_value": 35.93223913043478,
-      "expected_low": 36.2421,
-      "expected_high": 41.6979,
-      "distance_from_band": 0.3098608695652203,
-      "severity_score": 0.11358952658280007,
+      "expected_low": 36.22171,
+      "expected_high": 41.75829,
+      "distance_from_band": 0.2894708695652213,
+      "severity_score": 0.10456667096482712,
       "severity_level": "info"
     },
     {
@@ -748,25 +780,25 @@ Types: `openapi.json` in this repository is the app's OpenAPI document (named sc
   "departments": [
     {
       "department_id": 1,
-      "net_sales": 51214572.31,
-      "transactions": 1502545,
-      "units_sold": 4807680,
-      "store_count": 8,
-      "gross_margin_pct": 0.453733,
-      "revenue_share": 0.112139
+      "net_sales": 149061890.83,
+      "transactions": 4254067,
+      "units_sold": 13616815,
+      "store_count": 24,
+      "gross_margin_pct": 0.453932,
+      "revenue_share": 0.113162
     },
     {
       "department_id": 2,
-      "net_sales": 60563010.47,
-      "transactions": 1770650,
-      "units_sold": 3185727,
-      "store_count": 8,
-      "gross_margin_pct": 0.30094,
-      "revenue_share": 0.132609
+      "net_sales": 177091830.74,
+      "transactions": 5038696,
+      "units_sold": 9070227,
+      "store_count": 24,
+      "gross_margin_pct": 0.300186,
+      "revenue_share": 0.134441
     }
   ],
   "deduplication": {
-    "exact_duplicate_rows_dropped": 29
+    "exact_duplicate_rows_dropped": 90
   },
   "served_from": "fixture",
   "freshness": {
@@ -780,7 +812,7 @@ Types: `openapi.json` in this repository is the app's OpenAPI document (named sc
 }
 ```
 
-`GET /summary/departments/{department_id}`: `window` is the department's own first and last date, `data_window` the window of all departments, which the periods are derived from. `avg_daily_sales` is net sales over the dates with a row. `by_store` is sorted by sales, largest first.
+`GET /summary/departments/{department_id}`: `window` is the department's own first and last date, `data_window` the window of all departments, which the periods are derived from. `avg_daily_sales` is net sales over the dates with a row. `by_store` is sorted by sales, largest first. `totals.total_stores` is the number of stores that traded in the data window, not the stores the chain will have.
 
 ```json
 {
@@ -794,39 +826,39 @@ Types: `openapi.json` in this repository is the app's OpenAPI document (named sc
     "end": "2025-12-31"
   },
   "totals": {
-    "net_sales": 18908104.22,
-    "transactions": 565579,
-    "units_sold": 905082,
-    "gross_margin_pct": 0.525014,
-    "avg_daily_sales": 25866.08,
-    "revenue_share": 0.041401,
-    "store_count": 8,
-    "total_stores": 8
+    "net_sales": 53889294.57,
+    "transactions": 1564440,
+    "units_sold": 2502565,
+    "gross_margin_pct": 0.525231,
+    "avg_daily_sales": 73719.97,
+    "revenue_share": 0.040911,
+    "store_count": 24,
+    "total_stores": 24
   },
   "periods": {
     "recent": {
       "start": "2025-10-01",
       "end": "2025-12-31",
-      "net_sales": 2753765.22,
-      "transactions": 81296,
-      "avg_daily_sales": 29932.23,
-      "revenue_share": 0.044527
+      "net_sales": 8424896.38,
+      "transactions": 240692,
+      "avg_daily_sales": 91574.96,
+      "revenue_share": 0.043707
     },
     "pop": {
       "start": "2025-07-01",
       "end": "2025-09-30",
-      "net_sales": 2331206.54,
-      "transactions": 68719,
-      "avg_daily_sales": 25339.2,
-      "revenue_share": 0.039606
+      "net_sales": 7013304.29,
+      "transactions": 200680,
+      "avg_daily_sales": 76231.57,
+      "revenue_share": 0.03915
     },
     "yoy": {
       "start": "2024-10-01",
       "end": "2024-12-31",
-      "net_sales": 2783412.27,
-      "transactions": 83548,
-      "avg_daily_sales": 30254.48,
-      "revenue_share": 0.046711
+      "net_sales": 7919009.16,
+      "transactions": 231993,
+      "avg_daily_sales": 86076.19,
+      "revenue_share": 0.04638
     }
   },
   "by_store": [
@@ -838,25 +870,25 @@ Types: `openapi.json` in this repository is the app's OpenAPI document (named sc
       "transactions": 87966
     },
     {
-      "store_id": 1,
-      "store_name": "Knot Shore - Kirkwood",
+      "store_id": 13,
+      "store_name": "Knot Shore - St. Peters",
       "trade_area_profile": "suburban-family",
-      "net_sales": 2956054.18,
-      "transactions": 76223
+      "net_sales": 3287853.27,
+      "transactions": 84350
     }
   ],
   "daily_trend": [
     {
       "date": "2024-01-01",
-      "net_sales": 21263.64
+      "net_sales": 53354.48
     },
     {
       "date": "2024-01-02",
-      "net_sales": 21550.46
+      "net_sales": 54682.11
     }
   ],
   "deduplication": {
-    "exact_duplicate_rows_dropped": 6
+    "exact_duplicate_rows_dropped": 12
   },
   "served_from": "fixture",
   "freshness": {
@@ -870,21 +902,21 @@ Types: `openapi.json` in this repository is the app's OpenAPI document (named sc
 }
 ```
 
-`GET /summary/exceptions`: optional `start_date` and `end_date` (400 when inverted), `limit` (1 to 1000, default 1000) and `offset` (0 to 100000, default 0); any other value is 422. Flags newest first (date descending, then `store_id`, `rule_id`), each with its `store_name`; the response holds the `returned` flags after skipping `offset`. `total` is every flag in the range, and `truncated` is `true` when `offset + returned < total`, that is when more flags follow this page. `window`, `severity_counts`, `rule_ids` and `store_ids` cover all `total` flags, whatever the page. A request without parameters returns the newest 1000 flags, as it always has. To read every flag, request `offset` 0, 1000, 2000 and so on until `truncated` is `false`.
+`GET /summary/exceptions`: optional `start_date` and `end_date` (400 when inverted), `limit` (1 to 1000, default 1000) and `offset` (0 to 100000, default 0); any other value is 422. Flags newest first (date descending, then `store_id`, `rule_id`), each with its `store_name`; the response holds the `returned` flags after skipping `offset`. `total` is every flag in the range, and `truncated` is `true` when `offset + returned < total`, that is when more flags follow this page. `window`, `severity_counts`, `rule_ids` and `store_ids` cover all `total` flags, whatever the page. A request without parameters returns the newest 1000 flags, as it always has. To read every flag, request `offset` 0, 1000, 2000 and so on until `truncated` is `false`. `store_days` is the number of store rows (every store) from `window.start` to `window.end`, `null` with no window: divide `total` by it for flags per store-day. The bundled data holds more flags than one page: the default request returns the newest 1000 and says `truncated: true`, so show the page as the newest 1000 of `total`.
 
 ```json
 {
   "window": {
-    "start": "2025-12-02",
+    "start": "2025-12-01",
     "end": "2025-12-31"
   },
-  "total": 23,
-  "returned": 23,
+  "total": 67,
+  "returned": 67,
   "truncated": false,
   "severity_counts": {
-    "info": 12,
-    "warning": 7,
-    "critical": 4
+    "info": 27,
+    "warning": 33,
+    "critical": 7
   },
   "rule_ids": [
     "avg_ticket_band",
@@ -894,30 +926,31 @@ Types: `openapi.json` in this repository is the app's OpenAPI document (named sc
     1,
     2
   ],
+  "store_days": 744,
   "items": [
     {
       "date": "2025-12-31",
       "store_id": 6,
       "rule_id": "avg_ticket_band",
       "actual_value": 30.811424134871338,
-      "expected_low": 26.61417,
-      "expected_high": 30.80583,
-      "distance_from_band": 0.0055941348713375305,
-      "severity_score": 0.0026691739651295817,
+      "expected_low": 26.728199999999998,
+      "expected_high": 30.7518,
+      "distance_from_band": 0.05962413487133844,
+      "severity_score": 0.029637207909006084,
       "severity_level": "info",
       "store_name": "Knot Shore - Tower Grove"
     },
     {
-      "date": "2025-12-27",
-      "store_id": 7,
-      "rule_id": "department_coverage",
-      "actual_value": 9.0,
-      "expected_low": 10.0,
-      "expected_high": 10.0,
-      "distance_from_band": 1.0,
+      "date": "2025-12-29",
+      "store_id": 20,
+      "rule_id": "department_reconciliation",
+      "actual_value": 51140.810000000005,
+      "expected_low": 51285.9,
+      "expected_high": 51285.9,
+      "distance_from_band": 145.0899999999965,
       "severity_score": 1.0,
       "severity_level": "warning",
-      "store_name": "Knot Shore - North County"
+      "store_name": "Knot Shore - Carondelet"
     }
   ],
   "served_from": "fixture",
@@ -947,4 +980,4 @@ Prometheus metrics in text format, for scrapers rather than UI clients. It share
 
 ## 6. Data modes
 
-In database mode the grocery endpoints read the ETL's tables in Postgres, which the pipeline is designed to extend by one day per run. Otherwise they read each file from its configured live path, or from the copy bundled with the API when no live path is set. The bundled copies are the ETL's canonical output for a two-year run of the simulation engine (2024-01-01 to 2025-12-31): synthetic data for eight stores and ten departments. Response shapes are identical in every mode, and on the same dates so are the values; switching is a server setting and needs no client change. In database mode the summaries come from the ETL's dbt marts, with the landing tables as the fallback; `served_from` says which.
+In database mode the grocery endpoints read the ETL's tables in Postgres, which the pipeline is designed to extend by one day per run. Otherwise they read each file from its configured live path, or from the copy bundled with the API when no live path is set. The bundled copies are the ETL's build of the knot-shore chain, the chain the live site serves, for a two-year run of the simulation engine (2024-01-01 to 2025-12-31): synthetic data for ten departments and 24 stores open by the end of 2025 (20 from the start, four opening during the two years), with ten more stores in the store dimension that open later. Response shapes are identical in every mode, and on the same dates so are the values; switching is a server setting and needs no client change. In database mode the summaries come from the ETL's dbt marts, with the landing tables as the fallback; `served_from` says which.
