@@ -327,7 +327,7 @@ def test_on_target_follows_the_cutoff(client, use_database, monkeypatch, now, on
 
 def test_the_run_history_does_not_change_the_existing_fields(client, use_database):
     grocery = client.get("/health").json()["grocery_pipeline"]
-    additions = {"recent_runs", "on_target", "target_data_through"}
+    additions = {"recent_runs", "on_target", "target_data_through", "chain_id"}
     assert set(grocery) - additions == {
         "status", "mode", "reason", "data_through", "last_run", "stale", "datasets",
         "served_from", "marts",

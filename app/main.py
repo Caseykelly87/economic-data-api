@@ -9,7 +9,6 @@ from fastapi.encoders import jsonable_encoder
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from prometheus_fastapi_instrumentator import Instrumentator
-from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 from starlette.middleware.base import BaseHTTPMiddleware
@@ -33,7 +32,7 @@ from app.core.errors import ServiceUnavailableError
 from app.core.logging_config import configure_logging
 from app.db.session import get_optional_db
 from app.schemas.health import HealthOut
-from app.services.health import grocery_health, macro_last_refresh
+from app.services.health import grocery_health, macro_health
 
 # Configure logging before the app object is used by anything else.
 configure_logging(settings.LOG_LEVEL, settings.LOG_FORMAT)
@@ -234,10 +233,12 @@ def health_check(db: Session | None = Depends(get_optional_db)):
     back to the landing tables, "fixture" for the files (marts is then
     null). A mart that cannot be read does not change any status.
 
-    recent_runs lists the last seven ops.pipeline_runs rows, newest
-    first (run_id, status, macro_status, trigger, started_at,
-    finished_at, duration_seconds, rows_store, rows_department,
-    rows_flags; times in UTC). trigger is what started the run, as the
+    chain_id is the chain the database holds (the chain of its latest
+    successful run that names one; null for the files). recent_runs
+    lists the last seven ops.pipeline_runs rows, newest first (run_id,
+    status, macro_status, trigger, chain_id, started_at, finished_at,
+    duration_seconds, rows_store, rows_department, rows_flags; times in
+    UTC). trigger is what started the run, as the
     platform records it (cloud-scheduler, github-schedule, manual or
     compose-rehearsal); it is null for a run started without one and
     while the database lacks the column; the list is
@@ -255,6 +256,10 @@ def health_check(db: Session | None = Depends(get_optional_db)):
     none, no database answers, or the run log cannot be read. A failed
     refresh does not change any status.
 
+    In database mode a call costs three statements: the data state, one
+    for the grocery half and one for the macro half (more only on a
+    database the ETL has not yet migrated or built for this release).
+
     The payload never contains filesystem paths, hosts or credentials.
     """
     grocery = grocery_health()
@@ -262,18 +267,13 @@ def health_check(db: Session | None = Depends(get_optional_db)):
 
     macro: dict[str, Any]
     if db is None:
-        macro = {"status": "not_configured", "reason": settings.database_not_configured_reason}
+        macro = {
+            "status": "not_configured",
+            "reason": settings.database_not_configured_reason,
+            "last_refresh": None,
+        }
     else:
-        try:
-            db.execute(text("SELECT 1"))
-            macro = {"status": "healthy"}
-        except Exception as exc:
-            # The driver's message names the host, so only the type is logged.
-            logger.warning("health_macro_db_check_failed", error_type=type(exc).__name__)
-            macro = {"status": "unavailable", "reason": "database unreachable"}
-    macro["last_refresh"] = (
-        macro_last_refresh(db) if db is not None and macro["status"] == "healthy" else None
-    )
+        macro = macro_health(db)
 
     if not grocery_available:
         overall_status, http_status = "unhealthy", 503

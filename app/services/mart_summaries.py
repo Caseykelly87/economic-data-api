@@ -632,14 +632,53 @@ _HEALTH: dict[str, tuple[Table, str, str]] = {
 }
 
 
-def _has_columns(table: Table) -> str:
+def _has_columns(table: Table, label: str = "shape_rows") -> str:
     """A column that names every column the summaries read from
     ``table``, so a mart of an earlier shape fails here as it fails
     there."""
     return (
         f"(select count(*) from (select {_columns(table, 'm')} from marts.{table.name} as m "
-        f"limit 1) as shape) as shape_rows"
+        f"limit 1) as shape) as {label}"
     )
+
+
+def health_columns() -> str:
+    """Select-list columns that report every mart at once, for /health's
+    single statement: each mart's last date, a probe of the columns the
+    summaries read, and each serving mart's currency from
+    marts.mart_builds. Any missing table, column or grant fails the whole
+    statement; the caller then falls back to ``health``, which probes
+    each mart on its own."""
+    names = ", ".join(f"('{name}')" for name in _HEALTH)
+    columns = [
+        part
+        for name, (table, end_sql, _source) in _HEALTH.items()
+        for part in (f"({end_sql}) as {name}_end", _has_columns(table, f"{name}_shape"))
+    ]
+    columns.append(f"""(
+        select json_object_agg(
+            m.mart_name, b.source_load_id is not distinct from l.load_id)
+        from (values {names}) as m(mart_name)
+        cross join (select max(load_id) as load_id from grocery.store_daily_metrics) as l
+        left join marts.mart_builds as b on b.mart_name = m.mart_name
+    ) as mart_currency""")
+    columns.append("(select count(*) from (select 1 from marts.dim_store limit 1) as d) "
+                   "as dim_store_seen")
+    return ",\n    ".join(columns)
+
+
+def health_from_row(row: Row) -> dict[str, dict[str, Any]]:
+    """The marts' state from a row with ``health_columns``."""
+    out: dict[str, dict[str, Any]] = {
+        name: {
+            "readable": True,
+            "current": bool(row["mart_currency"][name]),
+            "data_through": row[f"{name}_end"],
+        }
+        for name in _HEALTH
+    }
+    out["dim_store"] = {"readable": True, "current": True, "data_through": None}
+    return out
 UNREADABLE = {"readable": False, "current": False, "data_through": None}
 
 
@@ -682,8 +721,10 @@ def _probe_mart(
 def health(engine: Engine) -> dict[str, dict[str, Any]]:
     """For each mart the summaries read: readable, current (judged as the
     summaries judge it, so it says whether they answer from the mart)
-    and its last date. One statement per mart, so one unreadable mart
-    does not hide the others. Connection errors propagate."""
+    and its last date. One statement per mart (two without
+    marts.mart_builds), so one unreadable mart does not hide the others:
+    the fallback when /health's single statement fails. Connection
+    errors propagate."""
     out = {
         name: _probe_mart(engine, table, end_sql, source)
         for name, (table, end_sql, source) in _HEALTH.items()

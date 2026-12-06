@@ -43,6 +43,10 @@ class RecentRun(_Strict):
         "github-schedule, manual or compose-rehearsal. Null for runs started without one and "
         "while the ETL's database lacks the column."
     )
+    chain_id: str | None = Field(
+        description="The chain the run loaded (reference-8, knot-shore, ...). Null for runs "
+        "without one and while the ETL's database lacks the column."
+    )
     started_at: datetime
     finished_at: datetime | None
     duration_seconds: float | None = Field(
@@ -61,6 +65,10 @@ class GroceryHealth(_Strict):
     last_run: LastRunOut | None
     stale: bool
     datasets: dict[str, DatasetHealth]
+    chain_id: str | None = Field(
+        description="The chain the database holds: the chain of its latest successful run "
+        "that names one. Null when the files are served, and before any run names a chain."
+    )
     served_from: ServedFrom = SERVED_FROM
     marts: dict[str, MartHealth] | None = Field(
         description="Each dbt mart the summaries read; null when the files are served."

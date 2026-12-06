@@ -13,7 +13,7 @@ fixture or mixed.
 import json
 from pathlib import Path
 from shutil import copyfile
-from unittest.mock import MagicMock, patch
+from unittest.mock import patch
 
 import pytest
 
@@ -153,18 +153,30 @@ def test_health_macro_pipeline_unavailable_when_db_down(client, mock_db):
     }
 
 
+def _server_error(pgcode: str):
+    from sqlalchemy.exc import ProgrammingError
+
+    orig = type("Orig", (Exception,), {"pgcode": pgcode})("permission denied for host db1")
+    return ProgrammingError("statement", {}, orig)
+
+
 def test_a_failed_refresh_lookup_leaves_the_macro_status_alone(client, mock_db):
-    """The SELECT 1 answers but the run log cannot be read (a missing
-    grant, say): the macro pipeline is still healthy, the last refresh is
-    unknown, and the log names the error type only."""
-    mock_db.execute.side_effect = [MagicMock(), Exception("permission denied for host db1")]
+    """The database answers, but with an error: the run log cannot be read
+    (a missing grant, say). The macro pipeline is still healthy, the last
+    refresh is unknown, and the log names the error type only."""
+    mock_db.execute.side_effect = _server_error("42501")
     with patch("app.services.health.logger") as mock_logger:
         body = client.get("/health").json()
     assert body["status"] == "healthy"
     assert body["macro_pipeline"] == {"status": "healthy", "last_refresh": None}
     warning = mock_logger.warning.call_args
     assert warning.args == ("health_macro_refresh_unknown",)
-    assert warning.kwargs == {"error_type": "Exception"}
+    assert warning.kwargs == {"error_type": "ProgrammingError"}
+
+
+def test_the_macro_half_is_one_statement(client, mock_db):
+    client.get("/health")
+    assert mock_db.execute.call_count == 1
 
 
 # --- log noise: the probe warning carries no traceback -------------------
@@ -175,7 +187,7 @@ def test_health_macro_db_failure_log_carries_no_traceback(client, mock_db):
     the probe warning carries the error fields but no traceback."""
     mock_db.execute.side_effect = Exception("Connection refused")
 
-    with patch("app.main.logger") as mock_logger:
+    with patch("app.services.health.logger") as mock_logger:
         response = client.get("/health")
 
     assert response.json()["status"] == "degraded"
@@ -279,10 +291,9 @@ def test_health_writes_run_times_with_z_like_freshness(client, monkeypatch):
     )
     monkeypatch.setattr(grocery_source, "resolve_state", lambda: state)
     monkeypatch.setattr(health, "get_engine", lambda: None)
-    monkeypatch.setattr(health, "DatabaseRepository", lambda engine: None)
-    monkeypatch.setattr(health, "_database_datasets", lambda repo: health._file_datasets())
-    monkeypatch.setattr(health.mart_summaries, "health", lambda engine: {})
-    monkeypatch.setattr(health, "recent_runs", lambda engine: [])
+    monkeypatch.setattr(
+        health, "_database_health", lambda engine: (health._file_datasets(), {}, [], None)
+    )
 
     last_run = client.get("/health").json()["grocery_pipeline"]["last_run"]
     assert last_run["started_at"] == "2026-12-02T11:05:12Z"
@@ -317,13 +328,19 @@ def test_health_in_file_mode_has_no_run_history_and_no_target_verdict(client, mo
 
 def _fake_engine(*errors):
     """An engine whose connections raise each error in turn, then return
-    one run row."""
+    one row: the landing tables' dates and the run log."""
     from contextlib import contextmanager
 
     from sqlalchemy.exc import ProgrammingError
 
     calls: list[str] = []
     pending = list(errors)
+    run = {
+        "run_id": 1, "status": "succeeded", "macro_status": None, "trigger": None,
+        "chain_id": None, "started_at": "2026-12-03T04:07:04-06:00", "finished_at": None,
+        "duration_seconds": None, "rows_store": None, "rows_department": None,
+        "rows_flags": None,
+    }
 
     class Conn:
         def execute(self, statement, *args, **kwargs):
@@ -332,15 +349,14 @@ def _fake_engine(*errors):
                 code = pending.pop(0)
                 orig = type("Orig", (Exception,), {"pgcode": code})()
                 raise ProgrammingError("statement", {}, orig)
+            runs = [] if "'[]'::json AS recent_runs" in str(statement) else [run]
 
             class Result:
                 @staticmethod
                 def mappings():
-                    return type("M", (), {"all": staticmethod(lambda: [{
-                        "run_id": 1, "status": "succeeded", "macro_status": None, "trigger": None,
-                        "started_at": None, "finished_at": None, "duration_seconds": None,
-                        "rows_store": None, "rows_department": None, "rows_flags": None,
-                    }])})()
+                    return type("M", (), {"one": staticmethod(lambda: {
+                        "store_daily_metrics": None, "chain_id": None, "recent_runs": runs,
+                    })})()
             return Result()
 
     class Engine:
@@ -351,19 +367,24 @@ def _fake_engine(*errors):
     return Engine(), calls
 
 
-def test_a_missing_trigger_column_is_asked_for_again_without_it():
+def test_a_run_log_before_the_chain_and_trigger_columns_is_asked_for_again_without_them():
     from app.services import health
 
-    engine, calls = _fake_engine("42703")
-    runs = health.recent_runs(engine)
-    assert len(runs) == 1 and runs[0]["trigger"] is None
-    assert "trigger" in calls[0] and "NULL" in calls[1]
+    engine, calls = _fake_engine("42703", "42703")
+    row = health._landing_and_run_log(engine)
+    runs = health._runs(row["recent_runs"])
+    assert len(runs) == 1 and runs[0]["trigger"] is None and runs[0]["chain_id"] is None
+    assert runs[0]["started_at"] == "2026-12-03T10:07:04Z"
+    assert "chain_id AS chain_id" in calls[0]
+    assert "NULL::text AS chain_id" in calls[1] and "trigger AS trigger" in calls[1]
+    assert "NULL::text AS trigger" in calls[2]
 
 
-@pytest.mark.parametrize("code", ["42P01", "42703", "42501", None])
+@pytest.mark.parametrize("code", ["42P01", "42501", None])
 def test_a_run_log_that_cannot_be_read_gives_an_empty_history(code):
     from app.services import health
 
-    errors = ["42703", code] if code == "42703" else [code]
-    engine, _ = _fake_engine(*errors)
-    assert health.recent_runs(engine) == []
+    engine, calls = _fake_engine(code, code, code)
+    row = health._landing_and_run_log(engine)
+    assert (health._runs(row["recent_runs"]), row["chain_id"]) == ([], None)
+    assert len(calls) == 4
