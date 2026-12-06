@@ -349,6 +349,12 @@ def test_without_the_build_table_each_mart_is_judged_by_its_own_rows(
     source_load_id on every row, and that check still decides."""
     with use_database.begin() as conn:
         conn.execute(text("DROP TABLE marts.mart_builds"))
+        # exception_list as the earlier release built it.
+        conn.execute(text("ALTER TABLE marts.exception_list ADD COLUMN source_load_id bigint"))
+        conn.execute(text(
+            "UPDATE marts.exception_list SET source_load_id = "
+            "(SELECT max(run_id) FROM ops.pipeline_runs)"
+        ))
     for path in PORTAL_PATHS:
         assert _get(client, path)["served_from"] == "mart", path
     assert _get(client, "/health")["grocery_pipeline"]["served_from"] == "mart"
@@ -373,7 +379,7 @@ def test_marts_built_before_source_load_id_are_answered_from_the_landing_tables(
     with use_database.begin() as conn:
         conn.execute(text("DROP TABLE marts.mart_builds"))
         for mart in marts:
-            conn.execute(text(f"ALTER TABLE marts.{mart} DROP COLUMN source_load_id"))
+            conn.execute(text(f"ALTER TABLE marts.{mart} DROP COLUMN IF EXISTS source_load_id"))
     for path in PORTAL_PATHS:
         body = _get(client, path)
         assert body["served_from"] == "landing", path

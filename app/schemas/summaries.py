@@ -133,6 +133,15 @@ class StoreIndexEntry(BaseModel):
     total_transactions: int
     exception_count: int
     severity_counts: SeverityCounts
+    street: str | None = Field(description="Street name, without a house number.")
+    subdivision: str | None = Field(description="Subdivision or neighbourhood.")
+    city: str | None
+    zip: str | None = Field(description="5-character zero-padded string.")
+    region: str | None = Field(description="The chain's region for the store.")
+    open_date: date = Field(description="First day the store trades.")
+    close_date: date | None = Field(
+        description="First day the store no longer trades; null while it trades."
+    )
 
 
 class StoresOut(BaseModel):

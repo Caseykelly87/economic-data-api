@@ -96,7 +96,7 @@ CREATE INDEX IF NOT EXISTS ix_department_daily_metrics_store_date ON grocery.dep
 CREATE TABLE IF NOT EXISTS grocery.dim_stores (
     store_id INTEGER NOT NULL,
     store_name TEXT,
-    address TEXT,
+    street TEXT,
     city TEXT,
     zip TEXT,
     county_fips TEXT,
@@ -104,6 +104,9 @@ CREATE TABLE IF NOT EXISTS grocery.dim_stores (
     sqft INTEGER,
     open_date DATE,
     base_daily_revenue DOUBLE PRECISION,
+    subdivision TEXT,
+    close_date DATE,
+    region TEXT,
     PRIMARY KEY (store_id)
 );
 
@@ -132,5 +135,7 @@ CREATE TABLE IF NOT EXISTS ops.pipeline_runs (
     rows_flags INTEGER,
     macro_status TEXT,
     detail TEXT,
+    trigger TEXT,
+    chain_id TEXT,
     PRIMARY KEY (run_id)
 );

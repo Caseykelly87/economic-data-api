@@ -76,11 +76,21 @@ def test_detection_thresholds_match_the_etl():
         (StoreMetricOut, "STORE_DAILY_METRICS_COLUMNS"),
         (DepartmentMetricOut, "DEPARTMENT_DAILY_METRICS_COLUMNS"),
         (AnomalyFlagOut, "ANOMALY_FLAG_COLUMNS"),
-        (StoreDimensionOut, "DIM_STORES_FULL_COLUMNS"),
     ],
 )
 def test_response_fields_match_the_etl_columns(model, constant):
     assert list(model.model_fields) == CONTRACT[constant]
+
+
+# Fields the store dimension serves beyond the ETL's columns: the street
+# under its earlier name, for clients written before street existed.
+STORE_DIMENSION_EXTRAS = ["address"]
+
+
+def test_store_dimension_serves_every_etl_column_in_order_then_its_extras():
+    columns = CONTRACT["DIM_STORES_FULL_COLUMNS"]
+    fields = list(StoreDimensionOut.model_fields)
+    assert fields == [*columns, *STORE_DIMENSION_EXTRAS]
 
 
 # --- scripts/check_etl_contract.py ------------------------------------------

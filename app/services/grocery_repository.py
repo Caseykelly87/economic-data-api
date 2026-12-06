@@ -28,7 +28,7 @@ from datetime import date
 from typing import Any, Protocol, cast
 
 import pandas as pd
-from sqlalchemy import Numeric, Table, func, select
+from sqlalchemy import Numeric, Table, func, select, text
 from sqlalchemy import cast as sql_cast
 from sqlalchemy.engine import Engine
 from sqlalchemy.sql.elements import ColumnElement
@@ -37,7 +37,6 @@ from sqlalchemy.sql.selectable import Subquery
 from app.models.grocery import (
     anomaly_flags,
     department_daily_metrics,
-    dim_stores,
     store_daily_metrics,
 )
 from app.services.exact import dec
@@ -58,10 +57,6 @@ DEPARTMENT_COLUMNS = (
 FLAG_COLUMNS = (
     "date", "store_id", "rule_id", "actual_value", "expected_low", "expected_high",
     "distance_from_band", "severity_score", "severity_level",
-)
-DIM_STORE_COLUMNS = (
-    "store_id", "store_name", "address", "city", "zip", "county_fips", "trade_area_profile",
-    "sqft", "open_date", "base_daily_revenue",
 )
 
 STORE_ORDER = ("date", "store_id")
@@ -209,7 +204,7 @@ class FileRepository:
 
     def dim_store_rows(self) -> list[Record]:
         df = load_dim_stores_df().sort_values("store_id", kind="stable")
-        return _records(df, DIM_STORE_COLUMNS)
+        return _records(df, list(df.columns))
 
     def store_daily(self, f: RowFilter) -> pd.DataFrame:
         df = _frame_filter(load_store_metrics_df(), f)
@@ -408,9 +403,11 @@ class DatabaseRepository:
         )
 
     def dim_store_rows(self) -> list[Record]:
-        stmt = select(*[dim_stores.c[c] for c in DIM_STORE_COLUMNS]).order_by(dim_stores.c.store_id)
+        """Every column of grocery.dim_stores, whatever revision the ETL
+        has migrated it to (store_dimension reads either shape)."""
         with self.engine.connect() as conn:
-            return [dict(row) for row in conn.execute(stmt).mappings()]
+            rows = conn.execute(text("SELECT * FROM grocery.dim_stores ORDER BY store_id"))
+            return [dict(row) for row in rows.mappings()]
 
     def _store_sums(self, key: str, f: RowFilter, columns: Sequence[str]) -> pd.DataFrame:
         t = store_daily_metrics

@@ -2394,27 +2394,77 @@
         "type": "object"
       },
       "StoreDimensionOut": {
+        "description": "One store of the chain. The fields up to region are the ETL's\nstore dimension columns, in its order; address is kept for clients\nwritten before street existed. Location fields are null for a chain\nwithout places.",
         "properties": {
           "address": {
-            "title": "Address",
-            "type": "string"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The street, as street gives it. Kept for clients written before street existed; a database the ETL has not migrated to street yet serves its earlier address here and null in street.",
+            "title": "Address"
           },
           "base_daily_revenue": {
             "title": "Base Daily Revenue",
             "type": "number"
           },
           "city": {
-            "title": "City",
-            "type": "string"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "City"
+          },
+          "close_date": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "First day the store no longer trades; null while it trades.",
+            "title": "Close Date"
           },
           "county_fips": {
-            "title": "County Fips",
-            "type": "string"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "5-character zero-padded string.",
+            "title": "County Fips"
           },
           "open_date": {
+            "description": "First day the store trades.",
             "format": "date",
             "title": "Open Date",
             "type": "string"
+          },
+          "region": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The chain's region for the store.",
+            "title": "Region"
           },
           "sqft": {
             "title": "Sqft",
@@ -2428,35 +2478,113 @@
             "title": "Store Name",
             "type": "string"
           },
+          "street": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Street name, without a house number.",
+            "title": "Street"
+          },
+          "subdivision": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Subdivision or neighbourhood.",
+            "title": "Subdivision"
+          },
           "trade_area_profile": {
             "title": "Trade Area Profile",
             "type": "string"
           },
           "zip": {
-            "title": "Zip",
-            "type": "string"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "5-character zero-padded string.",
+            "title": "Zip"
           }
         },
         "required": [
           "store_id",
           "store_name",
-          "address",
+          "street",
+          "subdivision",
           "city",
           "zip",
           "county_fips",
           "trade_area_profile",
           "sqft",
           "open_date",
-          "base_daily_revenue"
+          "base_daily_revenue",
+          "close_date",
+          "region",
+          "address"
         ],
         "title": "StoreDimensionOut",
         "type": "object"
       },
       "StoreIndexEntry": {
         "properties": {
+          "city": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "City"
+          },
+          "close_date": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "First day the store no longer trades; null while it trades.",
+            "title": "Close Date"
+          },
           "exception_count": {
             "title": "Exception Count",
             "type": "integer"
+          },
+          "open_date": {
+            "description": "First day the store trades.",
+            "format": "date",
+            "title": "Open Date",
+            "type": "string"
+          },
+          "region": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The chain's region for the store.",
+            "title": "Region"
           },
           "severity_counts": {
             "$ref": "#/components/schemas/SeverityCounts"
@@ -2469,6 +2597,30 @@
             "title": "Store Name",
             "type": "string"
           },
+          "street": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Street name, without a house number.",
+            "title": "Street"
+          },
+          "subdivision": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Subdivision or neighbourhood.",
+            "title": "Subdivision"
+          },
           "total_sales": {
             "title": "Total Sales",
             "type": "number"
@@ -2480,6 +2632,18 @@
           "trade_area_profile": {
             "title": "Trade Area Profile",
             "type": "string"
+          },
+          "zip": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "5-character zero-padded string.",
+            "title": "Zip"
           }
         },
         "required": [
@@ -2489,7 +2653,14 @@
           "total_sales",
           "total_transactions",
           "exception_count",
-          "severity_counts"
+          "severity_counts",
+          "street",
+          "subdivision",
+          "city",
+          "zip",
+          "region",
+          "open_date",
+          "close_date"
         ],
         "title": "StoreIndexEntry",
         "type": "object"
@@ -3344,7 +3515,7 @@
     },
     "/dim-stores": {
       "get": {
-        "description": "Return all store dimension rows.\n\nReference data for the stores in the grocery dataset. The full\npayload is returned as a flat array (no pagination, the dataset\nis tiny). Sorted by ``store_id``.\n\nFields:\n- ``store_id``: integer store id\n- ``store_name``: display name\n- ``address``, ``city``: location details\n- ``zip``, ``county_fips``: 5-character zero-padded identifier strings\n- ``trade_area_profile``: one of ``suburban-family``, ``urban-dense``,\n  ``value-market``\n- ``sqft``: store square footage\n- ``open_date``: ISO date\n- ``base_daily_revenue``: simulation engine baseline parameter",
+        "description": "Return the store dimension rows.\n\nReference data for the stores in the grocery dataset. The full\npayload is returned as a flat array (no pagination). Sorted by\n``store_id``.\n\nFields:\n- ``store_id``: integer store id\n- ``store_name``: display name\n- ``street`` (street name, no house number), ``subdivision``,\n  ``city``, ``region``: location details; null for a chain without\n  places\n- ``zip``, ``county_fips``: 5-character zero-padded identifier\n  strings, or null\n- ``trade_area_profile``: the store's profile, for example\n  ``suburban-family``, ``urban-dense`` or ``value-market``\n- ``sqft``: store square footage\n- ``open_date``: first day the store trades; ``close_date``: first\n  day it no longer trades, null while it trades\n- ``base_daily_revenue``: simulation engine baseline parameter\n- ``address``: the street, kept for clients written before\n  ``street`` existed",
         "operationId": "list_dim_stores_dim_stores_get",
         "responses": {
           "200": {

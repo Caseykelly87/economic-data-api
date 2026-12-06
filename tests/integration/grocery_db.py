@@ -91,11 +91,24 @@ def insert_daily(conn: Connection, name: str, df: pd.DataFrame, load_id: int) ->
     return len(rows)
 
 
-def insert_dim_stores(conn: Connection) -> None:
-    df = pd.read_parquet(FIXTURES / "dim_stores.parquet")
-    df["zip"] = df["zip"].map(lambda v: f"{int(v):05d}")
-    df["county_fips"] = df["county_fips"].map(lambda v: f"{int(v):05d}")
-    df["open_date"] = df["open_date"].map(lambda v: date.fromisoformat(str(v)))
+def _present(value: Any) -> bool:
+    return value is not None and value == value
+
+
+def insert_dim_stores(conn: Connection, df: pd.DataFrame | None = None) -> None:
+    """Replace grocery.dim_stores with the bundled store dimension (or
+    ``df``): ZIP and county as zero-padded text, dates as dates, missing
+    values as NULL."""
+    df = pd.read_parquet(FIXTURES / "dim_stores.parquet") if df is None else df.copy()
+    df = df.astype(object)
+    for column in ("zip", "county_fips"):
+        df[column] = df[column].map(lambda v: f"{int(v):05d}" if _present(v) else None)
+    for column in ("open_date", "close_date"):
+        df[column] = df[column].map(
+            lambda v: date.fromisoformat(str(v)) if _present(v) else None
+        )
+    for column in df.columns:
+        df[column] = df[column].map(lambda v: v if _present(v) else None)
     conn.execute(delete(dim_stores))
     conn.execute(insert(dim_stores), _rows(df))
 

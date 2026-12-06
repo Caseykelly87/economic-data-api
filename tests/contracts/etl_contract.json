@@ -1,6 +1,6 @@
 {
   "description": "Values this API copies from economic-data-etl. Each entry names the ETL file and constant it was copied from. tests/test_etl_constants_contract.py checks the API against this file; scripts/check_etl_contract.py checks this file against an ETL checkout. Band thresholds are not copied: the API serves expected_low and expected_high from the flag rows.",
-  "etl_commit": "316dc8ced8d0383fa54c1cf5a900b3cb6990bfb5",
+  "etl_commit": "2be61477fe468142d16f03d506875accd549c1da",
   "constants": {
     "RULE_IDS": {
       "file": "src/schemas.py",
@@ -66,14 +66,17 @@
       "value": [
         "store_id",
         "store_name",
-        "address",
+        "street",
+        "subdivision",
         "city",
         "zip",
         "county_fips",
         "trade_area_profile",
         "sqft",
         "open_date",
-        "base_daily_revenue"
+        "base_daily_revenue",
+        "close_date",
+        "region"
       ]
     },
     "CONTRACT_GLOBAL_RECALL": {

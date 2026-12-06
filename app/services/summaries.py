@@ -335,6 +335,13 @@ def _build_stores(repo: GroceryRepository) -> dict[str, Any]:
                 total_transactions=int(row["transaction_count"]) if row else 0,
                 exception_count=counts.info + counts.warning + counts.critical,
                 severity_counts=counts,
+                street=d.street,
+                subdivision=d.subdivision,
+                city=d.city,
+                zip=d.zip,
+                region=d.region,
+                open_date=d.open_date,
+                close_date=d.close_date,
             )
         )
     return {"window": _window(first, last), "stores": entries}

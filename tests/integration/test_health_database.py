@@ -169,18 +169,37 @@ RUN_FIELDS = {
 }
 
 
+# The run log's later columns, as the ETL's migrations add them.
+RUN_COLUMNS = {
+    "trigger": "ALTER TABLE ops.pipeline_runs ADD COLUMN trigger TEXT "
+    "CONSTRAINT pipeline_runs_trigger_check CHECK (trigger ~ '^[a-z0-9_-]{1,32}$')",
+    "chain_id": "ALTER TABLE ops.pipeline_runs ADD COLUMN chain_id TEXT "
+    "CONSTRAINT pipeline_runs_chain_id_check CHECK (chain_id ~ '^[a-z0-9][a-z0-9-]{0,63}$')",
+}
+
+
 @pytest.fixture
 def trigger_column(use_database, restore_canonical):
-    """ops.pipeline_runs as the ETL's migration 0004 leaves it: the same
-    nullable, pattern-checked trigger column, added last."""
+    """ops.pipeline_runs as the ETL's migration 0004 leaves it: the
+    nullable, pattern-checked trigger column, and no chain_id yet."""
     with use_database.begin() as conn:
-        conn.execute(text(
-            "ALTER TABLE ops.pipeline_runs ADD COLUMN trigger TEXT "
-            "CONSTRAINT pipeline_runs_trigger_check CHECK (trigger ~ '^[a-z0-9_-]{1,32}$')"
-        ))
+        conn.execute(text("ALTER TABLE ops.pipeline_runs DROP COLUMN chain_id"))
     yield use_database
     with use_database.begin() as conn:
-        conn.execute(text("ALTER TABLE ops.pipeline_runs DROP COLUMN IF EXISTS trigger"))
+        conn.execute(text(RUN_COLUMNS["chain_id"]))
+
+
+@pytest.fixture
+def before_trigger_column(use_database, restore_canonical):
+    """ops.pipeline_runs before the ETL's migration 0004."""
+    with use_database.begin() as conn:
+        conn.execute(
+            text("ALTER TABLE ops.pipeline_runs DROP COLUMN trigger, DROP COLUMN chain_id")
+        )
+    yield use_database
+    with use_database.begin() as conn:
+        for ddl in RUN_COLUMNS.values():
+            conn.execute(text(ddl))
 
 
 def _add_run(conn, *, started, seconds, status="succeeded", trigger=None, with_trigger=False,
@@ -204,11 +223,11 @@ def _add_run(conn, *, started, seconds, status="succeeded", trigger=None, with_t
 
 
 def test_recent_runs_without_the_trigger_column_give_a_null_trigger(
-    client, use_database, restore_canonical
+    client, before_trigger_column
 ):
-    """The canonical load is one run; the test schema has no trigger
-    column yet (the database is not migrated to 0004)."""
-    with use_database.begin() as conn:
+    """The canonical load is one run; the database is not migrated to
+    0004 yet, so it has no trigger column."""
+    with before_trigger_column.begin() as conn:
         started = datetime(2026, 12, 3, 10, 7, 4, tzinfo=UTC)
         run_id = _add_run(conn, started=started, seconds=95.5, rows=(1, 2, 3))
     body = client.get("/health").json()

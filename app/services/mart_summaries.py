@@ -350,6 +350,13 @@ def stores(engine: Engine) -> dict[str, Any]:
                 total_transactions=_int(r["total_transactions"]),
                 exception_count=_int(r["exception_count"]),
                 severity_counts=_severity(r),
+                street=r["street"],
+                subdivision=r["subdivision"],
+                city=r["city"],
+                zip=r["zip"],
+                region=r["region"],
+                open_date=r["open_date"],
+                close_date=r["close_date"],
             )
             for r in rows
         ],
@@ -369,7 +376,8 @@ def store(engine: Engine, store_id: int) -> dict[str, Any]:
         "store": StoreDimensionOut(
             store_id=_int(head["store_id"]),
             store_name=head["store_name"],
-            address=head["address"],
+            street=head["street"],
+            subdivision=head["subdivision"],
             city=head["city"],
             zip=head["zip"],
             county_fips=head["county_fips"],
@@ -377,6 +385,9 @@ def store(engine: Engine, store_id: int) -> dict[str, Any]:
             sqft=_int(head["sqft"]),
             open_date=head["open_date"],
             base_daily_revenue=_float(head["base_daily_revenue"]),
+            close_date=head["close_date"],
+            region=head["region"],
+            address=head["street"],
         ),
         "current_year": head["current_year"],
         "prior_year": head["prior_year"],
@@ -601,12 +612,24 @@ def exceptions(
 
 # Each serving mart: the statement for its last date (shown, not used to
 # judge currency) and the landing table its rows come from.
-_HEALTH: dict[str, tuple[str, str]] = {
-    "dashboard_summary": (_DASHBOARD_END, "store_daily_metrics"),
-    "store_summary": (_STORE_END, "store_daily_metrics"),
-    "department_summary": (_DEPARTMENT_END, "department_daily_metrics"),
-    "exception_list": ("select max(date) from marts.exception_list", "anomaly_flags"),
+_HEALTH: dict[str, tuple[Table, str, str]] = {
+    "dashboard_summary": (dashboard_summary, _DASHBOARD_END, "store_daily_metrics"),
+    "store_summary": (store_summary, _STORE_END, "store_daily_metrics"),
+    "department_summary": (department_summary, _DEPARTMENT_END, "department_daily_metrics"),
+    "exception_list": (
+        exception_list, "select max(date) from marts.exception_list", "anomaly_flags"
+    ),
 }
+
+
+def _has_columns(table: Table) -> str:
+    """A column that names every column the summaries read from
+    ``table``, so a mart of an earlier shape fails here as it fails
+    there."""
+    return (
+        f"(select count(*) from (select {_columns(table, 'm')} from marts.{table.name} as m "
+        f"limit 1) as shape) as shape_rows"
+    )
 UNREADABLE = {"readable": False, "current": False, "data_through": None}
 
 
@@ -620,11 +643,15 @@ def _probe(engine: Engine, name: str, sql: str) -> Row | None:
     return rows[0] if rows else {}
 
 
-def _probe_mart(engine: Engine, name: str, end_sql: str, source: str) -> dict[str, Any]:
+def _probe_mart(
+    engine: Engine, table: Table, end_sql: str, source: str
+) -> dict[str, Any]:
     """One mart's state, judged by the summaries' rule: its build row,
-    or its own rows when the database has no marts.mart_builds yet."""
+    or its own rows when the database has no marts.mart_builds yet. A
+    mart without a column the summaries read counts as unreadable."""
+    name = table.name
     built = (
-        f"select ({end_sql}) as mart_end, currency.mart_current "
+        f"select ({end_sql}) as mart_end, {_has_columns(table)}, currency.mart_current "
         f"from ({_built(name)}) as currency"
     )
     try:
@@ -635,7 +662,7 @@ def _probe_mart(engine: Engine, name: str, end_sql: str, source: str) -> dict[st
             _unreadable(name, exc)
             return UNREADABLE
         by_rows = _probe(engine, name, f"select ({end_sql}) as mart_end, "
-                                       f"{_row_currency(name, source)}")
+                                       f"{_has_columns(table)}, {_row_currency(name, source)}")
         if by_rows is None:
             return UNREADABLE
         row, current = by_rows, _rows_current(by_rows)
@@ -648,8 +675,8 @@ def health(engine: Engine) -> dict[str, dict[str, Any]]:
     and its last date. One statement per mart, so one unreadable mart
     does not hide the others. Connection errors propagate."""
     out = {
-        name: _probe_mart(engine, name, end_sql, source)
-        for name, (end_sql, source) in _HEALTH.items()
+        name: _probe_mart(engine, table, end_sql, source)
+        for name, (table, end_sql, source) in _HEALTH.items()
     }
     readable = _probe(engine, "dim_store", "select 1 from marts.dim_store limit 1") is not None
     out["dim_store"] = {"readable": readable, "current": readable, "data_through": None}

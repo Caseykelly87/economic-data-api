@@ -4,11 +4,11 @@
     "2025-12-31"
   ],
   "description": "The ETL's marts for the frozen window, captured by scripts/capture_mart_fixtures.py; loaded by tests/integration/grocery_db.py.",
-  "etl_commit": "e57269738c831231870c8b05a0ab42c324101b40",
+  "etl_commit": "2be61477fe468142d16f03d506875accd549c1da",
   "files": {
     "dashboard_summary": {
       "rows": 746,
-      "sha256": "abf8439ee640f252a222b22a40b4e658e0b7c6dbafd6e9291c4fbf940eee48d7"
+      "sha256": "9cc1f7bcd9fdc37706eacca0196681be1c13be4770684fe3a60e878ae23353d8"
     },
     "department_summary": {
       "rows": 7430,
@@ -16,15 +16,15 @@
     },
     "dim_store": {
       "rows": 8,
-      "sha256": "3b29c2e77af7455ba626768a620e87c45dd099639d9f61a8758240afe307abaa"
+      "sha256": "08892ba09200e42580a0b63b2d4529c56b57d25f3a6d2af6d29768cd29170a0e"
     },
     "exception_list": {
       "rows": 476,
-      "sha256": "8373a9a3507b2d578c04a28e9112a573ef9b855bb867b3dab3ad2c0a57f81c31"
+      "sha256": "ed8a539cdbc5599d76408bd20c7a7bf6991c086f3dcd8d395c1cfa39efefc34c"
     },
     "store_summary": {
       "rows": 3484,
-      "sha256": "9727ed024ff047d2c00a199d37ecd59d3aa74c2ffb2c81a76f004a97c3a27bb6"
+      "sha256": "bde519f1b62e2faba99536cfccd90af1a8c5d520db4891c80602db4150b69dc3"
     }
   }
 }

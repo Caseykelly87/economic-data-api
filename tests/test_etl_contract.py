@@ -51,21 +51,22 @@ DEPARTMENTS_PER_STORE = 10
 CANONICAL_FILES = {spec.setting: spec.filename for spec in GROCERY_FILES.values()}
 
 # SHA-256 of each bundled fixture, as reported by the ETL for its
-# data/processed/canonical/ output at commit 316dc8c (two-year window,
-# 2024-01-01 to 2025-12-31). They are computed on the ETL side and pinned
-# here, so the test compares against an independent value rather than a
-# re-hash of the same bytes. detection_quality.json comes from the ETL
-# branch feature/warehouse-models-and-holdout-evaluation, which adds the
-# holdout evaluation; the four parquet files are unchanged by it.
+# data/processed/canonical/ output at commit 2be6147 (the reference-8
+# chain, two-year window 2024-01-01 to 2025-12-31). They are computed on
+# the ETL side and pinned here, so the test compares against an
+# independent value rather than a re-hash of the same bytes. The store
+# dimension carries street names without house numbers, and the flags
+# come from bounded detection (same flags and severities, values within
+# 1e-13 relative of the earlier files).
 EXPECTED_FIXTURE_SHA256 = {
     "store_daily_metrics.parquet":
         "3b0f6c16796ed3b66f6922b3982c73be8a1a7744a60e36cef8626630daf4e41e",
     "department_daily_metrics.parquet":
         "9548c3d3f7cc17774bcf046a6d633b434492e03fd098859e7a37d5c5093b69a5",
     "dim_stores.parquet":
-        "000c99476fb0e34de1e659b80bf5cd86e992a4f99b6734a5ce8ae5c0c172f1fc",
+        "07bde6158cf47e093dbf72ecd627133af73ae83046d93c66b6188584fb34319b",
     "anomaly_flags.parquet":
-        "9df0edb00f1bf94ab886b4d282ec6dec3d1ce7107c72e610ac718fe18b080c60",
+        "793c9c11c06f0225041bd2861a0a2ff1ab03a55f931ae6ad78520c21b6a16d21",
     "detection_quality.json":
         "3e8de873aff3b1f7ee020b315195c5cd1ccf4c9f8afd495feefe9d347fc364f3",
 }
