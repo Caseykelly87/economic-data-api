@@ -258,6 +258,7 @@ def _store_period(row: Row) -> StorePeriodKpis:
         total_transactions=_int(row["total_transactions"]),
         avg_labor_cost_pct=_optional(row["avg_labor_cost_pct"]),
         exception_count=_int(row["exception_count"]),
+        store_days=_int(row["store_days"]),
     )
 
 
@@ -276,6 +277,7 @@ def dashboard(engine: Engine) -> dict[str, Any]:
             total_transactions=_int(window["total_transactions"]),
             avg_labor_cost_pct=_optional(window["avg_labor_cost_pct"]),
             exception_count=_int(window["exception_count"]),
+            store_days=_int(window["store_days"]),
         ),
         "severity_counts": _severity(window),
         "daily_trend": [
@@ -554,11 +556,16 @@ facets as (
 currency as (
     {currency}
 )
-select {currency_columns}, facets.*, page.date, page.store_id, page.rule_id,
-       page.actual_value, page.expected_low, page.expected_high, page.distance_from_band,
-       page.severity_score, page.severity_level, page.store_name
+select {currency_columns}, facets.*, traded.store_days, page.date, page.store_id,
+       page.rule_id, page.actual_value, page.expected_low, page.expected_high,
+       page.distance_from_band, page.severity_score, page.severity_level, page.store_name
 from currency
 cross join facets
+cross join lateral (
+    select count(*) as store_days
+    from grocery.store_daily_metrics as s
+    where s.date between facets.window_start and facets.window_end
+) as traded
 left join lateral (
     select * from matching order by date desc, store_id, rule_id
     limit :limit offset :offset
@@ -604,6 +611,7 @@ def exceptions(
         "severity_counts": _severity(first),
         "rule_ids": [str(v) for v in first["rule_ids"]],
         "store_ids": [int(v) for v in first["store_ids"]],
+        "store_days": None if first["window_start"] is None else _int(first["store_days"]),
         "items": items,
     }
 

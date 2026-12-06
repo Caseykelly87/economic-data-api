@@ -69,11 +69,18 @@ class Deduplication(BaseModel):
 
 # --- dashboard -------------------------------------------------------------
 
+STORE_DAYS = Field(
+    description="Store-days traded (store rows) in the window or period: the denominator of a "
+    "flag rate when stores open and close."
+)
+
+
 class DashboardTotals(BaseModel):
     total_sales: float
     total_transactions: int
     avg_labor_cost_pct: float | None
     exception_count: int
+    store_days: int = STORE_DAYS
 
 
 class DailyPoint(BaseModel):
@@ -95,6 +102,7 @@ class StorePeriodKpis(BaseModel):
     total_transactions: int
     avg_labor_cost_pct: float | None
     exception_count: int
+    store_days: int = STORE_DAYS
 
 
 class StorePeriods(BaseModel):
@@ -104,10 +112,15 @@ class StorePeriods(BaseModel):
 
 
 class TradeAreaSummary(BaseModel):
+    """One profile with store data in the window."""
+
     trade_area_profile: str
-    store_count: int
+    store_count: int = Field(description="The profile's stores open on the window's last day.")
     total_sales: float
-    avg_sales_per_store: float
+    avg_sales_per_store: float = Field(
+        description="Each day's sales divided by the profile's stores that traded that day, "
+        "summed over the window: sales per store when stores open part-way through."
+    )
     exception_count: int
 
 
@@ -216,7 +229,9 @@ class DepartmentTotals(BaseModel):
     avg_daily_sales: float
     revenue_share: float
     store_count: int
-    total_stores: int
+    total_stores: int = Field(
+        description="Stores with department rows in the data window: the stores that traded."
+    )
 
 
 class DepartmentPeriodKpis(BaseModel):
@@ -274,6 +289,10 @@ class ExceptionsOut(BaseModel):
     severity_counts: SeverityCounts
     rule_ids: list[str]
     store_ids: list[int]
+    store_days: int | None = Field(
+        description="Store-days traded (store rows, every store) from window.start to "
+        "window.end: the denominator of a flag rate. Null when there is no window."
+    )
     items: list[ExceptionRowOut]
     served_from: ServedFrom = SERVED_FROM
     freshness: FreshnessOut

@@ -338,6 +338,11 @@
             "title": "Exception Count",
             "type": "integer"
           },
+          "store_days": {
+            "description": "Store-days traded (store rows) in the window or period: the denominator of a flag rate when stores open and close.",
+            "title": "Store Days",
+            "type": "integer"
+          },
           "total_sales": {
             "title": "Total Sales",
             "type": "number"
@@ -351,7 +356,8 @@
           "total_sales",
           "total_transactions",
           "avg_labor_cost_pct",
-          "exception_count"
+          "exception_count",
+          "store_days"
         ],
         "title": "DashboardTotals",
         "type": "object"
@@ -749,6 +755,7 @@
             "type": "integer"
           },
           "total_stores": {
+            "description": "Stores with department rows in the data window: the stores that traded.",
             "title": "Total Stores",
             "type": "integer"
           },
@@ -1017,6 +1024,18 @@
           "severity_counts": {
             "$ref": "#/components/schemas/SeverityCounts"
           },
+          "store_days": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Store-days traded (store rows, every store) from window.start to window.end: the denominator of a flag rate. Null when there is no window.",
+            "title": "Store Days"
+          },
           "store_ids": {
             "items": {
               "type": "integer"
@@ -1051,6 +1070,7 @@
           "severity_counts",
           "rule_ids",
           "store_ids",
+          "store_days",
           "items",
           "served_from",
           "freshness"
@@ -2757,6 +2777,11 @@
             "title": "Start",
             "type": "string"
           },
+          "store_days": {
+            "description": "Store-days traded (store rows) in the window or period: the denominator of a flag rate when stores open and close.",
+            "title": "Store Days",
+            "type": "integer"
+          },
           "total_sales": {
             "title": "Total Sales",
             "type": "number"
@@ -2772,7 +2797,8 @@
           "total_sales",
           "total_transactions",
           "avg_labor_cost_pct",
-          "exception_count"
+          "exception_count",
+          "store_days"
         ],
         "title": "StorePeriodKpis",
         "type": "object"
@@ -2941,8 +2967,10 @@
         "type": "object"
       },
       "TradeAreaSummary": {
+        "description": "One profile with store data in the window.",
         "properties": {
           "avg_sales_per_store": {
+            "description": "Each day's sales divided by the profile's stores that traded that day, summed over the window: sales per store when stores open part-way through.",
             "title": "Avg Sales Per Store",
             "type": "number"
           },
@@ -2951,6 +2979,7 @@
             "type": "integer"
           },
           "store_count": {
+            "description": "The profile's stores open on the window's last day.",
             "title": "Store Count",
             "type": "integer"
           },

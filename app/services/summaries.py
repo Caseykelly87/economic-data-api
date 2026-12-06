@@ -26,6 +26,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Hashable
 from datetime import UTC, date, datetime
+from decimal import Decimal
 from typing import Any, TypeVar
 from zoneinfo import ZoneInfo
 
@@ -216,7 +217,61 @@ def _store_period(
         total_transactions=sum(int(r["transaction_count"]) for r in days),
         avg_labor_cost_pct=_labor_between(labor, period),
         exception_count=sum(int(r["n"]) for r in _between(flags, period)),
+        store_days=sum(int(r["store_rows"]) for r in days),
     )
+
+
+def _trade_areas(
+    dims: list[StoreDimensionOut],
+    store_days: pd.DataFrame,
+    flags: list[dict[str, Any]],
+    last: date,
+) -> list[TradeAreaSummary]:
+    """One entry per profile with store data, as the dashboard mart
+    builds it. ``store_days`` holds each store-day's sales; ``flags`` the
+    flag counts inside the window; ``last`` the window's last date.
+
+    A store counts in its profile only while it trades: store_count is
+    the profile's stores open on ``last``, and sales per store shares
+    each day's sales among the profile's stores that traded that day, so
+    a store that opened part-way through does not dilute the days before
+    it. Stores missing from the dimension are left out, as the mart's
+    join leaves them out."""
+    profile_of = {d.store_id: d.trade_area_profile for d in dims}
+    days: dict[tuple[str, date], list[Any]] = {}
+    for row in _records(store_days):
+        profile = profile_of.get(int(row["store_id"]))
+        if profile is not None:
+            day = days.setdefault((profile, row["date"]), [exact.ZERO, 0])
+            day[0] += exact.dec(row["total_sales"])
+            day[1] += 1
+    sales: dict[str, Decimal] = {}
+    per_store: dict[str, Decimal] = {}
+    for (profile, _day), (total, stores) in days.items():
+        sales[profile] = sales.get(profile, exact.ZERO) + total
+        per_store[profile] = per_store.get(profile, exact.ZERO) + exact.divide(total, stores)
+    open_on_last = [
+        d.trade_area_profile for d in dims
+        if d.open_date <= last and (d.close_date is None or d.close_date > last)
+    ]
+    exceptions: dict[str, int] = {}
+    for flag in flags:
+        profile = profile_of.get(int(flag["store_id"]))
+        if profile is not None:
+            exceptions[profile] = exceptions.get(profile, 0) + int(flag["n"])
+    order = [p for p in TRADE_AREA_ORDER if p in sales] + sorted(
+        p for p in sales if p not in TRADE_AREA_ORDER
+    )
+    return [
+        TradeAreaSummary(
+            trade_area_profile=profile,
+            store_count=open_on_last.count(profile),
+            total_sales=money(sales[profile]),
+            avg_sales_per_store=money(per_store[profile]),
+            exception_count=exceptions.get(profile, 0),
+        )
+        for profile in order
+    ]
 
 
 def _build_dashboard(repo: GroceryRepository) -> dict[str, Any]:
@@ -228,7 +283,8 @@ def _build_dashboard(repo: GroceryRepository) -> dict[str, Any]:
         return {
             "window": None,
             "totals": DashboardTotals(
-                total_sales=0.0, total_transactions=0, avg_labor_cost_pct=None, exception_count=0
+                total_sales=0.0, total_transactions=0, avg_labor_cost_pct=None, exception_count=0,
+                store_days=0,
             ),
             "severity_counts": SeverityCounts(),
             "daily_trend": [],
@@ -260,31 +316,7 @@ def _build_dashboard(repo: GroceryRepository) -> dict[str, Any]:
             yoy=None if periods.yoy is None else _store_period(daily, labor, flags, periods.yoy),
         )
 
-    sales_by_store = {int(r["store_id"]): exact.dec(r["total_sales"]) for r in stores}
-    flags_by_store: dict[int, int] = {}
-    for r in flags:
-        sid = int(r["store_id"])
-        flags_by_store[sid] = flags_by_store.get(sid, 0) + int(r["n"])
-    profiles: dict[str, list[int]] = {}
-    for d in dims:
-        profiles.setdefault(d.trade_area_profile, []).append(d.store_id)
-    order = [p for p in TRADE_AREA_ORDER if p in profiles] + sorted(
-        p for p in profiles if p not in TRADE_AREA_ORDER
-    )
-    trade_areas = []
-    for profile in order:
-        members = profiles[profile]
-        sales = exact.total(sales_by_store.get(s, exact.ZERO) for s in members)
-        trade_areas.append(
-            TradeAreaSummary(
-                trade_area_profile=profile,
-                store_count=len(members),
-                total_sales=money(sales),
-                avg_sales_per_store=money(exact.divide(sales, len(members))),
-                exception_count=sum(flags_by_store.get(s, 0) for s in members),
-            )
-        )
-
+    trade_areas = _trade_areas(dims, repo.store_day_sales(RowFilter()), flags, last)
     return {
         "window": DateWindow(start=first, end=last),
         "totals": DashboardTotals(
@@ -292,6 +324,7 @@ def _build_dashboard(repo: GroceryRepository) -> dict[str, Any]:
             total_transactions=sum(int(r["transaction_count"]) for r in daily),
             avg_labor_cost_pct=exact.mean(labor["labor_cost_pct"]),
             exception_count=sum(int(r["n"]) for r in flags),
+            store_days=sum(int(r["store_rows"]) for r in daily),
         ),
         "severity_counts": _severity(flags),
         "daily_trend": [
@@ -541,7 +574,7 @@ def _build_department(repo: GroceryRepository, department_id: int) -> dict[str, 
             avg_daily_sales=money(exact.divide(sales, len(own))),
             revenue_share=_share(sales, all_sales),
             store_count=len(by_store),
-            total_stores=len(dims),
+            total_stores=len(repo.department_totals(["store_id"], RowFilter())),
         ),
         "periods": department_periods,
         "by_store": [
@@ -593,6 +626,10 @@ def _build_exceptions(
     counts = _records(repo.flag_counts(f))
     names = _store_names([store_dimension(r, None) for r in repo.dim_store_rows()])
     dates = [r["date"] for r in counts]
+    store_days = None
+    if dates:
+        traded = repo.store_daily(RowFilter(start_date=min(dates), end_date=max(dates)))
+        store_days = sum(int(n) for n in traded["store_rows"])
     return {
         "window": _window(min(dates), max(dates)) if dates else None,
         "total": total,
@@ -601,6 +638,7 @@ def _build_exceptions(
         "severity_counts": _severity(counts),
         "rule_ids": sorted({str(r["rule_id"]) for r in counts}),
         "store_ids": sorted({int(r["store_id"]) for r in counts}),
+        "store_days": store_days,
         "items": [
             ExceptionRowOut(**r, store_name=names.get(int(r["store_id"]))) for r in rows
         ],

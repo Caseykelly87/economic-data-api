@@ -66,8 +66,10 @@ FLAG_ORDER = ("date", "store_id", "rule_id")
 # Grouping keys the department aggregate accepts.
 DEPARTMENT_GROUPS = frozenset({"date", "store_id", "department_id"})
 
-DAILY_COLUMNS = ("date", "total_sales", "transaction_count")
-STORE_TOTAL_COLUMNS = ("store_id", "total_sales", "transaction_count")
+# store_rows: the store rows summed, so store-days when grouped by date.
+DAILY_COLUMNS = ("date", "total_sales", "transaction_count", "store_rows")
+STORE_TOTAL_COLUMNS = ("store_id", "total_sales", "transaction_count", "store_rows")
+STORE_DAY_SALES_COLUMNS = ("date", "store_id", "total_sales")
 LABOR_COLUMNS = ("date", "labor_cost_pct")
 FLAG_COUNT_COLUMNS = ("date", "store_id", "rule_id", "severity_level", "n")
 DEPARTMENT_SUM_COLUMNS = ("net_sales", "transactions", "units_sold", "margin_weighted", "rows")
@@ -109,6 +111,8 @@ class GroceryRepository(Protocol):
     def store_daily(self, f: RowFilter) -> pd.DataFrame: ...
 
     def store_totals(self, f: RowFilter) -> pd.DataFrame: ...
+
+    def store_day_sales(self, f: RowFilter) -> pd.DataFrame: ...
 
     def store_labor(self, f: RowFilter) -> pd.DataFrame: ...
 
@@ -214,6 +218,7 @@ class FileRepository:
         out = df.groupby("date", sort=True).agg(
             total_sales=("total_sales", "sum"),
             transaction_count=("transaction_count", "sum"),
+            store_rows=("store_id", "size"),
         )
         return out.reset_index().loc[:, list(DAILY_COLUMNS)]
 
@@ -225,8 +230,17 @@ class FileRepository:
         out = df.groupby("store_id", sort=True).agg(
             total_sales=("total_sales", "sum"),
             transaction_count=("transaction_count", "sum"),
+            store_rows=("date", "size"),
         )
         return out.reset_index().loc[:, list(STORE_TOTAL_COLUMNS)]
+
+    def store_day_sales(self, f: RowFilter) -> pd.DataFrame:
+        df = _frame_filter(load_store_metrics_df(), f)
+        if df.empty:
+            return _empty(STORE_DAY_SALES_COLUMNS)
+        df = df.sort_values(list(STORE_ORDER), kind="stable")
+        df = _with_decimals(df, ["total_sales"])
+        return df.loc[:, list(STORE_DAY_SALES_COLUMNS)].reset_index(drop=True)
 
     def store_labor(self, f: RowFilter) -> pd.DataFrame:
         df = _frame_filter(load_store_metrics_df(), f)
@@ -416,6 +430,7 @@ class DatabaseRepository:
                 t.c[key],
                 func.sum(sql_cast(t.c.total_sales, Numeric)),
                 func.sum(t.c.transaction_count),
+                func.count(),
             )
             .where(*_conditions(t, f))
             .group_by(t.c[key])
@@ -440,6 +455,16 @@ class DatabaseRepository:
 
     def store_totals(self, f: RowFilter) -> pd.DataFrame:
         return self._store_sums("store_id", f, STORE_TOTAL_COLUMNS)
+
+    def store_day_sales(self, f: RowFilter) -> pd.DataFrame:
+        t = store_daily_metrics
+        stmt = (
+            select(t.c.date, t.c.store_id, sql_cast(t.c.total_sales, Numeric))
+            .where(*_conditions(t, f))
+            .order_by(t.c.date, t.c.store_id, t.c.line_no)
+        )
+        with self.engine.connect() as conn:
+            return _frame(conn.execute(stmt).all(), STORE_DAY_SALES_COLUMNS)
 
     def flag_counts(self, f: RowFilter) -> pd.DataFrame:
         t = anomaly_flags
