@@ -7,7 +7,10 @@ compared, with store and department ids read from the API's own
 answers; on the frozen window the bundled files are compared as well.
 This is the check for windows past the frozen one (the daily
 rehearsal), where the captured marts in tests/fixtures/marts do not
-reach.
+reach, and for a chain other than the bundled one: set ETL_FILES_DIR to
+a folder of that chain's files (for the reference chain, the ETL's
+data/processed/canonical) and the frozen-window comparison reads them
+instead of the bundled files.
 """
 import os
 from collections.abc import Iterator
@@ -16,12 +19,13 @@ import pytest
 from fastapi.testclient import TestClient
 from pydantic import SecretStr
 
-from app.core.config import settings
+from app.core.config import GROCERY_FILES, settings
 from app.db import session as session_module
 from app.main import app
 from app.services import grocery_source, mart_summaries, response_cache
 
 URL = os.environ.get("ETL_MARTS_DATABASE_URL")
+FILES_DIR = os.environ.get("ETL_FILES_DIR")
 FROZEN = {"start": "2024-01-01", "end": "2025-12-31"}
 
 pytestmark = pytest.mark.skipif(
@@ -103,6 +107,11 @@ def test_on_the_frozen_window_the_files_agree_too(client):
     mart = {p: _figures(_get(client, p)) for p in paths}
     with pytest.MonkeyPatch.context() as m:
         m.setattr(settings, "DATABASE_URL", None)
+        if FILES_DIR:
+            for name in ("store_daily_metrics", "department_daily_metrics", "anomaly_flags",
+                         "dim_stores"):
+                spec = GROCERY_FILES[name]
+                m.setattr(settings, spec.setting, os.path.join(FILES_DIR, spec.filename))
         _reset()
         files = {p: _figures(_get(client, p)) for p in paths}
     _reset()
