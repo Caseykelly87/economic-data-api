@@ -237,8 +237,10 @@ def health_check(db: Session | None = Depends(get_optional_db)):
     recent_runs lists the last seven ops.pipeline_runs rows, newest
     first (run_id, status, macro_status, trigger, started_at,
     finished_at, duration_seconds, rows_store, rows_department,
-    rows_flags; times in UTC). trigger is null for a run started
-    without one and while the database lacks the column; the list is
+    rows_flags; times in UTC). trigger is what started the run, as the
+    platform records it (cloud-scheduler, github-schedule, manual or
+    compose-rehearsal); it is null for a run started without one and
+    while the database lacks the column; the list is
     empty for the files or when the run log cannot be read.
     target_data_through is the date the data should reach now:
     yesterday in America/Chicago once 09:00 there has passed, the day

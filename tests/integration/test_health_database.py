@@ -227,8 +227,8 @@ def test_recent_runs_without_the_trigger_column_give_a_null_trigger(
 def test_recent_runs_are_the_last_seven_newest_first_with_their_trigger(client, trigger_column):
     engine = trigger_column
     base = datetime(2026, 12, 1, 10, 7, tzinfo=UTC)
-    triggers = [None, "schedule", "cloud-scheduler", "manual", None, "schedule", "cloud-scheduler",
-                "workflow_dispatch", "cloud-scheduler"]
+    triggers = [None, "github-schedule", "cloud-scheduler", "manual", None, "github-schedule",
+                "cloud-scheduler", "compose-rehearsal", "cloud-scheduler"]
     with engine.begin() as conn:
         ids = [
             _add_run(conn, started=base + timedelta(hours=i), seconds=60, trigger=t,

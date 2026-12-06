@@ -39,8 +39,9 @@ class RecentRun(_Strict):
     status: str
     macro_status: str | None
     trigger: str | None = Field(
-        description="What started the run (for example schedule or cloud-scheduler). Null for "
-        "runs started without one and while the ETL's database lacks the column."
+        description="What started the run, as the platform records it: cloud-scheduler, "
+        "github-schedule, manual or compose-rehearsal. Null for runs started without one and "
+        "while the ETL's database lacks the column."
     )
     started_at: datetime
     finished_at: datetime | None
