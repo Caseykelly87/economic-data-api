@@ -164,7 +164,7 @@ def test_health_marks_marts_behind_the_latest_load(client, use_database, restore
 # --- run history and the freshness target -------------------------------
 
 RUN_FIELDS = {
-    "run_id", "status", "macro_status", "trigger", "started_at", "finished_at",
+    "run_id", "status", "macro_status", "trigger", "chain_id", "started_at", "finished_at",
     "duration_seconds", "rows_store", "rows_department", "rows_flags",
 }
 
@@ -237,7 +237,8 @@ def test_recent_runs_without_the_trigger_column_give_a_null_trigger(
     assert set(runs[0]) == RUN_FIELDS
     assert runs[0] == {
         "run_id": run_id, "status": "succeeded", "macro_status": "skipped", "trigger": None,
-        "started_at": "2026-12-03T10:07:04Z", "finished_at": "2026-12-03T10:08:39.500000Z",
+        "chain_id": None, "started_at": "2026-12-03T10:07:04Z",
+        "finished_at": "2026-12-03T10:08:39.500000Z",
         "duration_seconds": 95.5, "rows_store": 1, "rows_department": 2, "rows_flags": 3,
     }
     assert body["status"] == "healthy"
@@ -331,3 +332,79 @@ def test_the_run_history_does_not_change_the_existing_fields(client, use_databas
         "status", "mode", "reason", "data_through", "last_run", "stale", "datasets",
         "served_from", "marts",
     }
+
+
+# --- the chain and the statements per call --------------------------------
+
+
+def _set_chain(engine, chain_id, *, status="succeeded") -> int:
+    with engine.begin() as conn:
+        run_id = grocery_db.record_run(conn, status=status)
+        conn.execute(
+            text("UPDATE ops.pipeline_runs SET chain_id = :chain WHERE run_id = :run"),
+            {"chain": chain_id, "run": run_id},
+        )
+    return run_id
+
+
+def test_health_names_the_chain_of_the_latest_successful_run_that_names_one(
+    client, use_database, restore_canonical
+):
+    """The ETL's rule: the database holds the chain of its latest
+    successful run that names one. A failed run, or a run without a chain
+    (before the column), does not change it."""
+    assert client.get("/health").json()["grocery_pipeline"]["chain_id"] is None
+    _set_chain(use_database, "knot-shore")
+    _set_chain(use_database, "reference-8", status="failed")
+    _set_chain(use_database, None)
+    grocery = client.get("/health").json()["grocery_pipeline"]
+    assert grocery["chain_id"] == "knot-shore"
+    assert [r["chain_id"] for r in grocery["recent_runs"][:3]] == [
+        None, "reference-8", "knot-shore",
+    ]
+
+
+def test_health_without_the_chain_column_names_no_chain(client, trigger_column):
+    body = client.get("/health").json()
+    HealthOut.model_validate(body)
+    grocery = body["grocery_pipeline"]
+    assert grocery["chain_id"] is None
+    assert grocery["recent_runs"] and all(r["chain_id"] is None for r in grocery["recent_runs"])
+
+
+def _statements(client) -> tuple[list[str], int]:
+    """The statements and connection checkouts one /health call makes,
+    once the engine exists."""
+    from sqlalchemy import event
+
+    from app.db.session import get_engine
+
+    client.get("/health")
+    engine = get_engine()
+    statements: list[str] = []
+    checkouts: list[int] = []
+
+    def record(conn, cursor, statement, *_args):
+        statements.append(statement)
+
+    def checkout(*_args):
+        checkouts.append(1)
+
+    event.listen(engine, "before_cursor_execute", record)
+    event.listen(engine.pool, "checkout", checkout)
+    try:
+        assert client.get("/health").status_code == 200
+    finally:
+        event.remove(engine, "before_cursor_execute", record)
+        event.remove(engine.pool, "checkout", checkout)
+    return statements, len(checkouts)
+
+
+def test_health_reads_the_database_in_three_statements(client, use_database):
+    """The data state, everything the grocery half reports (data sets,
+    run history, chain, every mart), and the macro half's last refresh,
+    which also shows the macro database answers. The summaries' own
+    reads are one statement each in the same way."""
+    statements, checkouts = _statements(client)
+    assert len(statements) == 3, statements
+    assert checkouts == 3
