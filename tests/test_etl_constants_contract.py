@@ -83,8 +83,9 @@ def test_response_fields_match_the_etl_columns(model, constant):
 
 
 # Fields the store dimension serves beyond the ETL's columns: the street
-# under its earlier name, for clients written before street existed.
-STORE_DIMENSION_EXTRAS = ["address"]
+# under its earlier name, for clients written before street existed, and
+# whether the store still trades on the last date of the data.
+STORE_DIMENSION_EXTRAS = ["address", "is_open"]
 
 
 def test_store_dimension_serves_every_etl_column_in_order_then_its_extras():

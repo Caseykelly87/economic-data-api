@@ -357,6 +357,7 @@ def stores(engine: Engine) -> dict[str, Any]:
                 region=r["region"],
                 open_date=r["open_date"],
                 close_date=r["close_date"],
+                is_open=bool(r["is_open"]),
             )
             for r in rows
         ],
@@ -388,6 +389,7 @@ def store(engine: Engine, store_id: int) -> dict[str, Any]:
             close_date=head["close_date"],
             region=head["region"],
             address=head["street"],
+            is_open=bool(head["is_open"]),
         ),
         "current_year": head["current_year"],
         "prior_year": head["prior_year"],

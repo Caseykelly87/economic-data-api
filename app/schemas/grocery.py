@@ -77,6 +77,10 @@ class StoreDimensionOut(BaseModel):
         "existed; a database the ETL has not migrated to street yet serves its earlier address "
         "here and null in street."
     )
+    is_open: bool = Field(
+        description="The store trades on the last date of the store data: it has no close_date "
+        "or closes after that date. A store that opens after that date is not served at all."
+    )
 
     model_config = {"from_attributes": True}
 

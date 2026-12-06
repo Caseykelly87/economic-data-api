@@ -64,7 +64,7 @@ from app.schemas.summaries import (
     YoyPoint,
 )
 from app.services import exact, mart_summaries, response_cache
-from app.services.grocery import read, store_dimension
+from app.services.grocery import opened_stores, read, store_dimension
 from app.services.grocery_repository import DatabaseRepository, GroceryRepository, RowFilter
 from app.services.grocery_source import DataState
 from app.services.mart_summaries import TOP_STORES, MartUnavailable, NotFound
@@ -221,7 +221,8 @@ def _store_period(
 
 def _build_dashboard(repo: GroceryRepository) -> dict[str, Any]:
     daily = _records(repo.store_daily(RowFilter()))
-    dims = [store_dimension(r) for r in repo.dim_store_rows()]
+    dims = [store_dimension(r, daily[-1]["date"] if daily else None)
+            for r in repo.dim_store_rows()]
     names = _store_names(dims)
     if not daily:
         return {
@@ -317,10 +318,10 @@ def get_dashboard() -> DashboardOut:
 # ---------------------------------------------------------------------------
 
 def _build_stores(repo: GroceryRepository) -> dict[str, Any]:
-    dims = [store_dimension(r) for r in repo.dim_store_rows()]
+    first, last = repo.window("store_daily_metrics")
+    dims = opened_stores(repo.dim_store_rows(), last)
     totals = {int(r["store_id"]): r for r in _records(repo.store_totals(RowFilter()))}
     flags = _records(repo.flag_counts(RowFilter()))
-    first, last = repo.window("store_daily_metrics")
     entries = []
     for d in dims:
         own = [r for r in flags if int(r["store_id"]) == d.store_id]
@@ -342,6 +343,7 @@ def _build_stores(repo: GroceryRepository) -> dict[str, Any]:
                 region=d.region,
                 open_date=d.open_date,
                 close_date=d.close_date,
+                is_open=d.is_open,
             )
         )
     return {"window": _window(first, last), "stores": entries}
@@ -364,7 +366,7 @@ def _prior_day(d: date) -> date | None:
 
 
 def _build_store(repo: GroceryRepository, store_id: int) -> dict[str, Any]:
-    dims = [store_dimension(r) for r in repo.dim_store_rows()]
+    dims = opened_stores(repo.dim_store_rows(), repo.window("store_daily_metrics")[1])
     store = next((d for d in dims if d.store_id == store_id), None)
     if store is None:
         raise NotFound(f"Store {store_id} not found.")
@@ -511,7 +513,7 @@ def _build_department(repo: GroceryRepository, department_id: int) -> dict[str, 
         raise NotFound(f"Department {department_id} not found.")
     every = _records(repo.department_totals(["date"], RowFilter()))
     by_store = _records(repo.department_totals(["store_id"], own_filter))
-    dims = [store_dimension(r) for r in repo.dim_store_rows()]
+    dims = [store_dimension(r, None) for r in repo.dim_store_rows()]
     dim_by_id = {d.store_id: d for d in dims}
 
     sales = exact.total(r["net_sales"] for r in own)
@@ -589,7 +591,7 @@ def _build_exceptions(
     f = RowFilter(start_date=start_date, end_date=end_date)
     total, rows = repo.flag_rows(f, limit, offset, newest_first=True)
     counts = _records(repo.flag_counts(f))
-    names = _store_names([store_dimension(r) for r in repo.dim_store_rows()])
+    names = _store_names([store_dimension(r, None) for r in repo.dim_store_rows()])
     dates = [r["date"] for r in counts]
     return {
         "window": _window(min(dates), max(dates)) if dates else None,

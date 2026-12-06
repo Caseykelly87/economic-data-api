@@ -142,6 +142,10 @@ class StoreIndexEntry(BaseModel):
     close_date: date | None = Field(
         description="First day the store no longer trades; null while it trades."
     )
+    is_open: bool = Field(
+        description="The store trades on the window's last date. Stores that open after it are "
+        "not listed."
+    )
 
 
 class StoresOut(BaseModel):
