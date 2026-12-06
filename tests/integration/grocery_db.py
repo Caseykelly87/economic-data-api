@@ -24,12 +24,16 @@ from app.models.grocery import (
     department_daily_metrics,
     dim_stores,
     grocery_metadata,
+    mart_builds,
     pipeline_runs,
     store_daily_metrics,
 )
 
 FIXTURES = Path(__file__).resolve().parents[2] / "app" / "fixtures"
 MART_FIXTURES = Path(__file__).resolve().parents[1] / "fixtures" / "marts"
+
+# The serving marts, each with a row in marts.mart_builds after its build.
+SERVING_MARTS = ("dashboard_summary", "store_summary", "department_summary", "exception_list")
 
 DAILY_TABLES = {
     "store_daily_metrics": store_daily_metrics,
@@ -51,7 +55,7 @@ def create_schema(engine: Engine) -> None:
 
 
 def drop_schema(engine: Engine) -> None:
-    grocery_metadata.drop_all(engine, tables=[*TABLES, *MART_TABLES])
+    grocery_metadata.drop_all(engine, tables=[*TABLES, *MART_TABLES, mart_builds])
 
 
 def truncate(engine: Engine) -> None:
@@ -141,7 +145,8 @@ def load_marts(engine: Engine, run_id: int) -> None:
     """Create the marts the summaries read and fill them with the ETL's
     build of the frozen window (tests/fixtures/marts, captured by
     scripts/capture_mart_fixtures.py), as if dbt had built them after
-    run ``run_id`` loaded the bundled files."""
+    run ``run_id`` loaded the bundled files, each serving mart with its
+    row in marts.mart_builds."""
     import pyarrow.parquet as pq
 
     drop_marts(engine)
@@ -157,7 +162,22 @@ def load_marts(engine: Engine, run_id: int) -> None:
                     rows = [{**r, column: run_id} for r in rows]
             if rows:
                 conn.execute(insert(table), rows)
+    grocery_metadata.create_all(engine, tables=[mart_builds])
+    record_builds(engine, run_id, *SERVING_MARTS)
+
+
+def record_builds(engine: Engine, run_id: int | None, *marts: str) -> None:
+    """What each named mart's build writes to marts.mart_builds: the
+    landing load it reflects, upserted."""
+    with engine.begin() as conn:
+        for mart in marts:
+            conn.execute(delete(mart_builds).where(mart_builds.c.mart_name == mart))
+            conn.execute(
+                insert(mart_builds).values(
+                    mart_name=mart, source_load_id=run_id, built_at=datetime.now(UTC)
+                )
+            )
 
 
 def drop_marts(engine: Engine) -> None:
-    grocery_metadata.drop_all(engine, tables=list(MART_TABLES))
+    grocery_metadata.drop_all(engine, tables=[*MART_TABLES, mart_builds])

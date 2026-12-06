@@ -254,4 +254,16 @@ dim_store = Table(
 
 MART_TABLES = (dashboard_summary, store_summary, department_summary, exception_list, dim_store)
 
+# One row per serving mart, written by that mart's own build: the landing
+# load it reflects and when it was built. Not a dbt model (the warehouse
+# creates it), so it is not among the contract-pinned MART_TABLES.
+mart_builds = Table(
+    "mart_builds",
+    grocery_metadata,
+    Column("mart_name", Text, primary_key=True),
+    Column("source_load_id", BigInteger),
+    Column("built_at", DateTime(timezone=True), nullable=False),
+    schema="marts",
+)
+
 LANDING_TABLES = (store_daily_metrics, department_daily_metrics, anomaly_flags, dim_stores)

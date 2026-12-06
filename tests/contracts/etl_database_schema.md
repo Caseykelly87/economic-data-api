@@ -37,6 +37,14 @@ Semantics:
 - NaN in the parquet (`avg_basket_size` on a zero-transaction day, `labor_cost_pct` on a zero-sales day) is stored as NULL.
 
 
+Created by the warehouse build (`on-run-start`, `create table if not exists`), not by a migration, and written by every build of a serving mart (a dbt post-hook upsert). The read role is granted `select` on it by every build:
+
+| Table | Columns (in order) | Keys and indexes |
+|---|---|---|
+| `marts.mart_builds` | `mart_name text not null` (`dashboard_summary`, `store_summary`, `department_summary`, `exception_list`), `source_load_id bigint` (the landing load the mart reflects: `max(load_id)` of `grocery.store_daily_metrics` when its inputs were read, the lowest of its inputs' for a serving mart; null only when the landing tables were empty), `built_at timestamptz not null` | PK `mart_name` |
+
+A mart is current exactly when its row's `source_load_id` is not distinct from `max(load_id)` of `grocery.store_daily_metrics`; no row (never built by a release that writes it) is not current unless the landing tables are empty.
+
 ## 2. Marts this API reads (built by dbt in `warehouse/`, schema `marts`)
 
 dbt builds these after every load (`python run_dbt.py build`); each has an enforced contract, so the columns, their order and their types below are what the build creates. Each serving mart (`dashboard_summary`, `store_summary`, `department_summary`, `exception_list`) carries `source_load_id`, the landing load it reflects; it is current exactly when that equals `max(load_id)` of `grocery.store_daily_metrics`, and the API answers from it only then. Figures in the serving marts are final: money rounded to cents and ratios to 6 decimals, from exact decimals, half away from zero; department figures after dropping exact duplicate rows. The API maps columns to response fields and does no arithmetic on them. A mart may be missing (before the first build after a release adds it) or unreadable (no grant); the API then answers from the landing tables.
