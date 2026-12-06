@@ -1,5 +1,5 @@
 {
-  "description": "Values this API copies from economic-data-etl. Each entry names the ETL file and constant it was copied from. tests/test_etl_constants_contract.py checks the API against this file; scripts/check_etl_contract.py checks this file against an ETL checkout. Band thresholds are not copied: the API serves expected_low and expected_high from the flag rows.",
+  "description": "Values this API copies from economic-data-etl. Each entry names the ETL file and constant it was copied from. tests/test_etl_constants_contract.py checks the API against this file; scripts/check_etl_contract.py checks this file against an ETL checkout. Band thresholds are not copied: the API serves expected_low and expected_high from the flag rows. profiles pins the ETL's trade area profiles in display order, the order the dashboard lists trade areas in. fixtures names the chain the bundled files hold and the SHA-256 (of the LF text) of the ETL's detection rules their flags came from: a change there means the fixtures must be rebuilt.",
   "etl_commit": "2be61477fe468142d16f03d506875accd549c1da",
   "constants": {
     "RULE_IDS": {
@@ -101,6 +101,21 @@
           "margin_outlier"
         ]
       }
+    }
+  },
+  "profiles": {
+    "file": "config/profiles/trade_area_profiles.csv",
+    "value": [
+      "suburban-family",
+      "urban-dense",
+      "value-market"
+    ]
+  },
+  "fixtures": {
+    "chain_id": "knot-shore",
+    "detection_rules": {
+      "file": "config/chains/knot-shore/detection_rules.yaml",
+      "sha256": "ab44962c1201c90106ea1d9dab11e5c92e14195da144857ac83d651abe6d64a8"
     }
   }
 }

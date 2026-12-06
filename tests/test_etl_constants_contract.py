@@ -39,10 +39,10 @@ def _load_script(name: str):
 
 check_etl_contract = _load_script("check_etl_contract")
 CONTRACT_PATH = REPO_ROOT / "tests" / "contracts" / "etl_contract.json"
-CONTRACT = {
-    name: entry["value"]
-    for name, entry in json.loads(CONTRACT_PATH.read_text(encoding="utf-8"))["constants"].items()
-}
+CONTRACT_FILE = json.loads(CONTRACT_PATH.read_text(encoding="utf-8"))
+CONTRACT = {name: entry["value"] for name, entry in CONTRACT_FILE["constants"].items()}
+PROFILES = CONTRACT_FILE["profiles"]
+FIXTURES = CONTRACT_FILE["fixtures"]
 
 
 def test_rule_id_filter_accepts_exactly_the_etl_rule_ids():
@@ -94,6 +94,24 @@ def test_store_dimension_serves_every_etl_column_in_order_then_its_extras():
     assert fields == [*columns, *STORE_DIMENSION_EXTRAS]
 
 
+def test_trade_areas_are_ordered_as_the_etl_orders_its_profiles():
+    """The landing fallback orders trade areas as the dashboard mart does:
+    the ETL's profiles file's display order."""
+    from app.services.summaries import TRADE_AREA_ORDER
+
+    assert list(TRADE_AREA_ORDER) == PROFILES["value"]
+
+
+def test_the_bundled_files_are_the_chain_the_contract_names():
+    """The fixtures, the captured marts and the contract agree on the chain;
+    the contract also pins the detection rules the bundled flags came from."""
+    marts = json.loads(
+        (REPO_ROOT / "tests" / "fixtures" / "marts" / "manifest.json").read_text(encoding="utf-8")
+    )
+    assert marts["chain_id"] == FIXTURES["chain_id"] == "knot-shore"
+    assert FIXTURES["detection_rules"]["file"] == "config/chains/knot-shore/detection_rules.yaml"
+
+
 # --- scripts/check_etl_contract.py ------------------------------------------
 
 def _fake_etl(root: Path, contract: dict) -> Path:
@@ -114,7 +132,25 @@ def _fake_etl(root: Path, contract: dict) -> Path:
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text("".join(lines), encoding="utf-8")
     _fake_mart_contracts(root, PINNED_MARTS)
+    _fake_profiles(root, PROFILES["value"])
+    rules = root / FIXTURES["detection_rules"]["file"]
+    rules.parent.mkdir(parents=True, exist_ok=True)
+    rules.write_bytes(RULES_TEXT)
     return root
+
+
+# Stands in for the ETL's rules file; its SHA-256 replaces the pinned one
+# in the contract the fake tree is checked against.
+RULES_TEXT = b"rules: []\n"
+
+
+def _fake_profiles(root: Path, order: list[str]) -> None:
+    """The profiles file, rows out of display order on purpose."""
+    path = root / PROFILES["file"]
+    path.parent.mkdir(parents=True, exist_ok=True)
+    rows = [f"{name},{rank}\n" for rank, name in enumerate(order, start=1)]
+    path.write_text("trade_area_profile,display_order\n" + "".join(reversed(rows)),
+                    encoding="utf-8")
 
 
 PINNED_MARTS = check_etl_contract.pinned_marts(
@@ -136,9 +172,20 @@ def _fake_mart_contracts(root: Path, marts: dict) -> None:
     path.write_text("".join(lines), encoding="utf-8")
 
 
-def _run_check(etl_root: Path) -> subprocess.CompletedProcess:
+def _run_check(etl_root: Path, rules_sha256: str | None = None) -> subprocess.CompletedProcess:
+    """Run the script against ``etl_root`` with a copy of the contract whose
+    pinned rules hash is the fake tree's (or ``rules_sha256``)."""
+    import hashlib
+
+    contract = json.loads(CONTRACT_PATH.read_text(encoding="utf-8"))
+    contract["fixtures"]["detection_rules"]["sha256"] = (
+        rules_sha256 or hashlib.sha256(RULES_TEXT).hexdigest()
+    )
+    pinned = etl_root / "contract.json"
+    pinned.write_text(json.dumps(contract), encoding="utf-8")
     return subprocess.run(
-        [sys.executable, str(REPO_ROOT / "scripts" / "check_etl_contract.py"), str(etl_root)],
+        [sys.executable, str(REPO_ROOT / "scripts" / "check_etl_contract.py"), str(etl_root),
+         "--contract", str(pinned)],
         capture_output=True,
         text=True,
     )
@@ -183,3 +230,20 @@ def test_check_script_fails_when_a_mart_has_no_contract(tmp_path):
     result = _run_check(root)
     assert result.returncode == 1
     assert "DRIFT  marts.exception_list: no dbt contract" in result.stdout
+
+
+def test_check_script_fails_when_the_profile_order_changes(tmp_path):
+    root = _fake_etl(tmp_path, CONTRACT)
+    _fake_profiles(root, list(reversed(PROFILES["value"])))
+    result = _run_check(root)
+    assert result.returncode == 1
+    assert "DRIFT  profiles" in result.stdout
+
+
+def test_check_script_fails_when_the_fixture_chain_rules_change(tmp_path):
+    """The bundled flags came from these rules; a refit in the ETL means
+    the fixtures must be rebuilt."""
+    result = _run_check(_fake_etl(tmp_path, CONTRACT), rules_sha256="0" * 64)
+    assert result.returncode == 1
+    assert "DRIFT  fixtures" in result.stdout
+    assert FIXTURES["detection_rules"]["file"] in result.stdout
