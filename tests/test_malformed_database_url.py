@@ -55,7 +55,7 @@ def test_every_grocery_endpoint_and_health_keep_working(bad_url_client):
         macro = bad_url_client.get("/series")
     assert health.status_code == 200
     assert health.json()["grocery_pipeline"]["reason"] == "not_configured"
-    assert rows.status_code == 200 and rows.json()["total"] == 5848
+    assert rows.status_code == 200 and rows.json()["total"] == 16081
     assert summary.json()["freshness"]["source"] == "fixture"
     assert macro.status_code == 503
     assert any(e["event"] == "database_url_invalid" for e in logs)

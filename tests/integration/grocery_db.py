@@ -10,6 +10,7 @@ the database contract defines. dim_stores gets text zip and county_fips
 """
 from __future__ import annotations
 
+import json
 from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Any
@@ -31,6 +32,10 @@ from app.models.grocery import (
 
 FIXTURES = Path(__file__).resolve().parents[2] / "app" / "fixtures"
 MART_FIXTURES = Path(__file__).resolve().parents[1] / "fixtures" / "marts"
+# The chain the bundled files hold, as the ETL records it on the run.
+FIXTURE_CHAIN = json.loads((MART_FIXTURES / "manifest.json").read_text(encoding="utf-8"))[
+    "chain_id"
+]
 
 # The serving marts, each with a row in marts.mart_builds after its build.
 SERVING_MARTS = ("dashboard_summary", "store_summary", "department_summary", "exception_list")
@@ -121,6 +126,7 @@ def record_run(
     date_to: date | None = None,
     finished: bool = True,
     macro_status: str | None = "skipped",
+    chain_id: str | None = None,
 ) -> int:
     now = datetime.now(UTC)
     result = conn.execute(
@@ -132,6 +138,7 @@ def record_run(
             business_date_from=date_from,
             business_date_to=date_to,
             macro_status=macro_status,
+            chain_id=chain_id,
         )
         .returning(pipeline_runs.c.run_id)
     )
@@ -144,7 +151,9 @@ def load_canonical(engine: Engine, *, marts: bool = True) -> int:
     run id."""
     truncate(engine)
     with engine.begin() as conn:
-        run_id = record_run(conn, date_from=date(2024, 1, 1), date_to=date(2025, 12, 31))
+        run_id = record_run(
+            conn, date_from=date(2024, 1, 1), date_to=date(2025, 12, 31), chain_id=FIXTURE_CHAIN
+        )
         for name in DAILY_TABLES:
             df = pd.read_parquet(FIXTURES / f"{name}.parquet")
             insert_daily(conn, name, df, run_id)

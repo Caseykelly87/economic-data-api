@@ -14,6 +14,7 @@ from app.services import response_cache, summaries
 from app.services.grocery_source import DataState, RunInfo
 
 FIXTURES = "app/fixtures"
+LAST_DATE = date(2025, 12, 31)
 
 
 @pytest.fixture(scope="module")
@@ -23,6 +24,13 @@ def frames():
         for name in ("store_daily_metrics", "department_daily_metrics", "anomaly_flags",
                      "dim_stores")
     }
+
+
+@pytest.fixture(scope="module")
+def opened(frames):
+    """The stores open by the last date, by id: the ones the summaries list."""
+    dims = frames["dim_stores"]
+    return dims[dims["open_date"].map(str) <= LAST_DATE.isoformat()].sort_values("store_id")
 
 
 @pytest.fixture(autouse=True)
@@ -39,7 +47,8 @@ def test_dashboard_totals_cover_the_whole_window(client, frames):
     assert body["totals"]["total_sales"] == round(stores["total_sales"].sum(), 2)
     assert body["totals"]["total_transactions"] == int(stores["transaction_count"].sum())
     assert body["totals"]["avg_labor_cost_pct"] == round(stores["labor_cost_pct"].mean(), 6)
-    assert body["totals"]["exception_count"] == len(flags) == 476
+    assert body["totals"]["exception_count"] == len(flags)
+    assert body["totals"]["store_days"] == len(stores)
     assert body["severity_counts"] == flags["severity_level"].value_counts().to_dict()
     assert len(body["daily_trend"]) == 731
 
@@ -64,28 +73,32 @@ def test_top_stores_are_the_five_largest_by_sales_with_names(client, frames):
     assert top[0]["store_name"] == "Knot Shore - Chesterfield"
 
 
-def test_trade_areas_add_up_to_the_chain(client):
+def test_trade_areas_add_up_to_the_chain(client, frames, opened):
     body = client.get("/summary/dashboard").json()
     areas = body["trade_areas"]
     assert [a["trade_area_profile"] for a in areas] == [
         "suburban-family", "urban-dense", "value-market",
     ]
-    assert sum(a["store_count"] for a in areas) == 8
+    assert sum(a["store_count"] for a in areas) == len(opened)
     assert sum(a["total_sales"] for a in areas) == pytest.approx(
         body["totals"]["total_sales"], abs=0.05
     )
-    assert sum(a["exception_count"] for a in areas) == 476
+    assert sum(a["exception_count"] for a in areas) == len(frames["anomaly_flags"])
 
 
-def test_stores_index_lists_every_store_with_its_totals_and_flags(client, frames):
+def test_stores_index_lists_every_open_store_with_its_totals_and_flags(client, frames, opened):
     stores = client.get("/summary/stores").json()["stores"]
-    assert [s["store_id"] for s in stores] == list(range(1, 9))
-    flags = frames["anomaly_flags"]
+    assert [s["store_id"] for s in stores] == list(opened["store_id"])
+    flags, rows = frames["anomaly_flags"], frames["store_daily_metrics"]
     for s in stores:
         own = flags[flags["store_id"] == s["store_id"]]
         assert s["exception_count"] == len(own)
         assert sum(s["severity_counts"].values()) == len(own)
-    assert sum(s["total_sales"] for s in stores) == pytest.approx(456705957.38, abs=0.1)
+        sales = rows[rows["store_id"] == s["store_id"]]["total_sales"].sum()
+        assert s["total_sales"] == round(sales, 2)
+    assert sum(s["total_sales"] for s in stores) == pytest.approx(
+        rows["total_sales"].sum(), abs=0.1
+    )
 
 
 def test_store_detail_shows_the_latest_year_against_the_one_before(client, frames):
@@ -120,7 +133,8 @@ def test_store_department_mix_drops_exact_duplicates_and_shares_sum_to_one(clien
 def test_departments_index_weights_margin_by_sales_after_dropping_duplicates(client, frames):
     body = client.get("/summary/departments").json()
     unique = frames["department_daily_metrics"].drop_duplicates()
-    assert body["deduplication"]["exact_duplicate_rows_dropped"] == 29
+    dropped = len(frames["department_daily_metrics"]) - len(unique)
+    assert body["deduplication"]["exact_duplicate_rows_dropped"] == dropped > 0
     for entry in body["departments"]:
         rows = unique[unique["department_id"] == entry["department_id"]]
         weighted = (rows["net_sales"] * rows["gross_margin_pct"]).sum() / rows["net_sales"].sum()
@@ -147,7 +161,7 @@ def test_department_detail_totals_periods_and_stores(client, frames):
     assert body["totals"]["avg_daily_sales"] == round(
         own["net_sales"].sum() / own["date"].nunique(), 2
     )
-    assert body["totals"]["total_stores"] == 8
+    assert body["totals"]["total_stores"] == unique["store_id"].nunique()
     assert body["totals"]["revenue_share"] == round(
         own["net_sales"].sum() / unique["net_sales"].sum(), 6
     )
@@ -158,43 +172,51 @@ def test_department_detail_totals_periods_and_stores(client, frames):
     assert len(body["daily_trend"]) == own["date"].nunique()
 
 
-def test_exceptions_are_newest_first_with_store_names(client):
+def test_exceptions_are_newest_first_with_store_names(client, frames):
+    flags = frames["anomaly_flags"]
     body = client.get("/summary/exceptions").json()
-    assert body["total"] == body["returned"] == 476
-    assert body["truncated"] is False
+    assert len(flags) > summaries.EXCEPTIONS_ROW_CAP
+    assert (body["total"], body["returned"], body["truncated"]) == (
+        len(flags), summaries.EXCEPTIONS_ROW_CAP, True,
+    )
     dates = [i["date"] for i in body["items"]]
     assert dates == sorted(dates, reverse=True)
     assert all(i["store_name"].startswith("Knot Shore") for i in body["items"])
-    assert sum(body["severity_counts"].values()) == 476
-    assert body["store_ids"] == list(range(1, 9))
+    assert sum(body["severity_counts"].values()) == len(flags)
+    assert body["store_ids"] == sorted(int(s) for s in flags["store_id"].unique())
 
 
-def test_exceptions_over_the_limit_are_truncated_to_the_newest(client):
+def test_exceptions_over_the_limit_are_truncated_to_the_newest(client, frames):
     body = client.get("/summary/exceptions", params={"limit": 10}).json()
-    assert (body["total"], body["returned"], body["truncated"]) == (476, 10, True)
+    total = len(frames["anomaly_flags"])
+    assert (body["total"], body["returned"], body["truncated"]) == (total, 10, True)
     assert body["items"][0]["date"] == "2025-12-31"
-    assert sum(body["severity_counts"].values()) == 476
+    assert sum(body["severity_counts"].values()) == total
 
 
-def test_exception_pages_join_up_to_the_whole_set(client):
-    whole = client.get("/summary/exceptions").json()
+def test_exception_pages_join_up_to_the_whole_set(client, frames):
+    total = len(frames["anomaly_flags"])
+    first = client.get("/summary/exceptions").json()
     pages = [
         client.get("/summary/exceptions", params={"limit": 200, "offset": offset}).json()
-        for offset in (0, 200, 400)
+        for offset in range(0, total, 200)
     ]
-    assert [p["returned"] for p in pages] == [200, 200, 76]
-    assert [p["truncated"] for p in pages] == [True, True, False]
-    assert [item for p in pages for item in p["items"]] == whole["items"]
+    assert [p["returned"] for p in pages] == [200] * (len(pages) - 1) + [total % 200 or 200]
+    assert [p["truncated"] for p in pages] == [True] * (len(pages) - 1) + [False]
+    joined = [item for p in pages for item in p["items"]]
+    assert len(joined) == total
+    assert joined[: summaries.EXCEPTIONS_ROW_CAP] == first["items"]
     for page in pages:
         # Totals, counts and filter values describe every flag, not the page.
-        for key in ("window", "total", "severity_counts", "rule_ids", "store_ids"):
-            assert page[key] == whole[key]
+        for key in ("window", "total", "severity_counts", "rule_ids", "store_ids", "store_days"):
+            assert page[key] == first[key]
 
 
-def test_an_offset_past_the_end_returns_no_rows_and_is_not_truncated(client):
-    body = client.get("/summary/exceptions", params={"offset": 476}).json()
+def test_an_offset_past_the_end_returns_no_rows_and_is_not_truncated(client, frames):
+    total = len(frames["anomaly_flags"])
+    body = client.get("/summary/exceptions", params={"offset": total}).json()
     assert (body["total"], body["returned"], body["truncated"], body["items"]) == (
-        476, 0, False, []
+        total, 0, False, []
     )
 
 

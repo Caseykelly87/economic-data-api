@@ -24,9 +24,12 @@ from app.main import app
 from app.services import grocery_source, mart_summaries, response_cache, summaries
 from tests.integration import grocery_db
 
-STORE_IDS = sorted(
-    int(s) for s in pd.read_parquet(grocery_db.FIXTURES / "dim_stores.parquet")["store_id"]
-)
+_DIMS = pd.read_parquet(grocery_db.FIXTURES / "dim_stores.parquet")
+_LAST_DATE = max(pd.read_parquet(grocery_db.FIXTURES / "store_daily_metrics.parquet")["date"])
+_OPENED = _DIMS["open_date"].map(str) <= _LAST_DATE.isoformat()
+# The stores open by the last date have pages; the chain's later stores do not.
+STORE_IDS = sorted(int(s) for s in _DIMS.loc[_OPENED, "store_id"])
+NOT_YET_OPEN = sorted(int(s) for s in _DIMS.loc[~_OPENED, "store_id"])
 DEPARTMENT_IDS = sorted(
     int(d)
     for d in pd.read_parquet(grocery_db.FIXTURES / "department_daily_metrics.parquet")[
@@ -53,7 +56,8 @@ EXCEPTIONS_PARAMETERS = [
     "/summary/exceptions?start_date=2030-01-01",
 ]
 NOT_FOUND = [
-    f"/summary/stores/{max(STORE_IDS) + 1}",
+    f"/summary/stores/{max(_DIMS['store_id']) + 1}",
+    *[f"/summary/stores/{s}" for s in NOT_YET_OPEN],
     f"/summary/departments/{max(DEPARTMENT_IDS) + 1}",
 ]
 ENVELOPE = ("freshness", "served_from")

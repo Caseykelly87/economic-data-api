@@ -353,14 +353,15 @@ def test_health_names_the_chain_of_the_latest_successful_run_that_names_one(
     """The ETL's rule: the database holds the chain of its latest
     successful run that names one. A failed run, or a run without a chain
     (before the column), does not change it."""
-    assert client.get("/health").json()["grocery_pipeline"]["chain_id"] is None
-    _set_chain(use_database, "knot-shore")
-    _set_chain(use_database, "reference-8", status="failed")
+    chain = client.get("/health").json()["grocery_pipeline"]["chain_id"]
+    assert chain == grocery_db.FIXTURE_CHAIN == "knot-shore"
+    _set_chain(use_database, "reference-8")
+    _set_chain(use_database, "knot-shore", status="failed")
     _set_chain(use_database, None)
     grocery = client.get("/health").json()["grocery_pipeline"]
-    assert grocery["chain_id"] == "knot-shore"
+    assert grocery["chain_id"] == "reference-8"
     assert [r["chain_id"] for r in grocery["recent_runs"][:3]] == [
-        None, "reference-8", "knot-shore",
+        None, "knot-shore", "reference-8",
     ]
 
 

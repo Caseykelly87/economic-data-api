@@ -1,4 +1,5 @@
 {
+  "chain_id": "knot-shore",
   "data_window": [
     "2024-01-01",
     "2025-12-31"
@@ -7,24 +8,24 @@
   "etl_commit": "2be61477fe468142d16f03d506875accd549c1da",
   "files": {
     "dashboard_summary": {
-      "rows": 746,
-      "sha256": "9cc1f7bcd9fdc37706eacca0196681be1c13be4770684fe3a60e878ae23353d8"
+      "rows": 762,
+      "sha256": "850ec84ad01463f53ccd31e1ed6d75301cc5da951e3f087c821fe5ef2f383295"
     },
     "department_summary": {
-      "rows": 7430,
-      "sha256": "65e06b0e8a5cc66e3f9e3f35be160ddb1f5299b3c9b6585f36ba1dc1aa2b2a9d"
+      "rows": 7590,
+      "sha256": "e97f091d1d69fa52fb8df6038e20cb66a395ff32c5af64be882c02a6ce603073"
     },
     "dim_store": {
-      "rows": 8,
-      "sha256": "08892ba09200e42580a0b63b2d4529c56b57d25f3a6d2af6d29768cd29170a0e"
+      "rows": 34,
+      "sha256": "a72c12d256fafb2721bf5b511c4492ab0a7bf294b65c5a30315315a8046893dc"
     },
     "exception_list": {
-      "rows": 476,
-      "sha256": "ed8a539cdbc5599d76408bd20c7a7bf6991c086f3dcd8d395c1cfa39efefc34c"
+      "rows": 1289,
+      "sha256": "d105b0f2b9ce0f8afcbb71d430b8863cf79d89ae2626c0f4ddcc206f4910523c"
     },
     "store_summary": {
-      "rows": 3484,
-      "sha256": "bde519f1b62e2faba99536cfccd90af1a8c5d520db4891c80602db4150b69dc3"
+      "rows": 9974,
+      "sha256": "3bea17f5c0f7f9c52e55a0f10ef04b5f47d2d2fa300cd99a9aabd752325b1b25"
     }
   }
 }

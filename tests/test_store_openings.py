@@ -9,7 +9,8 @@ enter a figure. A store that has opened stays listed, with is_open
 saying whether it still trades on that date.
 
 These tests serve the bundled data with a store dimension that adds a
-store opening after the data ends and closes another on its last day.
+store opening after the data ends and closes another on its last day
+(the bundled chain also holds stores that open after the data ends).
 """
 import pandas as pd
 import pytest
@@ -42,8 +43,9 @@ def growing_chain(tmp_path, monkeypatch):
 
 def test_a_store_not_open_by_the_last_date_is_not_a_dimension_row(client, growing_chain):
     ids = [s["store_id"] for s in client.get("/dim-stores").json()]
+    opened = growing_chain["open_date"].map(str) <= CLOSES
     assert NOT_YET_OPEN not in ids
-    assert ids == sorted(int(i) for i in growing_chain["store_id"] if i != NOT_YET_OPEN)
+    assert ids == sorted(int(i) for i in growing_chain.loc[opened, "store_id"])
 
 
 def test_a_store_not_open_yet_is_not_listed_and_has_no_page(client, growing_chain):
