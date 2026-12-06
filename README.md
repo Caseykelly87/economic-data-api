@@ -43,7 +43,7 @@ The API runs on Google Cloud Run at https://economic-data-api-kuxs3i5udq-uc.a.ru
 ```bash
 python -m venv venv
 source venv/bin/activate          # Windows: venv\Scripts\activate
-pip install -r requirements.txt -r requirements-dev.txt
+pip install -r requirements-dev.txt
 uvicorn app.main:app --reload
 ```
 
