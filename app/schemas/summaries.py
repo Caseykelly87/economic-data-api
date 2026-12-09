@@ -105,10 +105,23 @@ class StorePeriodKpis(BaseModel):
     store_days: int = STORE_DAYS
 
 
+ALL_STORES = (
+    "Whole-chain figures over every store that traded in the period, including stores "
+    "that opened since the period compared with: a change between periods includes "
+    "openings, not only same-store growth."
+)
+
+
 class StorePeriods(BaseModel):
+    __doc__ = ALL_STORES + " store_days says how many store-days each period holds."
+
     recent: StorePeriodKpis
-    pop: StorePeriodKpis | None
-    yoy: StorePeriodKpis | None
+    pop: StorePeriodKpis | None = Field(
+        description="The three months before recent, all stores trading then. " + ALL_STORES
+    )
+    yoy: StorePeriodKpis | None = Field(
+        description="The same months a year earlier, all stores trading then. " + ALL_STORES
+    )
 
 
 class TradeAreaSummary(BaseModel):
@@ -244,9 +257,15 @@ class DepartmentPeriodKpis(BaseModel):
 
 
 class DepartmentPeriods(BaseModel):
+    __doc__ = "The department across the chain. " + ALL_STORES
+
     recent: DepartmentPeriodKpis
-    pop: DepartmentPeriodKpis | None
-    yoy: DepartmentPeriodKpis | None
+    pop: DepartmentPeriodKpis | None = Field(
+        description="The three months before recent, all stores trading then. " + ALL_STORES
+    )
+    yoy: DepartmentPeriodKpis | None = Field(
+        description="The same months a year earlier, all stores trading then. " + ALL_STORES
+    )
 
 
 class DepartmentStoreEntry(BaseModel):

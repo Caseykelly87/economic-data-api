@@ -57,6 +57,8 @@ All notable changes to this project are recorded here. The format follows
   pipeline run whose `macro_status` is set and not `skipped`, or `null`. It changes no status.
 
 ### Changed
+- The dashboard and department period comparisons (`pop`, `yoy`) are described in the OpenAPI
+  document as whole-chain figures that include stores opened between the periods.
 - Trade areas are ordered by the ETL's profiles data instead of a list in code: the landing
   fallback follows the dashboard mart's order, and file mode reads `trade_area_profiles.csv`
   (bundled with the fixtures). A new profile needs no code change.
