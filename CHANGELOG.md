@@ -57,6 +57,11 @@ All notable changes to this project are recorded here. The format follows
   pipeline run whose `macro_status` is set and not `skipped`, or `null`. It changes no status.
 
 ### Changed
+- The suite measures coverage with sys.monitoring (`.coveragerc`), loads its test data with
+  `COPY` and computes the snapshot tests' summaries once: 952 s to 159 s for the full run with
+  coverage on the same machine.
+- `docs/deploy.md` describes `DATABASE_URL_SECRET_VERSION`, the Secret Manager version of
+  `DATABASE_URL` each deploy pins (`latest` until it is set).
 - The dashboard and department period comparisons (`pop`, `yoy`) are described in the OpenAPI
   document as whole-chain figures that include stores opened between the periods.
 - Trade areas are ordered by the ETL's profiles data instead of a list in code: the landing
