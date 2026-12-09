@@ -10,13 +10,16 @@ the database contract defines. dim_stores gets text zip and county_fips
 """
 from __future__ import annotations
 
+import csv
+import io
 import json
+from collections.abc import Iterable, Sequence
 from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Any
 
 import pandas as pd
-from sqlalchemy import delete, insert, text
+from sqlalchemy import Table, delete, insert, text
 from sqlalchemy.engine import Connection, Engine
 
 from app.models.grocery import (
@@ -78,6 +81,39 @@ def with_line_numbers(df: pd.DataFrame, load_id: int) -> pd.DataFrame:
     return out
 
 
+def _csv_value(value: Any) -> Any:
+    """A value as COPY's CSV reads it back: NaN and None as NULL (empty),
+    numpy scalars as Python ones, floats in their shortest exact form."""
+    if value is None or (isinstance(value, float) and value != value):
+        return None
+    if hasattr(value, "item"):
+        return _csv_value(value.item())
+    return repr(value) if isinstance(value, float) else value
+
+
+def copy_rows(conn: Connection, table: Table, rows: Iterable[Sequence[Any]]) -> int:
+    """Write rows (values in the table's column order) with COPY, in the
+    connection's transaction. One round trip instead of one insert per
+    row, which made reloading the bundled data the slowest part of the
+    database tests."""
+    buffer = io.StringIO()
+    writer = csv.writer(buffer, lineterminator="\n")
+    count = 0
+    for row in rows:
+        writer.writerow([_csv_value(v) for v in row])
+        count += 1
+    buffer.seek(0)
+    columns = ", ".join(c.name for c in table.columns)
+    cursor = conn.connection.driver_connection.cursor()
+    try:
+        cursor.copy_expert(
+            f"COPY {table.schema}.{table.name} ({columns}) FROM STDIN WITH (FORMAT csv)", buffer
+        )
+    finally:
+        cursor.close()
+    return count
+
+
 def _rows(df: pd.DataFrame) -> list[dict[str, Any]]:
     records = df.to_dict(orient="records")
     return [{k: (v.item() if hasattr(v, "item") else v) for k, v in r.items()} for r in records]
@@ -91,9 +127,8 @@ def insert_daily(conn: Connection, name: str, df: pd.DataFrame, load_id: int) ->
         return 0
     dates = sorted(set(df["date"]))
     conn.execute(delete(table).where(table.c.date.in_(dates)))
-    rows = _rows(with_line_numbers(df, load_id))
-    conn.execute(insert(table), rows)
-    return len(rows)
+    rows = with_line_numbers(df, load_id).loc[:, [c.name for c in table.columns]]
+    return copy_rows(conn, table, rows.itertuples(index=False, name=None))
 
 
 def _present(value: Any) -> bool:
@@ -182,8 +217,7 @@ def load_marts(engine: Engine, run_id: int) -> None:
             for column in ("load_id", "source_load_id"):
                 if column in table.c:
                     rows = [{**r, column: run_id} for r in rows]
-            if rows:
-                conn.execute(insert(table), rows)
+            copy_rows(conn, table, ([r[c.name] for c in table.columns] for r in rows))
     grocery_metadata.create_all(engine, tables=[mart_builds])
     record_builds(engine, run_id, *SERVING_MARTS)
 
