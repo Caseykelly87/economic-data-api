@@ -20,14 +20,25 @@ snapshots = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(snapshots)
 
 
+# Every response the export requests, computed once for this module. The
+# tests here are about the export (which requests, what is written, the
+# manifest, --check), not about the summaries, which the summary and
+# parity tests cover; and the answers on the bundled files do not change
+# between calls (the command-line test below runs the script twice in
+# fresh processes and compares the bytes).
+_ANSWERS: dict[str, dict] = {}
+
+
 @pytest.fixture
 def fetch(client):
     response_cache.clear()
 
     def get(path):
-        resp = client.get(path)
-        assert resp.status_code == 200, resp.text
-        return resp.json()
+        if path not in _ANSWERS:
+            resp = client.get(path)
+            assert resp.status_code == 200, resp.text
+            _ANSWERS[path] = resp.json()
+        return _ANSWERS[path]
 
     return get
 
