@@ -114,6 +114,8 @@ Each `/summary/*` response says what answered it in `served_from`:
 2. **`landing`.** When the mart is missing (the API can deploy before the first build that creates it), cannot be read (no grant), has an older shape (a column the API reads is missing), or is behind the latest load (the daily job records its run before its dbt build), the same figures are computed with SQL over the landing tables and Python.
 3. **`fixture`.** In file mode the same code computes them from the bundled files.
 
+Trade areas are listed in the order of the ETL's profiles file (`config/profiles/trade_area_profiles.csv`: `display_order`, then unlisted profiles alphabetically), the dashboard mart's rule. The order is data: the landing fallback takes it from the dashboard mart's rows (current or not; the read role cannot read the file), and file mode reads `trade_area_profiles.csv` next to the store dimension it serves, else the copy bundled in `app/fixtures/`. A new profile, or a new first one, needs no code change.
+
 Stores count only while they trade, as the ETL's marts count them. The store dimension lists every store of the chain, including stores that open later; a store whose `open_date` is after the last date of the store data is left out of `/dim-stores`, `/summary/stores` and every figure, and its page is a 404 until the data reaches its opening day. A listed store carries `is_open`, false once its `close_date` has passed. A trade area's `store_count` is its stores open on the window's last day, its sales per store add up each day's sales over the stores that traded that day, a department's `total_stores` counts the stores that traded, and `store_days` (dashboard totals and periods, exceptions) counts store rows for a flag rate.
 
 All three give identical figures: sums are exact decimals, and money is rounded to 2 decimals and ratios to 6, half away from zero, once, on the final figure (`app/services/exact.py`). That is the marts' rule, so even an exact half cent, common in an average over two stores, rounds the same way on every path. The parity tests hold the three paths equal.
@@ -306,7 +308,7 @@ CI runs them against a `postgres:16` service container.
 python scripts/check_etl_contract.py ../economic-data-etl
 ```
 
-It prints one line per constant and per mart (compared with the dbt contracts in the ETL's `warehouse/models/marts/*.yml`), one for the trade area profiles' display order (the ETL's `config/profiles/trade_area_profiles.csv` against the order the dashboard lists trade areas in) and one for the bundled fixtures (the SHA-256 of the detection rules of the chain they hold, `config/chains/knot-shore/detection_rules.yaml`, as LF text: a refit there means the fixtures must be rebuilt), and exits 1 if any differ.
+It prints one line per constant and per mart (compared with the dbt contracts in the ETL's `warehouse/models/marts/*.yml`) and one for the bundled fixtures (the SHA-256 of the detection rules of the chain they hold, `config/chains/knot-shore/detection_rules.yaml`, as LF text: a refit there means the fixtures must be rebuilt), and exits 1 if any differ.
 
 ### Refreshing the captured marts
 

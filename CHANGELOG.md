@@ -16,8 +16,8 @@ All notable changes to this project are recorded here. The format follows
   and on `/summary/exceptions` (store rows from `window.start` to `window.end`).
 - `grocery_pipeline.chain_id` on `/health` (the chain of the latest successful run that names
   one) and `chain_id` on each recent run; `null` before the ETL's `chain_id` column exists.
-- `scripts/check_etl_contract.py` compares the trade area profile order with the ETL's
-  profiles file and the bundled fixtures' detection rules with the chain's rules file;
+- `scripts/check_etl_contract.py` compares the bundled fixtures' detection rules with the
+  chain's rules file;
   `--contract` checks another copy of the contract.
 - `tests/integration/test_earlier_schema.py`: the API against the schema it deploys onto
   (before the ETL's revision 0005 and its first build of `marts.mart_builds`).
@@ -57,6 +57,9 @@ All notable changes to this project are recorded here. The format follows
   pipeline run whose `macro_status` is set and not `skipped`, or `null`. It changes no status.
 
 ### Changed
+- Trade areas are ordered by the ETL's profiles data instead of a list in code: the landing
+  fallback follows the dashboard mart's order, and file mode reads `trade_area_profiles.csv`
+  (bundled with the fixtures). A new profile needs no code change.
 - The summaries judge each mart by its row in `marts.mart_builds`, in the same statement that
   reads the mart; a database without that table is judged by the per-row `source_load_id` of
   the earlier release.

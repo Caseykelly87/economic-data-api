@@ -3,7 +3,7 @@
 Usage: python scripts/check_etl_contract.py <path to economic-data-etl>
        [--contract <copy of tests/contracts/etl_contract.json>]
 
-Four checks, one line printed per item, exit 1 if anything differs or
+Three checks, one line printed per item, exit 1 if anything differs or
 cannot be found:
 
 - Constants: each constant in tests/contracts/etl_contract.json names
@@ -16,9 +16,6 @@ cannot be found:
   warehouse/models/marts/*.yml. The YAML is read line by line (dbt's
   layout: model ``- name`` at 2 spaces, column ``- name`` at 6,
   ``data_type`` at 8), so no YAML library is needed.
-- Profiles: the contract's ``profiles`` lists the ETL's trade area
-  profiles in display order (the dashboard's trade-area order); the
-  script reads the ETL's profiles CSV and compares.
 - Fixtures: the contract's ``fixtures`` names the chain the bundled
   files hold and the SHA-256 of the detection rules their flags came
   from, hashed with LF line endings so a Windows checkout gives the same
@@ -29,7 +26,6 @@ from __future__ import annotations
 
 import argparse
 import ast
-import csv
 import hashlib
 import json
 import re
@@ -147,22 +143,6 @@ def check_marts(etl_root: Path) -> int:
     return failures
 
 
-def check_profiles(etl_root: Path, contract: dict) -> int:
-    entry = contract["profiles"]
-    path = etl_root / entry["file"]
-    if not path.is_file():
-        print(f"DRIFT  profiles: {entry['file']} not found")
-        return 1
-    with path.open(encoding="utf-8", newline="") as handle:
-        rows = list(csv.DictReader(handle))
-    order = [r["trade_area_profile"] for r in sorted(rows, key=lambda r: int(r["display_order"]))]
-    if order == entry["value"]:
-        print(f"ok     profiles ({entry['file']})")
-        return 0
-    print(f"DRIFT  profiles ({entry['file']}): contract {entry['value']!r}, ETL {order!r}")
-    return 1
-
-
 def check_fixtures(etl_root: Path, contract: dict) -> int:
     entry = contract["fixtures"]
     rules = entry["detection_rules"]
@@ -189,7 +169,6 @@ def main(argv: list[str]) -> int:
     failures = (
         check_constants(args.etl_root, contract)
         + check_marts(args.etl_root)
-        + check_profiles(args.etl_root, contract)
         + check_fixtures(args.etl_root, contract)
     )
     return 1 if failures else 0

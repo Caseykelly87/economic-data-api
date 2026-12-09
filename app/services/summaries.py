@@ -85,7 +85,6 @@ LANDING_TTL_SECONDS = 60
 CHICAGO = ZoneInfo("America/Chicago")
 STALE_AFTER_DAYS = 2
 EXCEPTIONS_ROW_CAP = 1000
-TRADE_AREA_ORDER = ("suburban-family", "urban-dense", "value-market")
 # Internal read size for "all rows of one store"; far above any real count.
 ALL_ROWS = 1_000_000
 
@@ -226,6 +225,7 @@ def _trade_areas(
     store_days: pd.DataFrame,
     flags: list[dict[str, Any]],
     last: date,
+    profile_order: dict[str, int],
 ) -> list[TradeAreaSummary]:
     """One entry per profile with store data, as the dashboard mart
     builds it. ``store_days`` holds each store-day's sales; ``flags`` the
@@ -236,7 +236,11 @@ def _trade_areas(
     each day's sales among the profile's stores that traded that day, so
     a store that opened part-way through does not dilute the days before
     it. Stores missing from the dimension are left out, as the mart's
-    join leaves them out."""
+    join leaves them out.
+
+    Order: ``profile_order`` (display order by profile, from the ETL's
+    profiles file or the dashboard mart that follows it), then profiles
+    it does not list, alphabetically: the mart's rule."""
     profile_of = {d.store_id: d.trade_area_profile for d in dims}
     days: dict[tuple[str, date], list[Any]] = {}
     for row in _records(store_days):
@@ -259,8 +263,8 @@ def _trade_areas(
         profile = profile_of.get(int(flag["store_id"]))
         if profile is not None:
             exceptions[profile] = exceptions.get(profile, 0) + int(flag["n"])
-    order = [p for p in TRADE_AREA_ORDER if p in sales] + sorted(
-        p for p in sales if p not in TRADE_AREA_ORDER
+    order = sorted(
+        sales, key=lambda p: (p not in profile_order, profile_order.get(p, 0), p)
     )
     return [
         TradeAreaSummary(
@@ -316,7 +320,9 @@ def _build_dashboard(repo: GroceryRepository) -> dict[str, Any]:
             yoy=None if periods.yoy is None else _store_period(daily, labor, flags, periods.yoy),
         )
 
-    trade_areas = _trade_areas(dims, repo.store_day_sales(RowFilter()), flags, last)
+    trade_areas = _trade_areas(
+        dims, repo.store_day_sales(RowFilter()), flags, last, repo.profile_order()
+    )
     return {
         "window": DateWindow(start=first, end=last),
         "totals": DashboardTotals(

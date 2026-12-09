@@ -22,18 +22,23 @@ which is that same order.
 """
 from __future__ import annotations
 
+import csv
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import date
+from pathlib import Path
 from typing import Any, Protocol, cast
 
 import pandas as pd
+import structlog
 from sqlalchemy import Numeric, Table, func, select, text
 from sqlalchemy import cast as sql_cast
 from sqlalchemy.engine import Engine
+from sqlalchemy.exc import ProgrammingError
 from sqlalchemy.sql.elements import ColumnElement
 from sqlalchemy.sql.selectable import Subquery
 
+from app.core.config import settings
 from app.models.grocery import (
     anomaly_flags,
     department_daily_metrics,
@@ -59,6 +64,15 @@ FLAG_COLUMNS = (
     "distance_from_band", "severity_score", "severity_level",
 )
 
+# The ETL's profiles file: profile name and display_order.
+PROFILES_FILE = "trade_area_profiles.csv"
+_PROFILE_ORDER_SQL = """
+    SELECT trade_area_profile, min(sort_order)
+    FROM marts.dashboard_summary
+    WHERE section = 'trade_area' AND trade_area_profile IS NOT NULL
+    GROUP BY trade_area_profile
+"""
+
 STORE_ORDER = ("date", "store_id")
 DEPARTMENT_ORDER = ("date", "store_id", "department_id")
 FLAG_ORDER = ("date", "store_id", "rule_id")
@@ -76,6 +90,8 @@ DEPARTMENT_SUM_COLUMNS = ("net_sales", "transactions", "units_sold", "margin_wei
 OVERVIEW_COLUMNS = (
     "department_id", "net_sales", "transactions", "units_sold", "margin_weighted", "store_count",
 )
+
+logger = structlog.get_logger(__name__)
 
 Record = dict[str, Any]
 
@@ -107,6 +123,8 @@ class GroceryRepository(Protocol):
     ) -> tuple[int, list[Record]]: ...
 
     def dim_store_rows(self) -> list[Record]: ...
+
+    def profile_order(self) -> dict[str, int]: ...
 
     def store_daily(self, f: RowFilter) -> pd.DataFrame: ...
 
@@ -209,6 +227,21 @@ class FileRepository:
     def dim_store_rows(self) -> list[Record]:
         df = load_dim_stores_df().sort_values("store_id", kind="stable")
         return _records(df, list(df.columns))
+
+    def profile_order(self) -> dict[str, int]:
+        """display_order by profile from the ETL's profiles file: the one
+        next to the store dimension being served, else the copy bundled
+        with the fixtures; empty when neither exists."""
+        dims = Path(settings.grocery_file("dim_stores")[0]).parent
+        for folder in (dims, Path(settings.GROCERY_FIXTURES_DIR)):
+            path = folder / PROFILES_FILE
+            if path.is_file():
+                with path.open(encoding="utf-8", newline="") as handle:
+                    return {
+                        row["trade_area_profile"]: int(row["display_order"])
+                        for row in csv.DictReader(handle)
+                    }
+        return {}
 
     def store_daily(self, f: RowFilter) -> pd.DataFrame:
         df = _frame_filter(load_store_metrics_df(), f)
@@ -422,6 +455,19 @@ class DatabaseRepository:
         with self.engine.connect() as conn:
             rows = conn.execute(text("SELECT * FROM grocery.dim_stores ORDER BY store_id"))
             return [dict(row) for row in rows.mappings()]
+
+    def profile_order(self) -> dict[str, int]:
+        """The trade-area order the ETL's dashboard mart wrote (its
+        sort_order, which follows the profiles file), whether the mart is
+        current or not: the read role can read the marts and not the
+        file. Empty when the mart cannot be read (missing, no grant)."""
+        try:
+            with self.engine.connect() as conn:
+                rows = conn.execute(text(_PROFILE_ORDER_SQL)).all()
+        except ProgrammingError as exc:
+            logger.info("profile_order_unknown", pgcode=getattr(exc.orig, "pgcode", None))
+            return {}
+        return {str(name): int(order) for name, order in rows}
 
     def _store_sums(self, key: str, f: RowFilter, columns: Sequence[str]) -> pd.DataFrame:
         t = store_daily_metrics
