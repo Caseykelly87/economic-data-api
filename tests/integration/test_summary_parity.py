@@ -519,3 +519,36 @@ def test_marts_without_a_grant_are_answered_from_the_landing_tables(
     for path, body in bodies.items():
         assert (body["served_from"], body["freshness"]["source"]) == ("landing", "database")
         assert _figures(body) == _figures(_from_files(client, monkeypatch, path))
+
+
+def test_landing_lists_trade_areas_in_the_marts_profile_order(
+    client, use_database, restore_canonical
+):
+    """The mart orders trade areas by the ETL's profiles file. The landing
+    fallback takes that order from the dashboard mart's rows (current or
+    not), so a fourth profile ordered first in the file comes first from
+    both, with no code change."""
+    new = "rural-town"
+    with use_database.begin() as conn:
+        conn.execute(
+            text("UPDATE grocery.dim_stores SET trade_area_profile = :p "
+                 "WHERE store_id BETWEEN 21 AND 24"),
+            {"p": new},
+        )
+        # What the next build writes: the new profile first in display order.
+        conn.execute(text("UPDATE marts.dashboard_summary SET sort_order = sort_order + 1 "
+                          "WHERE section = 'trade_area'"))
+        conn.execute(text(
+            "INSERT INTO marts.dashboard_summary (section, trade_area_profile, sort_order) "
+            "VALUES ('trade_area', :p, 1)"
+        ), {"p": new})
+        mart_order = conn.execute(text(
+            "SELECT trade_area_profile FROM marts.dashboard_summary "
+            "WHERE section = 'trade_area' ORDER BY sort_order"
+        )).scalars().all()
+    _reload_with_store_raised(use_database, date(2025, 6, 15), STORE_IDS[0], 0)
+    response_cache.clear()
+    body = _get(client, "/summary/dashboard")
+    assert body["served_from"] == "landing"
+    assert [a["trade_area_profile"] for a in body["trade_areas"]] == mart_order
+    assert mart_order[0] == new
