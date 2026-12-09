@@ -374,7 +374,7 @@ docker run -p 8000:8000 -e DATABASE_URL='postgresql://<user>:<password>@<host>/<
 
 `PORT` and `WORKERS` set the uvicorn port and worker count inside the container. File mode with live paths still works: mount a directory of the ETL's files and set the `*_PATH` variables.
 
-The repository deploys to Cloud Run (min 0, max 1 instances, concurrency 8) from GitHub Actions with workload identity federation, reading `DATABASE_URL` from Secret Manager. Only pushes to this repository's `main` deploy. The workflow does nothing until its repository variables are set; [docs/deploy.md](docs/deploy.md) lists them, the roles each account needs, the one-time setup and the database role (grants, default privileges, `statement_timeout`).
+The repository deploys to Cloud Run (min 0, max 1 instances, concurrency 8) from GitHub Actions with workload identity federation, reading `DATABASE_URL` from Secret Manager at the version the repository variable `DATABASE_URL_SECRET_VERSION` names (`latest` until it is set). Only pushes to this repository's `main` deploy. The workflow does nothing until its repository variables are set; [docs/deploy.md](docs/deploy.md) lists them, the roles each account needs, the one-time setup and the database role (grants, default privileges, `statement_timeout`).
 
 ### Smoke test
 
