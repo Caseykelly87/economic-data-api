@@ -264,6 +264,106 @@ def test_exceptions_filter_by_date_and_reject_an_inverted_range(client):
     assert resp.status_code == 400
 
 
+def _exceptions(client, **params):
+    resp = client.get("/summary/exceptions", params=params)
+    assert resp.status_code == 200, resp.text
+    return resp.json()
+
+
+def test_exceptions_filter_by_severity_rule_and_store_together(client, frames):
+    flags = frames["anomaly_flags"]
+    rule = flags["rule_id"].value_counts().index[0]
+    store = int(flags.loc[flags["rule_id"] == rule, "store_id"].value_counts().index[0])
+    expected = flags[
+        (flags["severity_level"] == "warning")
+        & (flags["rule_id"] == rule)
+        & (flags["store_id"] == store)
+    ]
+    assert 0 < len(expected) < len(flags)
+    body = _exceptions(client, severity="warning", rule_id=rule, store_id=store)
+    assert (body["total"], body["returned"], body["truncated"]) == (
+        len(expected), len(expected), False,
+    )
+    assert {(i["severity_level"], i["rule_id"], i["store_id"]) for i in body["items"]} == {
+        ("warning", rule, store)
+    }
+    assert [i["date"] for i in body["items"]] == sorted(expected["date"].map(str), reverse=True)
+
+
+def test_each_exceptions_filter_alone_narrows_the_total(client, frames):
+    flags = frames["anomaly_flags"]
+    for column, param, value in (
+        ("severity_level", "severity", "critical"),
+        ("rule_id", "rule_id", flags["rule_id"].iloc[0]),
+        ("store_id", "store_id", int(flags["store_id"].iloc[0])),
+    ):
+        body = _exceptions(client, **{param: value})
+        assert body["total"] == int((flags[column] == value).sum()) < len(flags)
+
+
+def test_filter_options_describe_the_whole_date_window_not_the_filtered_page(client, frames):
+    flags = frames["anomaly_flags"]
+    whole = _exceptions(client, limit=1)
+    store = int(flags["store_id"].iloc[0])
+    filtered = _exceptions(client, severity="critical", store_id=store, limit=1)
+    assert filtered["total"] < whole["total"]
+    for key in ("window", "severity_counts", "rule_ids", "store_ids", "store_days"):
+        assert filtered[key] == whole[key]
+    assert sum(filtered["severity_counts"].values()) == whole["total"]
+
+
+def test_filtered_exceptions_page_and_report_truncation_after_the_filter(client, frames):
+    flags = frames["anomaly_flags"]
+    store = int(flags["store_id"].value_counts().index[0])
+    total = int((flags["store_id"] == store).sum())
+    assert total > 12
+    everything = _exceptions(client, store_id=store)["items"]
+    page = _exceptions(client, store_id=store, limit=5, offset=5)
+    assert page["items"] == everything[5:10]
+    assert (page["total"], page["returned"], page["truncated"]) == (total, 5, True)
+    last = _exceptions(client, store_id=store, limit=5, offset=total - 2)
+    assert (last["returned"], last["truncated"]) == (2, False)
+
+
+def test_filters_combine_with_the_date_range(client, frames):
+    flags = frames["anomaly_flags"]
+    dates = flags["date"].map(str)
+    expected = flags[(dates >= "2025-12-01") & (flags["severity_level"] == "critical")]
+    body = _exceptions(client, severity="critical", start_date="2025-12-01")
+    assert body["total"] == len(expected)
+    assert body["window"]["start"] >= "2025-12-01"
+
+
+@pytest.mark.parametrize(
+    "params",
+    [{"rule_id": "no_such_rule"}, {"store_id": 999}, {"store_id": 0}, {"store_id": -3},
+     {"store_id": 10**30}],
+)
+def test_an_unknown_rule_or_store_gives_an_empty_page_not_an_error(client, params):
+    whole = _exceptions(client, limit=1)
+    body = _exceptions(client, **params)
+    assert (body["total"], body["returned"], body["truncated"], body["items"]) == (0, 0, False, [])
+    # The controls still list every option.
+    assert body["rule_ids"] == whole["rule_ids"]
+    assert body["store_ids"] == whole["store_ids"]
+
+
+@pytest.mark.parametrize(
+    "params",
+    [{"severity": "fatal"}, {"severity": "WARNING"}, {"severity": ""}, {"store_id": "one"}],
+)
+def test_an_unknown_severity_or_a_non_integer_store_is_422(client, params):
+    assert client.get("/summary/exceptions", params=params).status_code == 422
+
+
+def test_a_filtered_exceptions_request_never_reuses_the_cached_whole_set(client):
+    whole = _exceptions(client)
+    assert response_cache.stats()["entries"] == 1
+    critical = _exceptions(client, severity="critical")
+    assert critical["total"] < whole["total"]
+    assert response_cache.stats()["entries"] == 1
+
+
 @pytest.mark.parametrize("path", ["/summary/stores/99", "/summary/departments/99"])
 def test_unknown_drilldown_is_404(client, path):
     assert client.get(path).status_code == 404

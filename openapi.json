@@ -4360,7 +4360,7 @@
     },
     "/summary/exceptions": {
       "get": {
-        "description": "Flags in the range, newest first, with store names, counts by\nseverity and the rule and store values for filter controls. Returns\n``limit`` flags (default and maximum 1000) after skipping ``offset``.\n``total`` and the counts cover every flag in the range; ``truncated``\nis true when flags remain after this page.",
+        "description": "Flags in the range, newest first, with store names, counts by\nseverity and the rule and store values for filter controls. Returns\n``limit`` flags (default and maximum 1000) after skipping ``offset``,\nnarrowed by ``severity``, ``rule_id`` and ``store_id`` when given.\n``items``, ``total``, ``returned`` and ``truncated`` follow those\nfilters; ``severity_counts``, ``rule_ids``, ``store_ids`` and\n``store_days`` describe every flag in the date range, so filter\ncontrols keep all their options.",
         "operationId": "get_exceptions_summary_exceptions_get",
         "parameters": [
           {
@@ -4399,6 +4399,65 @@
               ],
               "description": "Flags on or before this date (YYYY-MM-DD)",
               "title": "End Date"
+            }
+          },
+          {
+            "description": "Only flags of this severity: info, warning or critical",
+            "in": "query",
+            "name": "severity",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "info",
+                    "warning",
+                    "critical"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only flags of this severity: info, warning or critical",
+              "title": "Severity"
+            }
+          },
+          {
+            "description": "Only flags of this rule (a value from rule_ids); an unknown rule returns an empty page",
+            "in": "query",
+            "name": "rule_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only flags of this rule (a value from rule_ids); an unknown rule returns an empty page",
+              "title": "Rule Id"
+            }
+          },
+          {
+            "description": "Only flags of this store; an unknown store returns an empty page",
+            "in": "query",
+            "name": "store_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only flags of this store; an unknown store returns an empty page",
+              "title": "Store Id"
             }
           },
           {

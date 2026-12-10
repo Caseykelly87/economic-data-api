@@ -3,6 +3,7 @@ from datetime import date
 from fastapi import APIRouter, HTTPException, Path, Query
 
 from app.api.dates import check_date_range
+from app.api.routes.anomalies import SeverityLiteral
 from app.schemas.summaries import (
     DashboardOut,
     DepartmentDetailOut,
@@ -76,6 +77,19 @@ def get_exceptions(
     end_date: date | None = Query(
         default=None, description="Flags on or before this date (YYYY-MM-DD)"
     ),
+    severity: SeverityLiteral | None = Query(
+        default=None,
+        description="Only flags of this severity: info, warning or critical",
+    ),
+    rule_id: str | None = Query(
+        default=None,
+        description="Only flags of this rule (a value from rule_ids); an unknown "
+        "rule returns an empty page",
+    ),
+    store_id: int | None = Query(
+        default=None,
+        description="Only flags of this store; an unknown store returns an empty page",
+    ),
     limit: int = Query(
         default=svc.EXCEPTIONS_ROW_CAP,
         ge=1,
@@ -88,8 +102,13 @@ def get_exceptions(
 ):
     """Flags in the range, newest first, with store names, counts by
     severity and the rule and store values for filter controls. Returns
-    ``limit`` flags (default and maximum 1000) after skipping ``offset``.
-    ``total`` and the counts cover every flag in the range; ``truncated``
-    is true when flags remain after this page."""
+    ``limit`` flags (default and maximum 1000) after skipping ``offset``,
+    narrowed by ``severity``, ``rule_id`` and ``store_id`` when given.
+    ``items``, ``total``, ``returned`` and ``truncated`` follow those
+    filters; ``severity_counts``, ``rule_ids``, ``store_ids`` and
+    ``store_days`` describe every flag in the date range, so filter
+    controls keep all their options."""
     check_date_range(start_date, end_date)
-    return svc.get_exceptions(start_date, end_date, limit, offset)
+    return svc.get_exceptions(
+        start_date, end_date, limit, offset, severity=severity, rule_id=rule_id, store_id=store_id
+    )

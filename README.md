@@ -120,7 +120,7 @@ Stores count only while they trade, as the ETL's marts count them. The store dim
 
 All three give identical figures: sums are exact decimals, and money is rounded to 2 decimals and ratios to 6, half away from zero, once, on the final figure (`app/services/exact.py`). That is the marts' rule, so even an exact half cent, common in an average over two stores, rounds the same way on every path. The parity tests hold the three paths equal.
 
-Mart and file answers are cached in memory per process, keyed on the latest `ops.pipeline_runs` row (id, status, finish time) in database mode and on the files' identity in file mode. A new or finished run is visible on the next request. Landing answers are cached for 60 seconds (`LANDING_TTL_SECONDS`): a newer load changes the key and is seen at once, a mart whose build has finished is served at most a minute later, and a fallback that lasts (before the first build, a missing grant, a failing build) costs one landing computation per summary per minute instead of one per request. The cache holds at most 32 entries; row endpoints and `/summary/exceptions` requests with any parameter are not cached.
+Mart and file answers are cached in memory per process, keyed on the latest `ops.pipeline_runs` row (id, status, finish time) in database mode and on the files' identity in file mode. A new or finished run is visible on the next request. Landing answers are cached for 60 seconds (`LANDING_TTL_SECONDS`): a newer load changes the key and is seen at once, a mart whose build has finished is served at most a minute later, and a fallback that lasts (before the first build, a missing grant, a failing build) costs one landing computation per summary per minute instead of one per request. The cache holds at most 32 entries; row endpoints and `/summary/exceptions` requests with any parameter (a date, a filter or a page) are not cached.
 
 ---
 
@@ -137,7 +137,7 @@ All endpoints are `GET`. Paginated endpoints take `limit` (1 to 200, default 50)
 | `/summary/stores/{store_id}` | `marts.store_summary` (fallback: same + department metrics) | none | Latest calendar year against the year before, department mix, every flag for the store; 404 if unknown or not open yet |
 | `/summary/departments` | `marts.department_summary` (fallback: department metrics) | none | One entry per department: sales, units, transactions, stores, weighted margin, share |
 | `/summary/departments/{department_id}` | `marts.department_summary` (fallback: department metrics + stores) | none | Totals, period KPIs, sales by store, daily trend; 404 if the department has no rows |
-| `/summary/exceptions` | `marts.exception_list` + `marts.dim_store` (fallback: flags + stores) | `start_date`, `end_date`, `limit` (1 to 1000, default 1000), `offset` (0 to 100000, default 0) | Newest first with store names, counts and filter values over the whole range; one page of flags, `truncated` when more remain after it |
+| `/summary/exceptions` | `marts.exception_list` + `marts.dim_store` (fallback: flags + stores) | `start_date`, `end_date`, `severity` (`info`, `warning`, `critical`), `rule_id`, `store_id`, `limit` (1 to 1000, default 1000), `offset` (0 to 100000, default 0) | Newest first with store names; one page of the flags that match, `truncated` when more remain after it. Counts and filter values cover the whole date range, so a filter control keeps every option |
 | `/store-metrics` | `store_daily_metrics` | `start_date`, `end_date`, `store_id` | Paginated, sorted by `date`, `store_id` |
 | `/department-metrics` | `department_daily_metrics` | `start_date`, `end_date`, `store_id`, `department_id` | Paginated, sorted by `date`, `store_id`, `department_id` |
 | `/anomalies` | `anomaly_flags` | `start_date`, `end_date`, `store_id`, `severity_level`, `rule_id` | Paginated, sorted by `date`, `store_id`, `rule_id` |
@@ -286,7 +286,6 @@ These are the checks CI runs (`.github/workflows/test.yml`, Python 3.12), follow
 - `tests/test_openapi.py` fails when the committed `openapi.json` differs from the app.
 - `tests/test_summary_snapshots.py` covers the snapshot export (see [Summary snapshots](#summary-snapshots)).
 - `tests/integration/` runs against a real PostgreSQL database: the macro service and routes, and the grocery side with the bundled files loaded into the landing tables and the ETL's marts for the same window loaded from `tests/fixtures/marts/`. The grocery tests assert that every row endpoint returns the same payload from the database as from the files, and that every summary request the portal makes returns the same figures from the mart, the landing tables and the files. They also cover a missing, unreadable, older-shaped or stale mart, an empty or missing database, data after 2025 and cache invalidation by a new run. These tests are skipped unless `TEST_DATABASE_URL` is set.
-- `tests/integration/test_mart_parity_live.py` compares mart and landing answers on a database the ETL really built, for windows past the frozen one. It only reads, and runs only when `ETL_MARTS_DATABASE_URL` is set.
 
 ### Running the PostgreSQL tests
 
@@ -317,14 +316,6 @@ It prints one line per constant and per mart (compared with the dbt contracts in
 ```bash
 DATABASE_URL=<that database> python scripts/capture_mart_fixtures.py --etl-commit <ETL commit>
 ```
-
-### Checking against a database the ETL built
-
-```bash
-ETL_MARTS_DATABASE_URL=<database the ETL loaded and built> python -m pytest -q tests/integration/test_mart_parity_live.py
-```
-
-It reads every summary the portal requests from the marts and from the landing tables and fails on any difference; on the frozen window it compares the files as well, the bundled ones by default. For a database of another chain, point `ETL_FILES_DIR` at that chain's files: for the reference chain, the ETL's `data/processed/canonical` (a database built with `load-canonical`).
 
 ### OpenAPI document
 

@@ -626,9 +626,19 @@ def _build_exceptions(
     end_date: date | None,
     limit: int,
     offset: int,
+    severity: str | None,
+    rule_id: str | None,
+    store_id: int | None,
 ) -> dict[str, Any]:
     f = RowFilter(start_date=start_date, end_date=end_date)
-    total, rows = repo.flag_rows(f, limit, offset, newest_first=True)
+    narrowed = RowFilter(
+        start_date=start_date,
+        end_date=end_date,
+        store_id=store_id,
+        severity_level=severity,
+        rule_id=rule_id,
+    )
+    total, rows = repo.flag_rows(narrowed, limit, offset, newest_first=True)
     counts = _records(repo.flag_counts(f))
     names = _store_names([store_dimension(r, None) for r in repo.dim_store_rows()])
     dates = [r["date"] for r in counts]
@@ -656,19 +666,37 @@ def get_exceptions(
     end_date: date | None = None,
     limit: int = EXCEPTIONS_ROW_CAP,
     offset: int = 0,
+    *,
+    severity: str | None = None,
+    rule_id: str | None = None,
+    store_id: int | None = None,
 ) -> ExceptionsOut:
-    """One page of flags, newest first. ``total``, the severity counts and
-    the rule and store values always describe every flag in the range.
+    """One page of flags, newest first, narrowed by severity, rule and
+    store. ``items``, ``total``, ``returned`` and ``truncated`` follow
+    the filters. The severity counts, ``rule_ids``, ``store_ids`` and
+    ``store_days`` describe every flag in the date range, so the filter
+    controls keep all their options. A rule or store with no flags gives
+    an empty page.
 
-    Only the default request (no dates, the first 1000 rows) is cached.
-    Any other request is computed each time: every distinct range or
-    page would otherwise be a cache entry of up to 1000 rows, and anyone
-    can send many of them."""
+    Only the default request (no dates, no filters, the first 1000 rows)
+    is stored. The key carries every argument, so a filtered request can
+    never be answered from another request's entry, but any other
+    request is computed each time: every distinct range, filter or page
+    would otherwise be a cache entry of up to 1000 rows, and anyone can
+    send many of them."""
+    if store_id is not None and not -(2**63) <= store_id < 2**63:
+        store_id = -1  # no store has this id; keeps the value inside the database's integer range
+    key = (start_date, end_date, severity, rule_id, store_id, limit, offset)
     body, fresh = _serve(
         "summary_exceptions",
-        (start_date, end_date, limit, offset),
-        lambda engine: mart_summaries.exceptions(engine, start_date, end_date, limit, offset),
-        lambda repo: _build_exceptions(repo, start_date, end_date, limit, offset),
-        cache=(start_date, end_date, limit, offset) == (None, None, EXCEPTIONS_ROW_CAP, 0),
+        key,
+        lambda engine: mart_summaries.exceptions(
+            engine, start_date, end_date, limit, offset,
+            severity=severity, rule_id=rule_id, store_id=store_id,
+        ),
+        lambda repo: _build_exceptions(
+            repo, start_date, end_date, limit, offset, severity, rule_id, store_id
+        ),
+        cache=key == (None, None, None, None, None, EXCEPTIONS_ROW_CAP, 0),
     )
     return ExceptionsOut(**body, freshness=fresh)
