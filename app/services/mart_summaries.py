@@ -544,8 +544,17 @@ with matching as (
     where (cast(:start_date as date) is null or e.date >= :start_date)
       and (cast(:end_date as date) is null or e.date <= :end_date)
 ),
+narrowed as (
+    select * from matching
+    where (cast(:severity as text) is null or severity_level = :severity)
+      and (cast(:rule_id as text) is null or rule_id = :rule_id)
+      and (cast(:store_id as bigint) is null or store_id = :store_id)
+),
+shown as (
+    select count(*) as total from narrowed
+),
 facets as (
-    select count(*) as total, min(date) as window_start, max(date) as window_end,
+    select min(date) as window_start, max(date) as window_end,
            count(*) filter (where severity_level = 'info') as info_count,
            count(*) filter (where severity_level = 'warning') as warning_count,
            count(*) filter (where severity_level = 'critical') as critical_count,
@@ -556,18 +565,19 @@ facets as (
 currency as (
     {currency}
 )
-select {currency_columns}, facets.*, traded.store_days, page.date, page.store_id,
-       page.rule_id, page.actual_value, page.expected_low, page.expected_high,
+select {currency_columns}, facets.*, shown.total, traded.store_days, page.date,
+       page.store_id, page.rule_id, page.actual_value, page.expected_low, page.expected_high,
        page.distance_from_band, page.severity_score, page.severity_level, page.store_name
 from currency
 cross join facets
+cross join shown
 cross join lateral (
     select count(*) as store_days
     from grocery.store_daily_metrics as s
     where s.date between facets.window_start and facets.window_end
 ) as traded
 left join lateral (
-    select * from matching order by date desc, store_id, rule_id
+    select * from narrowed order by date desc, store_id, rule_id
     limit :limit offset :offset
 ) as page on true
 order by page.date desc nulls last, page.store_id, page.rule_id
@@ -590,11 +600,23 @@ def exceptions(
     end_date: date | None,
     limit: int,
     offset: int,
+    *,
+    severity: str | None = None,
+    rule_id: str | None = None,
+    store_id: int | None = None,
 ) -> dict[str, Any]:
     rows = _read(
         engine,
         _EXCEPTIONS_SQL,
-        {"start_date": start_date, "end_date": end_date, "limit": limit, "offset": offset},
+        {
+            "start_date": start_date,
+            "end_date": end_date,
+            "severity": severity,
+            "rule_id": rule_id,
+            "store_id": store_id,
+            "limit": limit,
+            "offset": offset,
+        },
     )
     first = rows[0]
     items = [

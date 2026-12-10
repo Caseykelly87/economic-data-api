@@ -54,6 +54,17 @@ EXCEPTIONS_PARAMETERS = [
     "/summary/exceptions?start_date=2025-01-01&end_date=2025-06-30&limit=10&offset=5",
     "/summary/exceptions?offset=1000",
     "/summary/exceptions?start_date=2030-01-01",
+    "/summary/exceptions?severity=critical",
+    "/summary/exceptions?severity=warning&limit=10&offset=5",
+    "/summary/exceptions?rule_id=revenue_band",
+    "/summary/exceptions?store_id=3",
+    "/summary/exceptions?store_id=3&severity=info&rule_id=labor_pct_band",
+    "/summary/exceptions?severity=critical&start_date=2025-06-01&end_date=2025-09-30&limit=4",
+    "/summary/exceptions?store_id=3&limit=5&offset=1000",
+    "/summary/exceptions?rule_id=no_such_rule",
+    "/summary/exceptions?store_id=999",
+    "/summary/exceptions?store_id=-1",
+    "/summary/exceptions?store_id=99999999999999999999999",
 ]
 NOT_FOUND = [
     f"/summary/stores/{max(_DIMS['store_id']) + 1}",
@@ -113,6 +124,20 @@ def test_mart_landing_and_files_give_the_same_figures(client, use_database, monk
     assert files["freshness"]["source"] == "fixture"
     assert _figures(mart) == _figures(landing)
     assert _figures(mart) == _figures(files)
+
+
+def test_the_mart_filters_the_page_and_keeps_every_filter_option(client, use_database):
+    whole = _get(client, "/summary/exceptions?limit=1")
+    body = _get(client, "/summary/exceptions?store_id=3&severity=info&limit=2")
+    assert body["served_from"] == "mart"
+    assert 2 < body["total"] < whole["total"]
+    assert (body["returned"], body["truncated"]) == (2, True)
+    assert {(i["store_id"], i["severity_level"]) for i in body["items"]} == {(3, "info")}
+    for key in ("window", "severity_counts", "rule_ids", "store_ids", "store_days"):
+        assert body[key] == whole[key]
+    empty = _get(client, "/summary/exceptions?rule_id=no_such_rule")
+    assert (empty["served_from"], empty["total"], empty["items"]) == ("mart", 0, [])
+    assert empty["store_ids"] == whole["store_ids"]
 
 
 @pytest.mark.parametrize("path", NOT_FOUND)
