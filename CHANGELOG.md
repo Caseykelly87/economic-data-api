@@ -21,8 +21,6 @@ All notable changes to this project are recorded here. The format follows
   `--contract` checks another copy of the contract.
 - `tests/integration/test_earlier_schema.py`: the API against the schema it deploys onto
   (before the ETL's revision 0005 and its first build of `marts.mart_builds`).
-- `ETL_FILES_DIR` for the opt-in live parity test, to compare a database of another chain with
-  that chain's files.
 - `grocery_pipeline.recent_runs` on `/health`: the last 7 rows of `ops.pipeline_runs`, newest
   first (run id, status, macro status, trigger, start and finish times, duration, row counts),
   read in one statement. `trigger` is `null` for runs started without one and while the ETL's
@@ -45,8 +43,7 @@ All notable changes to this project are recorded here. The format follows
   and `served_from`, in deterministic files with a SHA-256 manifest; `--check` and `--base-url`.
 - `scripts/capture_mart_fixtures.py` and `tests/fixtures/marts/`: the ETL's marts for the frozen
   window, loaded by the PostgreSQL tests, which compare mart, landing and file answers for every
-  summary request the portal makes. An opt-in test (`ETL_MARTS_DATABASE_URL`) does the same on a
-  database the ETL built.
+  summary request the portal makes.
 - `scripts/check_etl_contract.py` also compares the pinned mart columns with the ETL's dbt
   contracts.
 - `limit` (1 to 1000, default 1000) and `offset` (0 to 100000, default 0) on

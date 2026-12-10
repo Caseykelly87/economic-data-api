@@ -286,7 +286,6 @@ These are the checks CI runs (`.github/workflows/test.yml`, Python 3.12), follow
 - `tests/test_openapi.py` fails when the committed `openapi.json` differs from the app.
 - `tests/test_summary_snapshots.py` covers the snapshot export (see [Summary snapshots](#summary-snapshots)).
 - `tests/integration/` runs against a real PostgreSQL database: the macro service and routes, and the grocery side with the bundled files loaded into the landing tables and the ETL's marts for the same window loaded from `tests/fixtures/marts/`. The grocery tests assert that every row endpoint returns the same payload from the database as from the files, and that every summary request the portal makes returns the same figures from the mart, the landing tables and the files. They also cover a missing, unreadable, older-shaped or stale mart, an empty or missing database, data after 2025 and cache invalidation by a new run. These tests are skipped unless `TEST_DATABASE_URL` is set.
-- `tests/integration/test_mart_parity_live.py` compares mart and landing answers on a database the ETL really built, for windows past the frozen one. It only reads, and runs only when `ETL_MARTS_DATABASE_URL` is set.
 
 ### Running the PostgreSQL tests
 
@@ -317,14 +316,6 @@ It prints one line per constant and per mart (compared with the dbt contracts in
 ```bash
 DATABASE_URL=<that database> python scripts/capture_mart_fixtures.py --etl-commit <ETL commit>
 ```
-
-### Checking against a database the ETL built
-
-```bash
-ETL_MARTS_DATABASE_URL=<database the ETL loaded and built> python -m pytest -q tests/integration/test_mart_parity_live.py
-```
-
-It reads every summary the portal requests from the marts and from the landing tables and fails on any difference; on the frozen window it compares the files as well, the bundled ones by default. For a database of another chain, point `ETL_FILES_DIR` at that chain's files: for the reference chain, the ETL's `data/processed/canonical` (a database built with `load-canonical`).
 
 ### OpenAPI document
 
