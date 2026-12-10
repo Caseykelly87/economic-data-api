@@ -76,7 +76,7 @@ def test_retry_happens_once_the_wait_is_over(unreachable, monkeypatch):
 def test_rows_are_served_from_fixtures_while_the_database_is_down(unreachable, bare_client):
     resp = bare_client.get("/store-metrics", params={"limit": 1})
     assert resp.status_code == 200
-    assert resp.json()["total"] == 5848
+    assert resp.json()["total"] == 16081
 
 
 def test_the_failure_log_names_neither_host_nor_password(unreachable):

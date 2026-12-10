@@ -139,32 +139,74 @@ def get_department_metrics(
     return total, items
 
 
-def store_dimension(row: Record) -> StoreDimensionOut:
+def store_dimension(row: Record, as_of: date | None) -> StoreDimensionOut:
     """One dim_stores row as served. The files hold zip and county_fips
-    as integers and open_date as text; the database holds text and a
-    date. Both become 5-character zero-padded strings and a date."""
+    as integers and the dates as text; the database holds text and dates.
+    Both become 5-character zero-padded strings and dates; a missing
+    value (a chain without places, a store that has not closed) is null.
+
+    A database the ETL has not migrated to revision 0005 still has
+    ``address`` (a street with a house number) and none of street,
+    subdivision, close_date and region: address is served as it is and
+    the new fields are null. Otherwise address is the street.
+
+    ``as_of`` is the last date of the store data: is_open says whether
+    the store still trades on it."""
+    street = _text(row.get("street"))
+    close_date = None if _missing(row.get("close_date")) else _date(row["close_date"])
     return StoreDimensionOut(
         store_id=int(row["store_id"]),
         store_name=str(row["store_name"]),
-        address=str(row["address"]),
-        city=str(row["city"]),
-        zip=_padded(row["zip"]),
-        county_fips=_padded(row["county_fips"]),
+        street=street,
+        subdivision=_text(row.get("subdivision")),
+        city=_text(row.get("city")),
+        zip=_padded(row.get("zip")),
+        county_fips=_padded(row.get("county_fips")),
         trade_area_profile=str(row["trade_area_profile"]),
         sqft=int(row["sqft"]),
-        open_date=date.fromisoformat(str(row["open_date"])),
+        open_date=_date(row["open_date"]),
         base_daily_revenue=float(row["base_daily_revenue"]),
+        close_date=close_date,
+        region=_text(row.get("region")),
+        address=_text(row["address"]) if "address" in row else street,
+        is_open=close_date is None or as_of is None or close_date > as_of,
     )
 
 
-def _padded(value: Any) -> str:
+def opened_stores(rows: list[Record], last: date | None) -> list[StoreDimensionOut]:
+    """The stores that have opened by ``last``, the last date of the store
+    data, in store_id order. A store that opens later has no data and is
+    left out everywhere, as the ETL's marts leave it out; with no store
+    data there are none."""
+    if last is None:
+        return []
+    stores = [store_dimension(r, last) for r in rows]
+    return [s for s in stores if s.open_date <= last]
+
+
+def _missing(value: Any) -> bool:
+    return value is None or value != value  # NaN from a parquet column with gaps
+
+
+def _text(value: Any) -> str | None:
+    return None if _missing(value) else str(value)
+
+
+def _date(value: Any) -> date:
+    return value if isinstance(value, date) else date.fromisoformat(str(value))
+
+
+def _padded(value: Any) -> str | None:
+    if _missing(value):
+        return None
     return str(value).strip().zfill(5) if isinstance(value, str) else f"{int(value):05d}"
 
 
 def get_dim_stores() -> list[StoreDimensionOut]:
-    """Return every store dimension row, by store_id."""
+    """Return the store dimension rows of the stores open by the last date
+    of the store data, by store_id."""
     rows, state = read("get_dim_stores", lambda repo, _s: repo.dim_store_rows())
-    items = [store_dimension(r) for r in rows]
+    items = opened_stores(rows, state.data_through)
     _log_page("get_dim_stores", state, len(items), len(items))
     return items
 

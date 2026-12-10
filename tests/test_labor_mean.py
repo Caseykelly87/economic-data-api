@@ -2,7 +2,7 @@
 computed exactly as the API on main computes it: the pandas mean of the
 column in (date, store_id) order, rounded to 6 decimals.
 
-Labor values have 4 decimals and a range often has 8 of them, so the
+Labor values have 4 decimals and a range has one per store-day, so the
 mean regularly ends in a 5 at the 7th decimal. Which way that rounds is
 decided by the last bit of the float sum, so the sum must be taken over
 the same values in the same order every time, whatever the source.
@@ -47,8 +47,9 @@ def test_every_day_month_and_the_window_match_the_reference():
     assert wrong == []
 
 
-@pytest.mark.parametrize("start", [date(2025, 6, 15)])
+@pytest.mark.parametrize("start", [date(2025, 9, 16)])
 def test_a_known_tie(start):
-    """2025-06-15: the exact mean is 0.11991250; the reference gives 0.119913."""
+    """2025-09-16 (24 stores): the exact mean is 0.1192125; the reference
+    gives 0.119212."""
     summary = svc.get_dashboard_summary(start_date=start, end_date=start)
-    assert summary.average_labor_cost_pct == reference(start, start) == 0.119913
+    assert summary.average_labor_cost_pct == reference(start, start) == 0.119212

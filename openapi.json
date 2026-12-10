@@ -338,6 +338,11 @@
             "title": "Exception Count",
             "type": "integer"
           },
+          "store_days": {
+            "description": "Store-days traded (store rows) in the window or period: the denominator of a flag rate when stores open and close.",
+            "title": "Store Days",
+            "type": "integer"
+          },
           "total_sales": {
             "title": "Total Sales",
             "type": "number"
@@ -351,7 +356,8 @@
           "total_sales",
           "total_transactions",
           "avg_labor_cost_pct",
-          "exception_count"
+          "exception_count",
+          "store_days"
         ],
         "title": "DashboardTotals",
         "type": "object"
@@ -653,6 +659,7 @@
         "type": "object"
       },
       "DepartmentPeriods": {
+        "description": "The department across the chain. Whole-chain figures over every store that traded in the period, including stores that opened since the period compared with: a change between periods includes openings, not only same-store growth.",
         "properties": {
           "pop": {
             "anyOf": [
@@ -662,7 +669,8 @@
               {
                 "type": "null"
               }
-            ]
+            ],
+            "description": "The three months before recent, all stores trading then. Whole-chain figures over every store that traded in the period, including stores that opened since the period compared with: a change between periods includes openings, not only same-store growth."
           },
           "recent": {
             "$ref": "#/components/schemas/DepartmentPeriodKpis"
@@ -675,7 +683,8 @@
               {
                 "type": "null"
               }
-            ]
+            ],
+            "description": "The same months a year earlier, all stores trading then. Whole-chain figures over every store that traded in the period, including stores that opened since the period compared with: a change between periods includes openings, not only same-store growth."
           }
         },
         "required": [
@@ -749,6 +758,7 @@
             "type": "integer"
           },
           "total_stores": {
+            "description": "Stores with department rows in the data window: the stores that traded.",
             "title": "Total Stores",
             "type": "integer"
           },
@@ -1017,6 +1027,18 @@
           "severity_counts": {
             "$ref": "#/components/schemas/SeverityCounts"
           },
+          "store_days": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Store-days traded (store rows, every store) from window.start to window.end: the denominator of a flag rate. Null when there is no window.",
+            "title": "Store Days"
+          },
           "store_ids": {
             "items": {
               "type": "integer"
@@ -1051,6 +1073,7 @@
           "severity_counts",
           "rule_ids",
           "store_ids",
+          "store_days",
           "items",
           "served_from",
           "freshness"
@@ -1223,6 +1246,18 @@
       "GroceryHealth": {
         "additionalProperties": false,
         "properties": {
+          "chain_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The chain the database holds: the chain of its latest successful run that names one. Null when the files are served, and before any run names a chain.",
+            "title": "Chain Id"
+          },
           "data_through": {
             "anyOf": [
               {
@@ -1351,6 +1386,7 @@
           "last_run",
           "stale",
           "datasets",
+          "chain_id",
           "served_from",
           "marts",
           "recent_runs",
@@ -1916,6 +1952,18 @@
       "RecentRun": {
         "additionalProperties": false,
         "properties": {
+          "chain_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The chain the run loaded (reference-8, knot-shore, ...). Null for runs without one and while the ETL's database lacks the column.",
+            "title": "Chain Id"
+          },
           "duration_seconds": {
             "anyOf": [
               {
@@ -2006,7 +2054,7 @@
                 "type": "null"
               }
             ],
-            "description": "What started the run (for example schedule or cloud-scheduler). Null for runs started without one and while the ETL's database lacks the column.",
+            "description": "What started the run, as the platform records it: cloud-scheduler, github-schedule, manual or compose-rehearsal. Null for runs started without one and while the ETL's database lacks the column.",
             "title": "Trigger"
           }
         },
@@ -2015,6 +2063,7 @@
           "status",
           "macro_status",
           "trigger",
+          "chain_id",
           "started_at",
           "finished_at",
           "duration_seconds",
@@ -2394,27 +2443,82 @@
         "type": "object"
       },
       "StoreDimensionOut": {
+        "description": "One store of the chain. The fields up to region are the ETL's\nstore dimension columns, in its order; address is kept for clients\nwritten before street existed. Location fields are null for a chain\nwithout places.",
         "properties": {
           "address": {
-            "title": "Address",
-            "type": "string"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The street, as street gives it. Kept for clients written before street existed; a database the ETL has not migrated to street yet serves its earlier address here and null in street.",
+            "title": "Address"
           },
           "base_daily_revenue": {
             "title": "Base Daily Revenue",
             "type": "number"
           },
           "city": {
-            "title": "City",
-            "type": "string"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "City"
+          },
+          "close_date": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "First day the store no longer trades; null while it trades.",
+            "title": "Close Date"
           },
           "county_fips": {
-            "title": "County Fips",
-            "type": "string"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "5-character zero-padded string.",
+            "title": "County Fips"
+          },
+          "is_open": {
+            "description": "The store trades on the last date of the store data: it has no close_date or closes after that date. A store that opens after that date is not served at all.",
+            "title": "Is Open",
+            "type": "boolean"
           },
           "open_date": {
+            "description": "First day the store trades.",
             "format": "date",
             "title": "Open Date",
             "type": "string"
+          },
+          "region": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The chain's region for the store.",
+            "title": "Region"
           },
           "sqft": {
             "title": "Sqft",
@@ -2428,35 +2532,119 @@
             "title": "Store Name",
             "type": "string"
           },
+          "street": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Street name, without a house number.",
+            "title": "Street"
+          },
+          "subdivision": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Subdivision or neighbourhood.",
+            "title": "Subdivision"
+          },
           "trade_area_profile": {
             "title": "Trade Area Profile",
             "type": "string"
           },
           "zip": {
-            "title": "Zip",
-            "type": "string"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "5-character zero-padded string.",
+            "title": "Zip"
           }
         },
         "required": [
           "store_id",
           "store_name",
-          "address",
+          "street",
+          "subdivision",
           "city",
           "zip",
           "county_fips",
           "trade_area_profile",
           "sqft",
           "open_date",
-          "base_daily_revenue"
+          "base_daily_revenue",
+          "close_date",
+          "region",
+          "address",
+          "is_open"
         ],
         "title": "StoreDimensionOut",
         "type": "object"
       },
       "StoreIndexEntry": {
         "properties": {
+          "city": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "City"
+          },
+          "close_date": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "First day the store no longer trades; null while it trades.",
+            "title": "Close Date"
+          },
           "exception_count": {
             "title": "Exception Count",
             "type": "integer"
+          },
+          "is_open": {
+            "description": "The store trades on the window's last date. Stores that open after it are not listed.",
+            "title": "Is Open",
+            "type": "boolean"
+          },
+          "open_date": {
+            "description": "First day the store trades.",
+            "format": "date",
+            "title": "Open Date",
+            "type": "string"
+          },
+          "region": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The chain's region for the store.",
+            "title": "Region"
           },
           "severity_counts": {
             "$ref": "#/components/schemas/SeverityCounts"
@@ -2469,6 +2657,30 @@
             "title": "Store Name",
             "type": "string"
           },
+          "street": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Street name, without a house number.",
+            "title": "Street"
+          },
+          "subdivision": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Subdivision or neighbourhood.",
+            "title": "Subdivision"
+          },
           "total_sales": {
             "title": "Total Sales",
             "type": "number"
@@ -2480,6 +2692,18 @@
           "trade_area_profile": {
             "title": "Trade Area Profile",
             "type": "string"
+          },
+          "zip": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "5-character zero-padded string.",
+            "title": "Zip"
           }
         },
         "required": [
@@ -2489,7 +2713,15 @@
           "total_sales",
           "total_transactions",
           "exception_count",
-          "severity_counts"
+          "severity_counts",
+          "street",
+          "subdivision",
+          "city",
+          "zip",
+          "region",
+          "open_date",
+          "close_date",
+          "is_open"
         ],
         "title": "StoreIndexEntry",
         "type": "object"
@@ -2574,6 +2806,11 @@
             "title": "Start",
             "type": "string"
           },
+          "store_days": {
+            "description": "Store-days traded (store rows) in the window or period: the denominator of a flag rate when stores open and close.",
+            "title": "Store Days",
+            "type": "integer"
+          },
           "total_sales": {
             "title": "Total Sales",
             "type": "number"
@@ -2589,12 +2826,14 @@
           "total_sales",
           "total_transactions",
           "avg_labor_cost_pct",
-          "exception_count"
+          "exception_count",
+          "store_days"
         ],
         "title": "StorePeriodKpis",
         "type": "object"
       },
       "StorePeriods": {
+        "description": "Whole-chain figures over every store that traded in the period, including stores that opened since the period compared with: a change between periods includes openings, not only same-store growth. store_days says how many store-days each period holds.",
         "properties": {
           "pop": {
             "anyOf": [
@@ -2604,7 +2843,8 @@
               {
                 "type": "null"
               }
-            ]
+            ],
+            "description": "The three months before recent, all stores trading then. Whole-chain figures over every store that traded in the period, including stores that opened since the period compared with: a change between periods includes openings, not only same-store growth."
           },
           "recent": {
             "$ref": "#/components/schemas/StorePeriodKpis"
@@ -2617,7 +2857,8 @@
               {
                 "type": "null"
               }
-            ]
+            ],
+            "description": "The same months a year earlier, all stores trading then. Whole-chain figures over every store that traded in the period, including stores that opened since the period compared with: a change between periods includes openings, not only same-store growth."
           }
         },
         "required": [
@@ -2758,8 +2999,10 @@
         "type": "object"
       },
       "TradeAreaSummary": {
+        "description": "One profile with store data in the window.",
         "properties": {
           "avg_sales_per_store": {
+            "description": "Each day's sales divided by the profile's stores that traded that day, summed over the window: sales per store when stores open part-way through.",
             "title": "Avg Sales Per Store",
             "type": "number"
           },
@@ -2768,6 +3011,7 @@
             "type": "integer"
           },
           "store_count": {
+            "description": "The profile's stores open on the window's last day.",
             "title": "Store Count",
             "type": "integer"
           },
@@ -3344,7 +3588,7 @@
     },
     "/dim-stores": {
       "get": {
-        "description": "Return all store dimension rows.\n\nReference data for the stores in the grocery dataset. The full\npayload is returned as a flat array (no pagination, the dataset\nis tiny). Sorted by ``store_id``.\n\nFields:\n- ``store_id``: integer store id\n- ``store_name``: display name\n- ``address``, ``city``: location details\n- ``zip``, ``county_fips``: 5-character zero-padded identifier strings\n- ``trade_area_profile``: one of ``suburban-family``, ``urban-dense``,\n  ``value-market``\n- ``sqft``: store square footage\n- ``open_date``: ISO date\n- ``base_daily_revenue``: simulation engine baseline parameter",
+        "description": "Return the store dimension rows.\n\nReference data for the stores in the grocery dataset. The full\npayload is returned as a flat array (no pagination). Sorted by\n``store_id``.\n\nFields:\n- ``store_id``: integer store id\n- ``store_name``: display name\n- ``street`` (street name, no house number), ``subdivision``,\n  ``city``, ``region``: location details; null for a chain without\n  places\n- ``zip``, ``county_fips``: 5-character zero-padded identifier\n  strings, or null\n- ``trade_area_profile``: the store's profile, for example\n  ``suburban-family``, ``urban-dense`` or ``value-market``\n- ``sqft``: store square footage\n- ``open_date``: first day the store trades; ``close_date``: first\n  day it no longer trades, null while it trades\n- ``base_daily_revenue``: simulation engine baseline parameter\n- ``address``: the street, kept for clients written before\n  ``street`` existed",
         "operationId": "list_dim_stores_dim_stores_get",
         "responses": {
           "200": {
@@ -3392,7 +3636,7 @@
     },
     "/health": {
       "get": {
-        "description": "Component-level health check.\n\ngrocery_pipeline: the source being served (mode \"database\", or\n\"live\", \"fixture\" or \"mixed\" for the files), why the files are served\nwhen a database is configured (reason), the latest date covered, the\nlatest pipeline run, whether the data is stale, and for each data set\nits source, whether it can be read and the latest date it covers. If\na data set cannot be read, the grocery status is \"unavailable\" and the\nresponse is 503. In database mode, marts lists each dbt mart the\nsummaries read (readable, current: it covers the latest load, and its\nlast date) and served_from says what the summaries come from: \"mart\"\nwhen every mart is current, \"landing\" when at least one summary falls\nback to the landing tables, \"fixture\" for the files (marts is then\nnull). A mart that cannot be read does not change any status.\n\nrecent_runs lists the last seven ops.pipeline_runs rows, newest\nfirst (run_id, status, macro_status, trigger, started_at,\nfinished_at, duration_seconds, rows_store, rows_department,\nrows_flags; times in UTC). trigger is null for a run started\nwithout one and while the database lacks the column; the list is\nempty for the files or when the run log cannot be read.\ntarget_data_through is the date the data should reach now:\nyesterday in America/Chicago once 09:00 there has passed, the day\nbefore yesterday until then. on_target says whether data_through\nhas reached it (null for the files). Neither changes any status.\n\nmacro_pipeline: \"healthy\", \"unavailable\" (database configured but not\nanswering; overall status \"degraded\", still 200) or \"not_configured\"\n(no database settings; overall status unaffected). last_refresh is\nthe latest ops.pipeline_runs row that tried to refresh the macro\ntables (status, run_id, finished_at in UTC), or null when there is\nnone, no database answers, or the run log cannot be read. A failed\nrefresh does not change any status.\n\nThe payload never contains filesystem paths, hosts or credentials.",
+        "description": "Component-level health check.\n\ngrocery_pipeline: the source being served (mode \"database\", or\n\"live\", \"fixture\" or \"mixed\" for the files), why the files are served\nwhen a database is configured (reason), the latest date covered, the\nlatest pipeline run, whether the data is stale, and for each data set\nits source, whether it can be read and the latest date it covers. If\na data set cannot be read, the grocery status is \"unavailable\" and the\nresponse is 503. In database mode, marts lists each dbt mart the\nsummaries read (readable, current: it covers the latest load, and its\nlast date) and served_from says what the summaries come from: \"mart\"\nwhen every mart is current, \"landing\" when at least one summary falls\nback to the landing tables, \"fixture\" for the files (marts is then\nnull). A mart that cannot be read does not change any status.\n\nchain_id is the chain the database holds (the chain of its latest\nsuccessful run that names one; null for the files). recent_runs\nlists the last seven ops.pipeline_runs rows, newest first (run_id,\nstatus, macro_status, trigger, chain_id, started_at, finished_at,\nduration_seconds, rows_store, rows_department, rows_flags; times in\nUTC). trigger is what started the run, as the\nplatform records it (cloud-scheduler, github-schedule, manual or\ncompose-rehearsal); it is null for a run started without one and\nwhile the database lacks the column; the list is\nempty for the files or when the run log cannot be read.\ntarget_data_through is the date the data should reach now:\nyesterday in America/Chicago once 09:00 there has passed, the day\nbefore yesterday until then. on_target says whether data_through\nhas reached it (null for the files). Neither changes any status.\n\nmacro_pipeline: \"healthy\", \"unavailable\" (database configured but not\nanswering; overall status \"degraded\", still 200) or \"not_configured\"\n(no database settings; overall status unaffected). last_refresh is\nthe latest ops.pipeline_runs row that tried to refresh the macro\ntables (status, run_id, finished_at in UTC), or null when there is\nnone, no database answers, or the run log cannot be read. A failed\nrefresh does not change any status.\n\nIn database mode a call costs three statements: the data state, one\nfor the grocery half and one for the macro half (more only on a\ndatabase the ETL has not yet migrated or built for this release).\n\nThe payload never contains filesystem paths, hosts or credentials.",
         "operationId": "health_check_health_get",
         "responses": {
           "200": {

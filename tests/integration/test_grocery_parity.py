@@ -95,12 +95,12 @@ def test_every_store_metrics_page_is_identical(client, use_database, monkeypatch
         offset += 200
         if offset >= from_db["total"]:
             break
-    assert from_db["total"] == 5848
+    assert from_db["total"] == 16081
 
 
 @pytest.mark.parametrize(
     ("method", "total"),
-    [("store_rows", 5848), ("department_rows", 58421), ("flag_rows", 476)],
+    [("store_rows", 16081), ("department_rows", 160665), ("flag_rows", 1289)],
 )
 def test_whole_tables_come_back_in_the_same_order(use_database, method, total):
     """Every row of every landing table, compared with the file in one
@@ -115,8 +115,10 @@ def test_whole_tables_come_back_in_the_same_order(use_database, method, total):
 
 def test_duplicate_department_rows_are_served_from_the_database(use_database):
     repo = DatabaseRepository(use_database)
-    assert repo.department_duplicate_rows(RowFilter()) == 29
-    assert FileRepository().department_duplicate_rows(RowFilter()) == 29
+    # The simulator injects exact duplicate department rows on purpose: 90
+    # in the bundled window.
+    assert repo.department_duplicate_rows(RowFilter()) == 90
+    assert FileRepository().department_duplicate_rows(RowFilter()) == 90
 
 
 def _plain(value):

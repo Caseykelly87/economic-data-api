@@ -26,7 +26,7 @@ Use Python 3.12.
 ```bash
 python -m venv venv
 source venv/bin/activate          # Windows: venv\Scripts\activate
-pip install -r requirements.txt -r requirements-dev.txt
+pip install -r requirements-dev.txt
 
 ruff check app scripts tests
 mypy

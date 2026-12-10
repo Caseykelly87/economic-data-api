@@ -48,9 +48,10 @@ def test_load_store_metrics_df_returns_dataframe():
     df = svc.load_store_metrics_df()
     assert isinstance(df, pd.DataFrame)
     assert set(df.columns) == METRICS_COLS
-    # The bundled fixture is the ETL canonical store_daily_metrics parquet:
-    # 8 stores across 2024-01-01..2025-12-31 (731 days) = 5848 store-days.
-    assert len(df) == 5848
+    # The bundled fixture is the knot-shore chain's store_daily_metrics over
+    # 2024-01-01..2025-12-31: 20 stores every day, and stores 21 to 24 from
+    # their opening dates, 7,660 store-days in 2024 and 8,421 in 2025.
+    assert len(df) == 16081
     # The read pipeline must preserve the canonical date dtype, rows carry
     # datetime.date objects, not strings, so date-range filters compare
     # correctly against the typed query parameters.
@@ -65,8 +66,8 @@ def test_load_anomaly_flags_df_returns_dataframe():
     df = svc.load_anomaly_flags_df()
     assert isinstance(df, pd.DataFrame)
     assert set(df.columns) == FLAG_COLS
-    # The bundled fixture is the ETL canonical anomaly_flags parquet.
-    assert len(df) == 476
+    # The bundled fixture is the knot-shore chain's anomaly_flags parquet.
+    assert len(df) == 1289
     assert isinstance(df["date"].iloc[0], date)
     # A known flag read off the canonical parquet: store 1's
     # gross_margin_band exception on 2024-02-29, a department margin of
@@ -107,8 +108,8 @@ def test_load_anomaly_flags_raises_when_path_missing(monkeypatch):
 def test_get_store_metrics_returns_total_and_items():
     total, items = svc.get_store_metrics(limit=10, offset=0)
     assert isinstance(total, int)
-    # total is the full canonical row count, independent of the page size.
-    assert total == 5848
+    # total is the full row count, independent of the page size.
+    assert total == 16081
     assert all(isinstance(item, StoreMetricOut) for item in items)
     assert len(items) == 10
     # The service sorts by (date, store_id), so the first page opens with
@@ -124,19 +125,18 @@ def test_get_store_metrics_pagination_honored():
     total_full, _ = svc.get_store_metrics(limit=1, offset=0)
     _, page_a = svc.get_store_metrics(limit=5, offset=0)
     _, page_b = svc.get_store_metrics(limit=5, offset=5)
-    assert total_full == 5848
+    assert total_full == 16081
     assert len(page_a) == 5
     assert len(page_b) == 5
     # Rows sort by (date, store_id). The first page is store-days 1-5 of the
-    # opening canonical date; the second picks up at store 6 and rolls into
-    # the next date once the eight stores are exhausted.
+    # opening date; the second picks up at store 6.
     assert [(r.date, r.store_id) for r in page_a] == [
         (date(2024, 1, 1), 1), (date(2024, 1, 1), 2), (date(2024, 1, 1), 3),
         (date(2024, 1, 1), 4), (date(2024, 1, 1), 5),
     ]
     assert [(r.date, r.store_id) for r in page_b] == [
         (date(2024, 1, 1), 6), (date(2024, 1, 1), 7), (date(2024, 1, 1), 8),
-        (date(2024, 1, 2), 1), (date(2024, 1, 2), 2),
+        (date(2024, 1, 1), 9), (date(2024, 1, 1), 10),
     ]
 
 
@@ -184,18 +184,19 @@ def test_get_store_metrics_empty_when_no_match():
 def test_get_anomalies_returns_total_and_items():
     total, items = svc.get_anomalies(limit=500, offset=0)
     assert isinstance(total, int)
-    # Full canonical anomaly_flags row count.
-    assert total == 476
-    assert len(items) == 476
+    # Full anomaly_flags row count, whatever the page size.
+    assert total == 1289
+    assert len(items) == 500
     assert all(isinstance(item, AnomalyFlagOut) for item in items)
     # The service sorts by (date, store_id, rule_id); the first flag is
-    # store 7's department_coverage flag on the earliest flagged date: nine
-    # department rows where ten are expected.
+    # store 18's department_reconciliation flag on the first date: its
+    # department rows add up to 88,808.51 against a store total of
+    # 88,884.52.
     first = items[0]
-    assert first.date == date(2024, 1, 3)
-    assert first.store_id == 7
-    assert first.rule_id == "department_coverage"
-    assert first.actual_value == 9.0
+    assert first.date == date(2024, 1, 1)
+    assert first.store_id == 18
+    assert first.rule_id == "department_reconciliation"
+    assert first.actual_value == pytest.approx(88808.51)
 
 
 def test_get_anomalies_severity_filter():
@@ -240,15 +241,15 @@ def test_get_anomalies_pagination_honored():
     assert len(page_b) == 2
     # Rows sort by (date, store_id, rule_id); offset=2 advances exactly two
     # rows into that ordering. Store 7 on 2024-01-03 carries four flags,
-    # so both pages fall inside one store-day and the rule_id tiebreak
-    # decides the order.
+    # so the second page falls inside one store-day and the rule_id
+    # tiebreak decides the order.
     assert [(f.date, f.store_id, f.rule_id) for f in page_a] == [
+        (date(2024, 1, 1), 18, "department_reconciliation"),
         (date(2024, 1, 3), 7, "department_coverage"),
-        (date(2024, 1, 3), 7, "labor_pct_band"),
     ]
     assert [(f.date, f.store_id, f.rule_id) for f in page_b] == [
+        (date(2024, 1, 3), 7, "labor_pct_band"),
         (date(2024, 1, 3), 7, "revenue_band"),
-        (date(2024, 1, 3), 7, "transactions_band"),
     ]
 
 

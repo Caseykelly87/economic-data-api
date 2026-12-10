@@ -14,6 +14,7 @@ rows, so ``ORDER BY date, line_no`` reproduces the canonical file order.
 """
 from sqlalchemy import (
     BigInteger,
+    Boolean,
     Column,
     Date,
     DateTime,
@@ -85,7 +86,7 @@ dim_stores = Table(
     grocery_metadata,
     Column("store_id", Integer, primary_key=True, autoincrement=False),
     Column("store_name", Text),
-    Column("address", Text),
+    Column("street", Text),
     Column("city", Text),
     Column("zip", Text),
     Column("county_fips", Text),
@@ -93,6 +94,9 @@ dim_stores = Table(
     Column("sqft", Integer),
     Column("open_date", Date),
     Column("base_daily_revenue", Double),
+    Column("subdivision", Text),
+    Column("close_date", Date),
+    Column("region", Text),
     schema="grocery",
 )
 
@@ -110,13 +114,15 @@ pipeline_runs = Table(
     Column("rows_flags", Integer),
     Column("macro_status", Text),
     Column("detail", Text),
+    Column("trigger", Text),
+    Column("chain_id", Text),
     schema="ops",
 )
 
 # The serving marts, built by the ETL's dbt project after each load. A
 # mart may not exist yet (before the first build of a release that adds
-# it), be unreadable (no grant) or be behind the latest load (its
-# source_load_id); the summaries then answer from the landing tables
+# it), be unreadable (no grant) or be behind the latest load (its row in
+# marts.mart_builds); the summaries then answer from the landing tables
 # (app.services.mart_summaries).
 dashboard_summary = Table(
     "dashboard_summary",
@@ -139,6 +145,7 @@ dashboard_summary = Table(
     Column("info_count", Integer),
     Column("warning_count", Integer),
     Column("critical_count", Integer),
+    Column("store_days", BigInteger),
     Column("source_load_id", BigInteger),
     schema="marts",
 )
@@ -149,13 +156,17 @@ store_summary = Table(
     Column("section", Text),
     Column("store_id", Integer),
     Column("store_name", Text),
-    Column("address", Text),
+    Column("street", Text),
+    Column("subdivision", Text),
     Column("city", Text),
     Column("zip", Text),
     Column("county_fips", Text),
+    Column("region", Text),
     Column("trade_area_profile", Text),
     Column("sqft", Integer),
     Column("open_date", Date),
+    Column("close_date", Date),
+    Column("is_open", Boolean),
     Column("base_daily_revenue", Double),
     Column("window_start", Date),
     Column("window_end", Date),
@@ -232,7 +243,6 @@ exception_list = Table(
     Column("severity_score", Double),
     Column("severity_level", Text),
     Column("load_id", BigInteger),
-    Column("source_load_id", BigInteger),
     schema="marts",
 )
 
@@ -241,17 +251,32 @@ dim_store = Table(
     grocery_metadata,
     Column("store_id", Integer),
     Column("store_name", Text),
-    Column("address", Text),
+    Column("street", Text),
+    Column("subdivision", Text),
     Column("city", Text),
     Column("zip_code", Text),
     Column("county_fips", Text),
+    Column("region", Text),
     Column("trade_area_profile", Text),
     Column("square_feet", Integer),
     Column("open_date", Date),
+    Column("close_date", Date),
     Column("base_daily_revenue", Numeric(14, 2)),
     schema="marts",
 )
 
 MART_TABLES = (dashboard_summary, store_summary, department_summary, exception_list, dim_store)
+
+# One row per serving mart, written by that mart's own build: the landing
+# load it reflects and when it was built. Not a dbt model (the warehouse
+# creates it), so it is not among the contract-pinned MART_TABLES.
+mart_builds = Table(
+    "mart_builds",
+    grocery_metadata,
+    Column("mart_name", Text, primary_key=True),
+    Column("source_load_id", BigInteger),
+    Column("built_at", DateTime(timezone=True), nullable=False),
+    schema="marts",
+)
 
 LANDING_TABLES = (store_daily_metrics, department_daily_metrics, anomaly_flags, dim_stores)

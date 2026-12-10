@@ -1,6 +1,6 @@
 from datetime import date
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 # ---------------------------------------------------------------------------
 # store_daily_metrics rows
@@ -52,16 +52,35 @@ class PaginatedDepartmentMetricsOut(BaseModel):
 # ---------------------------------------------------------------------------
 
 class StoreDimensionOut(BaseModel):
+    """One store of the chain. The fields up to region are the ETL's
+    store dimension columns, in its order; address is kept for clients
+    written before street existed. Location fields are null for a chain
+    without places."""
+
     store_id: int
     store_name: str
-    address: str
-    city: str
-    zip: str  # 5-character zero-padded string; coerced from int64 in service layer
-    county_fips: str  # 5-character zero-padded string; coerced from int64 in service layer
+    street: str | None = Field(description="Street name, without a house number.")
+    subdivision: str | None = Field(description="Subdivision or neighbourhood.")
+    city: str | None
+    zip: str | None = Field(description="5-character zero-padded string.")
+    county_fips: str | None = Field(description="5-character zero-padded string.")
     trade_area_profile: str
     sqft: int
-    open_date: date
+    open_date: date = Field(description="First day the store trades.")
     base_daily_revenue: float
+    close_date: date | None = Field(
+        description="First day the store no longer trades; null while it trades."
+    )
+    region: str | None = Field(description="The chain's region for the store.")
+    address: str | None = Field(
+        description="The street, as street gives it. Kept for clients written before street "
+        "existed; a database the ETL has not migrated to street yet serves its earlier address "
+        "here and null in street."
+    )
+    is_open: bool = Field(
+        description="The store trades on the last date of the store data: it has no close_date "
+        "or closes after that date. A store that opens after that date is not served at all."
+    )
 
     model_config = {"from_attributes": True}
 

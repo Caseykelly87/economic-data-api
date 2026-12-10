@@ -2,15 +2,18 @@
 
 Usage (from the repository root, with DATABASE_URL in the environment
 pointing at a database where economic-data-etl ran ``alembic upgrade
-head``, ``python -m src.grocery_cli load-canonical`` and, in
-``warehouse/``, ``python run_dbt.py build``):
+head``, loaded the frozen window of the chain the bundled files hold
+(``python -m src.grocery_cli backfill --sim-output-root <knot-shore
+tree> --start 2024-01-01 --end 2025-12-31``) and, in ``warehouse/``,
+``python run_dbt.py build``):
 
     python scripts/capture_mart_fixtures.py --etl-commit <ETL commit hash>
 
 Writes one parquet file per mart in app.models.grocery.MART_TABLES to
 tests/fixtures/marts/, rows in the order of every column, and a
 manifest.json with the ETL commit, the data window, and each file's
-row count and SHA-256. The integration tests load these into the test
+row count and SHA-256, and the chain the database holds. The
+integration tests load these into the test
 database, so the mart path is tested in CI without dbt. The database
 must hold exactly the frozen window (2024-01-01 to 2025-12-31) and
 nothing else. DATABASE_URL is read from the process environment only.
@@ -29,7 +32,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 import pandas as pd  # noqa: E402
-from sqlalchemy import create_engine, func, select  # noqa: E402
+from sqlalchemy import create_engine, func, select, text  # noqa: E402
 
 from app.core.config import normalise_database_url  # noqa: E402
 from app.models.grocery import MART_TABLES, store_daily_metrics  # noqa: E402
@@ -56,6 +59,10 @@ def main(argv: list[str] | None = None) -> int:
             print(f"the landing tables hold {window[0]}..{window[1]}, not the frozen window",
                   file=sys.stderr)
             return 1
+        chain_id = conn.execute(text(
+            "SELECT chain_id FROM ops.pipeline_runs WHERE status = 'succeeded' "
+            "AND chain_id IS NOT NULL ORDER BY run_id DESC LIMIT 1"
+        )).scalar()
         args.out.mkdir(parents=True, exist_ok=True)
         files = {}
         for table in MART_TABLES:
@@ -74,6 +81,7 @@ def main(argv: list[str] | None = None) -> int:
         "description": "The ETL's marts for the frozen window, captured by "
         "scripts/capture_mart_fixtures.py; loaded by tests/integration/grocery_db.py.",
         "etl_commit": args.etl_commit,
+        "chain_id": chain_id,
         "data_window": [d.isoformat() for d in FROZEN_WINDOW],
         "files": files,
     }

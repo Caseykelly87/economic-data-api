@@ -30,4 +30,5 @@ def test_single_day_range_is_accepted(client):
     one_day = {"start_date": "2024-07-01", "end_date": "2024-07-01"}
     resp = client.get("/store-metrics", params=one_day)
     assert resp.status_code == 200
-    assert resp.json()["total"] == 8
+    # The 20 stores of the opening chain and store 21, open since 2024-04-22.
+    assert resp.json()["total"] == 21

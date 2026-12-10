@@ -1,46 +1,46 @@
 {
   "global": {
-    "injected_pairs": 297,
-    "matched_pairs": 295,
-    "recall": 0.9932659932659933
+    "injected_pairs": 828,
+    "matched_pairs": 824,
+    "recall": 0.9951690821256038
   },
   "by_anomaly_type": {
     "duplicate_row": {
-      "injected": 29,
-      "matched": 29,
+      "injected": 90,
+      "matched": 90,
       "recall": 1.0
     },
     "integrity_breach": {
-      "injected": 111,
-      "matched": 111,
+      "injected": 336,
+      "matched": 336,
       "recall": 1.0
     },
     "margin_outlier": {
-      "injected": 69,
-      "matched": 67,
-      "recall": 0.9710144927536232
+      "injected": 167,
+      "matched": 163,
+      "recall": 0.9760479041916168
     },
     "missing_department": {
-      "injected": 88,
-      "matched": 88,
+      "injected": 235,
+      "matched": 235,
       "recall": 1.0
     }
   },
   "false_positive_rate": 0.0,
   "false_positives": 0,
-  "negative_universe": 5551,
-  "flag_rate": 0.08139534883720931,
-  "total_flags": 476,
-  "total_metric_rows": 5848,
+  "negative_universe": 15253,
+  "flag_rate": 0.08015670667247062,
+  "total_flags": 1289,
+  "total_metric_rows": 16081,
   "scored_rules": {
     "department_coverage": {
       "target_anomaly_types": [
         "missing_department",
         "duplicate_row"
       ],
-      "target_store_days": 117,
-      "flagged_store_days": 117,
-      "true_positives": 117,
+      "target_store_days": 325,
+      "flagged_store_days": 325,
+      "true_positives": 325,
       "recall": 1.0,
       "false_positives": 0,
       "other_injected_store_days": 0
@@ -49,58 +49,58 @@
       "target_anomaly_types": [
         "integrity_breach"
       ],
-      "target_store_days": 111,
-      "flagged_store_days": 140,
-      "true_positives": 111,
+      "target_store_days": 336,
+      "flagged_store_days": 426,
+      "true_positives": 336,
       "recall": 1.0,
       "false_positives": 0,
-      "other_injected_store_days": 29
+      "other_injected_store_days": 90
     },
     "gross_margin_band": {
       "target_anomaly_types": [
         "margin_outlier"
       ],
-      "target_store_days": 69,
-      "flagged_store_days": 67,
-      "true_positives": 67,
-      "recall": 0.9710144927536232,
+      "target_store_days": 167,
+      "flagged_store_days": 163,
+      "true_positives": 163,
+      "recall": 0.9760479041916168,
       "false_positives": 0,
       "other_injected_store_days": 0
     }
   },
   "unscored_rules": {
     "revenue_band": {
-      "flagged_store_days": 19,
-      "on_clean_store_days": 12,
-      "on_injected_store_days": 7
+      "flagged_store_days": 46,
+      "on_clean_store_days": 31,
+      "on_injected_store_days": 15
     },
     "labor_pct_band": {
-      "flagged_store_days": 64,
-      "on_clean_store_days": 11,
-      "on_injected_store_days": 53
+      "flagged_store_days": 166,
+      "on_clean_store_days": 26,
+      "on_injected_store_days": 140
     },
     "avg_ticket_band": {
-      "flagged_store_days": 10,
-      "on_clean_store_days": 10,
-      "on_injected_store_days": 0
+      "flagged_store_days": 31,
+      "on_clean_store_days": 29,
+      "on_injected_store_days": 2
     },
     "transactions_band": {
-      "flagged_store_days": 22,
-      "on_clean_store_days": 12,
-      "on_injected_store_days": 10
+      "flagged_store_days": 52,
+      "on_clean_store_days": 32,
+      "on_injected_store_days": 20
     },
     "yoy_comp": {
-      "flagged_store_days": 18,
-      "on_clean_store_days": 12,
-      "on_injected_store_days": 6
+      "flagged_store_days": 40,
+      "on_clean_store_days": 23,
+      "on_injected_store_days": 17
     },
     "revenue_zscore_28d": {
-      "flagged_store_days": 19,
-      "on_clean_store_days": 11,
-      "on_injected_store_days": 8
+      "flagged_store_days": 40,
+      "on_clean_store_days": 27,
+      "on_injected_store_days": 13
     }
   },
-  "unlabelled_outlier_store_days": 61,
+  "unlabelled_outlier_store_days": 141,
   "scope": {
     "matching": "store_day",
     "window": {
@@ -139,47 +139,47 @@
     },
     "thresholds_refit": false,
     "global": {
-      "injected_pairs": 313,
-      "matched_pairs": 313,
-      "recall": 1.0
+      "injected_pairs": 820,
+      "matched_pairs": 818,
+      "recall": 0.9975609756097561
     },
     "by_anomaly_type": {
       "duplicate_row": {
-        "injected": 27,
-        "matched": 27,
+        "injected": 80,
+        "matched": 80,
         "recall": 1.0
       },
       "integrity_breach": {
-        "injected": 133,
-        "matched": 133,
+        "injected": 326,
+        "matched": 326,
         "recall": 1.0
       },
       "margin_outlier": {
-        "injected": 60,
-        "matched": 60,
-        "recall": 1.0
+        "injected": 161,
+        "matched": 159,
+        "recall": 0.9875776397515528
       },
       "missing_department": {
-        "injected": 93,
-        "matched": 93,
+        "injected": 253,
+        "matched": 253,
         "recall": 1.0
       }
     },
     "false_positive_rate": 0.0,
     "false_positives": 0,
-    "negative_universe": 5535,
-    "flag_rate": 0.08378932968536251,
-    "total_flags": 490,
-    "total_metric_rows": 5848,
+    "negative_universe": 15261,
+    "flag_rate": 0.07723400286051862,
+    "total_flags": 1242,
+    "total_metric_rows": 16081,
     "scored_rules": {
       "department_coverage": {
         "target_anomaly_types": [
           "missing_department",
           "duplicate_row"
         ],
-        "target_store_days": 120,
-        "flagged_store_days": 120,
-        "true_positives": 120,
+        "target_store_days": 333,
+        "flagged_store_days": 333,
+        "true_positives": 333,
         "recall": 1.0,
         "false_positives": 0,
         "other_injected_store_days": 0
@@ -188,57 +188,57 @@
         "target_anomaly_types": [
           "integrity_breach"
         ],
-        "target_store_days": 133,
-        "flagged_store_days": 160,
-        "true_positives": 133,
+        "target_store_days": 326,
+        "flagged_store_days": 406,
+        "true_positives": 326,
         "recall": 1.0,
         "false_positives": 0,
-        "other_injected_store_days": 27
+        "other_injected_store_days": 80
       },
       "gross_margin_band": {
         "target_anomaly_types": [
           "margin_outlier"
         ],
-        "target_store_days": 60,
-        "flagged_store_days": 60,
-        "true_positives": 60,
-        "recall": 1.0,
+        "target_store_days": 161,
+        "flagged_store_days": 159,
+        "true_positives": 159,
+        "recall": 0.9875776397515528,
         "false_positives": 0,
         "other_injected_store_days": 0
       }
     },
     "unscored_rules": {
       "revenue_band": {
-        "flagged_store_days": 10,
-        "on_clean_store_days": 5,
-        "on_injected_store_days": 5
+        "flagged_store_days": 26,
+        "on_clean_store_days": 14,
+        "on_injected_store_days": 12
       },
       "labor_pct_band": {
-        "flagged_store_days": 77,
-        "on_clean_store_days": 16,
-        "on_injected_store_days": 61
+        "flagged_store_days": 188,
+        "on_clean_store_days": 38,
+        "on_injected_store_days": 150
       },
       "avg_ticket_band": {
-        "flagged_store_days": 15,
-        "on_clean_store_days": 15,
-        "on_injected_store_days": 0
+        "flagged_store_days": 23,
+        "on_clean_store_days": 22,
+        "on_injected_store_days": 1
       },
       "transactions_band": {
-        "flagged_store_days": 8,
-        "on_clean_store_days": 3,
-        "on_injected_store_days": 5
+        "flagged_store_days": 25,
+        "on_clean_store_days": 11,
+        "on_injected_store_days": 14
       },
       "yoy_comp": {
-        "flagged_store_days": 20,
-        "on_clean_store_days": 9,
-        "on_injected_store_days": 11
+        "flagged_store_days": 37,
+        "on_clean_store_days": 16,
+        "on_injected_store_days": 21
       },
       "revenue_zscore_28d": {
-        "flagged_store_days": 20,
-        "on_clean_store_days": 17,
-        "on_injected_store_days": 3
+        "flagged_store_days": 45,
+        "on_clean_store_days": 31,
+        "on_injected_store_days": 14
       }
     },
-    "unlabelled_outlier_store_days": 61
+    "unlabelled_outlier_store_days": 120
   }
 }

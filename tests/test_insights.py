@@ -284,15 +284,16 @@ def test_detection_quality_scored_rules_are_the_department_rules(client):
 
 
 def test_detection_quality_fixture_values(client):
-    """Values read off the bundled report: 295 of 297 injected store-days
-    found by the scored rules, no false positives, 476 flags in total."""
+    """Values read off the bundled report (the knot-shore chain): 824 of
+    828 injected store-days found by the scored rules, no false
+    positives, 1,289 flags in total."""
     body = client.get("/insights/detection-quality").json()
-    assert body["global"]["injected_pairs"] == 297
-    assert body["global"]["matched_pairs"] == 295
+    assert body["global"]["injected_pairs"] == 828
+    assert body["global"]["matched_pairs"] == 824
     assert body["false_positives"] == 0
-    assert body["total_flags"] == 476
-    assert body["scored_rules"]["gross_margin_band"]["true_positives"] == 67
-    assert body["unlabelled_outlier_store_days"] == 61
+    assert body["total_flags"] == 1289
+    assert body["scored_rules"]["gross_margin_band"]["true_positives"] == 163
+    assert body["unlabelled_outlier_store_days"] == 141
     assert body["scope"]["thresholds_derived_from_this_data"] is True
     assert "not an estimate of accuracy on real data" in body["scope"]["limits"]
 
@@ -369,19 +370,21 @@ def _fake_holdout() -> dict:
 
 def test_bundled_report_serves_the_holdout_block(client):
     """Values read off the bundled report: the holdout seed is 43, the
-    thresholds were not refit, and 313 of 313 injected store-days were found."""
+    thresholds were not refit, and 818 of 820 injected store-days were found."""
     holdout = client.get("/insights/detection-quality").json()["holdout"]
     assert holdout["seed"] == 43
     assert holdout["window"] == {"start": "2024-01-01", "end": "2025-12-31"}
     assert holdout["thresholds_refit"] is False
-    assert holdout["global"] == {"injected_pairs": 313, "matched_pairs": 313, "recall": 1.0}
+    assert holdout["global"] == {
+        "injected_pairs": 820, "matched_pairs": 818, "recall": pytest.approx(818 / 820),
+    }
     assert holdout["false_positives"] == 0
-    assert holdout["negative_universe"] == 5535
-    assert holdout["total_flags"] == 490
-    assert holdout["unlabelled_outlier_store_days"] == 61
+    assert holdout["negative_universe"] == 15261
+    assert holdout["total_flags"] == 1242
+    assert holdout["unlabelled_outlier_store_days"] == 120
     assert sorted(holdout["scored_rules"]) == SCORED
     assert sorted(holdout["unscored_rules"]) == sorted(UNSCORED)
-    assert holdout["by_anomaly_type"]["margin_outlier"]["injected"] == 60
+    assert holdout["by_anomaly_type"]["margin_outlier"]["injected"] == 161
 
 
 def test_holdout_field_names_are_the_ones_the_etl_writes(client):
@@ -402,8 +405,8 @@ def test_scope_serves_the_window_and_the_training_seed(client):
 
 def test_top_level_figures_are_the_training_seed_and_not_the_holdout(client):
     body = client.get("/insights/detection-quality").json()
-    assert body["global"]["injected_pairs"] == 297
-    assert body["holdout"]["global"]["injected_pairs"] == 313
+    assert body["global"]["injected_pairs"] == 828
+    assert body["holdout"]["global"]["injected_pairs"] == 820
 
 
 def test_limits_say_what_the_holdout_does_not_test(client):

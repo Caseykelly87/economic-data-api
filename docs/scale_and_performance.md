@@ -17,16 +17,16 @@ start to hurt, not a tested threshold.
 
 ## The data, in numbers
 
-The canonical dataset the service reads, measured from the bundled
-fixtures (`python -c "import pandas as pd; print(len(pd.read_parquet('app/fixtures/department_daily_metrics.parquet')))"`
+The bundled dataset (the knot-shore chain's frozen window), measured from
+the fixtures (`python -c "import pandas as pd; print(len(pd.read_parquet('app/fixtures/department_daily_metrics.parquet')))"`
 and the same for the other files):
 
 | Source                     | Rows   | Grain                                  |
 |----------------------------|--------|----------------------------------------|
-| `store_daily_metrics`      | 5,848  | 8 stores, 731 store-days each (2024-01 to 2025-12) |
-| `department_daily_metrics` | 58,421 | store, department and day              |
-| `anomaly_flags`            | 476    | one row per flagged store-day-rule     |
-| `dim_stores`               | 8      | one row per store                      |
+| `store_daily_metrics`      | 16,081  | 24 stores open by 2025-12-31, each from its opening date (2024-01 to 2025-12) |
+| `department_daily_metrics` | 160,665 | store, department and day              |
+| `anomaly_flags`            | 1,289   | one row per flagged store-day-rule     |
+| `dim_stores`               | 34      | one row per store of the chain, open or not |
 
 The macro side reads economic time series from Postgres; those fact tables
 are in the low thousands of rows. Every working set here fits in memory many
@@ -62,9 +62,9 @@ pandas DataFrame and does its filtering, grouping, and aggregation in pandas.
 (Database mode is Decision 4.)
 
 **Why it is right at this scale.** Thousands to tens of thousands of rows is
-squarely in pandas' comfort zone. The largest frame is the 58,421-row
-department table; it loads and filters in milliseconds and the whole working
-set fits in memory with room to spare. A query engine or a distributed
+squarely in pandas' comfort zone. The largest frame is the 160,665-row
+department table (about 1.7 MB as parquet); the whole working set fits in
+memory with room to spare. A query engine or a distributed
 framework would add operational surface and a dependency footprint to solve
 a problem this dataset does not have.
 
@@ -90,7 +90,7 @@ would cost more than the request itself; caching it costs one frame of memory
 per file. Keying on modification time and size, rather than on the path
 alone, means a nightly ETL run is picked up without a restart. An in-place
 operation on a cached frame would corrupt it for every later request, so
-the repository has none; there is no defensive copy, because at 58,421 rows
+the repository has none; there is no defensive copy, because at 160,665 rows
 it would cost more than the filter.
 
 **The ceiling.** A rewrite that keeps the same size within one filesystem
@@ -110,11 +110,15 @@ fall back to that SQL over the landing tables while a mart is missing or
 behind the latest load. They are cached in the process, keyed on the latest
 pipeline run.
 That key (the latest loaded date and the latest run) is read with one
-statement per request, so a cache hit costs a single round trip.
+statement per request, so a cache hit costs a single round trip. /health
+follows the same rule: the data state, one statement for everything the
+grocery half reports (each landing table's last date, the run history and
+chain, every mart's last date and currency) and one for the macro half's
+last refresh, three in all where it used to make fourteen.
 
 **Why it is right at this scale.** The database grows by one day per run,
-about 80 department rows a day (58,421 over the
-731 days of the bundled data), and a Cloud Run instance with 512 MiB should
+about 220 department rows a day (160,665 over the
+731 days of the bundled data), more as the chain opens stores, and a Cloud Run instance with 512 MiB should
 not load the whole history to answer one page. The indexes on `(date)` and
 `(store_id, date)` cover the filters. The summaries change only when a run
 writes data, so the run id is an exact cache key: the cache is never stale

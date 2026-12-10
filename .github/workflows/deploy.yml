@@ -78,10 +78,14 @@ jobs:
           service: ${{ env.SERVICE }}
           region: ${{ env.REGION }}
           image: ${{ steps.image.outputs.uri }}
-          # The pooled, read-only connection string, read from Secret
-          # Manager by name at each instance start.
+          # The pooled, read-only connection string from Secret Manager,
+          # at the version DATABASE_URL_SECRET_VERSION names. A pinned
+          # version is what every instance of this revision reads, so a
+          # cold start never picks up a newly added version; switching
+          # databases is changing the variable and deploying. Unset, it
+          # is latest, resolved at each instance start (docs/deploy.md).
           secrets: |
-            DATABASE_URL=DATABASE_URL:latest
+            DATABASE_URL=DATABASE_URL:${{ vars.DATABASE_URL_SECRET_VERSION || 'latest' }}
           env_vars: |
             CORS_ORIGINS=${{ vars.PORTAL_URL }}
             LOG_FORMAT=json

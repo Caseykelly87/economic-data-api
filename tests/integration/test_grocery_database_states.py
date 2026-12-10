@@ -46,7 +46,7 @@ def test_empty_landing_tables_serve_fixtures(client, use_database, restore_canon
     state = grocery_source.resolve_state()
     assert (state.source, state.reason) == ("fixture", "empty")
     resp = client.get("/store-metrics", params={"limit": 1})
-    assert resp.json()["total"] == 5848
+    assert resp.json()["total"] == 16081
 
 
 def test_missing_landing_tables_serve_fixtures(client, use_database, restore_canonical):
@@ -119,8 +119,9 @@ def test_data_after_2025_is_served_in_database_mode(client, use_database, restor
     assert state.last_run is not None and state.last_run.run_id == run_id
 
     page = client.get("/store-metrics", params={"start_date": "2026-01-01"}).json()
-    assert page["total"] == 8
-    assert [row["store_id"] for row in page["items"]] == list(range(1, 9))
+    # A copy of 2025-12-31, when the 24 stores open by then traded.
+    assert page["total"] == 24
+    assert [row["store_id"] for row in page["items"]] == list(range(1, 25))
     assert all(row["date"] == "2026-01-01" for row in page["items"])
 
     whole = client.get(
@@ -141,7 +142,7 @@ def test_reloading_a_date_replaces_its_rows(use_database, restore_canonical):
     _add_day(use_database, NEW_DAY)
     repo = DatabaseRepository(use_database)
     total, _rows = repo.store_rows(RowFilter(start_date=NEW_DAY), 200, 0)
-    assert total == 8
+    assert total == 24
 
 
 def test_a_failure_mid_request_answers_from_the_files(client, use_database):
@@ -149,7 +150,7 @@ def test_a_failure_mid_request_answers_from_the_files(client, use_database):
     with patch.object(DatabaseRepository, "store_rows", side_effect=boom):
         resp = client.get("/store-metrics", params={"limit": 3})
     assert resp.status_code == 200
-    assert resp.json()["total"] == 5848
+    assert resp.json()["total"] == 16081
     # The failure is remembered: the next request does not try the database.
     assert grocery_source.resolve_state().reason == "unreachable"
 

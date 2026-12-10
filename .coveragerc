@@ -1,0 +1,6 @@
+# Coverage for `pytest --cov=app` (CI and local runs).
+[run]
+# Python 3.12's sys.monitoring instead of a trace function: the suite
+# measures line coverage only, and the trace function's per-line cost
+# tripled the run once the bundled data grew to the knot-shore chain.
+core = sysmon

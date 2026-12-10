@@ -10,8 +10,8 @@ import pytest
 @pytest.mark.parametrize(
     ("path", "params"),
     [
-        ("/store-metrics", {"store_id": 9}),
-        ("/anomalies", {"store_id": 12}),
+        ("/store-metrics", {"store_id": 999}),
+        ("/anomalies", {"store_id": 998}),
         ("/department-metrics", {"store_id": 99}),
         ("/department-metrics", {"department_id": 11}),
     ],

@@ -17,9 +17,9 @@ from fastapi.testclient import TestClient
 from app.main import app
 
 # store_daily_metrics canaries: full row count and the per-store count
-# used to check that concurrent filtered reads stay correct. 5848 rows /
-# 8 stores = 731 store-days each.
-STORE_METRICS_TOTAL = 5848
+# used to check that concurrent filtered reads stay correct. Stores 1 to 8
+# trade on all 731 days of the window; the chain has 16,081 store-days.
+STORE_METRICS_TOTAL = 16081
 PER_STORE_ROWS = 731
 OFFSET_CAP = 100_000
 PAGE_SIZE_CAP = 200
@@ -66,7 +66,7 @@ def test_concurrent_filtered_reads_stay_correct(client):
         assert resp.status_code == 200
         body = resp.json()
         # Each store has the full 731-day history; the filtered total must
-        # be exactly that, never the unfiltered 5848 (which would mean the
+        # be exactly that, never the unfiltered total (which would mean the
         # filter was lost to a shared-frame race).
         assert body["total"] == PER_STORE_ROWS
         assert all(item["store_id"] == store_id for item in body["items"])

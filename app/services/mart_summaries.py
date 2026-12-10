@@ -7,13 +7,22 @@ worked out and rounded, tests/contracts/etl_database_schema.md section
 arithmetic.
 
 Every statement also reads whether the mart it answers from is
-current, in the same round trip. Each serving mart records on every row
-the landing load it reflects (``source_load_id``). Every load, of a new
-date or an old date again, writes store rows under a new, higher run
-id, so the mart is current exactly when its ``source_load_id`` equals
-``max(load_id)`` of ``grocery.store_daily_metrics``. The check reads the
-mart itself, not an upstream mart: a build can rebuild the daily marts
-and stop before the serving marts (a failing test skips them).
+current, in the same round trip. Each build of a serving mart writes
+one row to ``marts.mart_builds``: the landing load the mart reflects.
+Every load, of a new date or an old date again, writes store rows under
+a new, higher run id, so the mart is current exactly when that row's
+``source_load_id`` equals ``max(load_id)`` of
+``grocery.store_daily_metrics`` (the ETL's own check, run as a subquery
+joined to the mart's rows). A mart with no row has not been built by a
+release that writes one and is not current. The check reads the mart's
+own row, not an upstream mart's: a build can rebuild the daily marts and
+stop before the serving marts (a failing test skips them).
+
+A database the ETL has not yet built with ``marts.mart_builds`` (the
+API deploys first) has no such table; the statement then fails on it
+and is asked again with the earlier rule, which reads ``source_load_id``
+from the mart's own rows. That costs a second statement only until the
+first build of the new release.
 
 A mart that is missing (before the first build of a release that adds
 it), unreadable (no grant), of an older shape (a column missing) or not
@@ -24,6 +33,7 @@ they follow the service's usual handling (files, or 503 when busy).
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
 from datetime import date
 from typing import Any
 
@@ -91,12 +101,26 @@ class NotFound(LookupError):
 # One statement per request
 # ---------------------------------------------------------------------------
 
-def _currency(mart: str, source: str) -> str:
-    """The columns that decide whether ``mart`` is current: the lowest
-    and highest load it reflects (the same on every row of a current
-    build), the landing tables' newest load, and whether ``source`` (the
-    landing table the mart's rows come from) is empty, which makes an
-    empty mart current."""
+UNDEFINED_TABLE = "42P01"
+
+
+def _built(mart: str) -> str:
+    """Whether ``mart``'s row in marts.mart_builds names the landing
+    tables' newest load (no row: not current, unless the landing tables
+    are empty too)."""
+    return f"""
+    select builds.source_load_id is not distinct from landing.load_id as mart_current
+    from (select max(load_id) as load_id from grocery.store_daily_metrics) as landing
+    left join marts.mart_builds as builds on builds.mart_name = '{mart}'
+"""
+
+
+def _row_currency(mart: str, source: str) -> str:
+    """The earlier rule, for a database without marts.mart_builds: the
+    lowest and highest load the mart's rows reflect (the same on every
+    row of a current build), the landing tables' newest load, and
+    whether ``source`` (the landing table the mart's rows come from) is
+    empty, which makes an empty mart current."""
     return f"""
     (select min(source_load_id) from marts.{mart}) as mart_low,
     (select max(source_load_id) from marts.{mart}) as mart_high,
@@ -105,24 +129,36 @@ def _currency(mart: str, source: str) -> str:
 """
 
 
-def _is_current(row: Row) -> bool:
+def _rows_current(row: Row) -> bool:
     if row["mart_low"] is None:
         return bool(row["source_empty"])
     return bool(row["mart_low"] == row["mart_high"] == row["landing_load_id"])
+
+
+@dataclass(frozen=True)
+class MartQuery:
+    """One request's statement, with the currency read from
+    marts.mart_builds (``sql``) or, without that table, from the mart's
+    own rows (``by_rows``)."""
+
+    mart: str
+    sql: str
+    by_rows: str
 
 
 def _columns(table: Table, alias: str) -> str:
     return ", ".join(f"{alias}.{c.name}" for c in table.columns)
 
 
-def _statement(table: Table, source: str, where: str, order: str) -> str:
+def _statement(table: Table, source: str, where: str, order: str) -> MartQuery:
     """The currency figures, left-joined to the mart's rows for this
     request, so a request that matches no row still gets one row back."""
-    return f"""
-select currency.mart_low, currency.mart_high, currency.landing_load_id,
-       currency.source_empty, {_columns(table, "r")}
+
+    def build(currency_columns: str, currency: str) -> str:
+        return f"""
+select {currency_columns}, {_columns(table, "r")}
 from (
-    select {_currency(table.name, source)}
+    {currency}
 ) as currency
 left join lateral (
     select * from marts.{table.name} where {where}
@@ -130,20 +166,45 @@ left join lateral (
 order by {order}
 """
 
+    return MartQuery(
+        mart=table.name,
+        sql=build("currency.mart_current", _built(table.name)),
+        by_rows=build(
+            "currency.mart_low, currency.mart_high, currency.landing_load_id, "
+            "currency.source_empty",
+            f"select {_row_currency(table.name, source)}",
+        ),
+    )
 
-def _read(engine: Engine, mart: str, sql: str, params: dict[str, Any]) -> list[Row]:
+
+def _execute(engine: Engine, sql: str, params: dict[str, Any]) -> list[Row]:
+    with engine.connect() as conn:
+        return [dict(r) for r in conn.execute(text(sql), params).mappings()]
+
+
+def _unreadable(mart: str, exc: ProgrammingError) -> MartUnavailable:
+    logger.warning("mart_unreadable", mart=mart, pgcode=getattr(exc.orig, "pgcode", None),
+                   error_type=type(exc.orig).__name__)
+    return MartUnavailable(mart, "unreadable")
+
+
+def _read(engine: Engine, query: MartQuery, params: dict[str, Any]) -> list[Row]:
     """Run one mart statement; check the mart is current."""
     try:
-        with engine.connect() as conn:
-            rows: list[Row] = [dict(r) for r in conn.execute(text(sql), params).mappings()]
+        rows = _execute(engine, query.sql, params)
+        current = bool(rows[0]["mart_current"])
     except ProgrammingError as exc:
-        pgcode = getattr(exc.orig, "pgcode", None)
-        logger.warning("mart_unreadable", mart=mart, pgcode=pgcode,
-                       error_type=type(exc.orig).__name__)
-        raise MartUnavailable(mart, "unreadable") from None
-    if not _is_current(rows[0]):
-        logger.info("mart_not_current", mart=mart)
-        raise MartUnavailable(mart, "not_current")
+        if getattr(exc.orig, "pgcode", None) != UNDEFINED_TABLE:
+            raise _unreadable(query.mart, exc) from None
+        # marts.mart_builds (or the mart itself) does not exist yet.
+        try:
+            rows = _execute(engine, query.by_rows, params)
+        except ProgrammingError as again:
+            raise _unreadable(query.mart, again) from None
+        current = _rows_current(rows[0])
+    if not current:
+        logger.info("mart_not_current", mart=query.mart)
+        raise MartUnavailable(query.mart, "not_current")
     return rows
 
 
@@ -197,11 +258,12 @@ def _store_period(row: Row) -> StorePeriodKpis:
         total_transactions=_int(row["total_transactions"]),
         avg_labor_cost_pct=_optional(row["avg_labor_cost_pct"]),
         exception_count=_int(row["exception_count"]),
+        store_days=_int(row["store_days"]),
     )
 
 
 def dashboard(engine: Engine) -> dict[str, Any]:
-    rows = _read(engine, "dashboard_summary", _DASHBOARD_SQL, {})
+    rows = _read(engine, _DASHBOARD_SQL, {})
     windows = _section(rows, "section", "window")
     if not windows:
         # Only with no store rows at all, which is never database mode.
@@ -215,6 +277,7 @@ def dashboard(engine: Engine) -> dict[str, Any]:
             total_transactions=_int(window["total_transactions"]),
             avg_labor_cost_pct=_optional(window["avg_labor_cost_pct"]),
             exception_count=_int(window["exception_count"]),
+            store_days=_int(window["store_days"]),
         ),
         "severity_counts": _severity(window),
         "daily_trend": [
@@ -277,7 +340,7 @@ _STORE_SQL = _statement(
 
 
 def stores(engine: Engine) -> dict[str, Any]:
-    rows = _section(_read(engine, "store_summary", _STORES_SQL, {}), "section", "store")
+    rows = _section(_read(engine, _STORES_SQL, {}), "section", "store")
     return {
         "window": _window(rows[0]["window_start"], rows[0]["window_end"]) if rows else None,
         "stores": [
@@ -289,6 +352,14 @@ def stores(engine: Engine) -> dict[str, Any]:
                 total_transactions=_int(r["total_transactions"]),
                 exception_count=_int(r["exception_count"]),
                 severity_counts=_severity(r),
+                street=r["street"],
+                subdivision=r["subdivision"],
+                city=r["city"],
+                zip=r["zip"],
+                region=r["region"],
+                open_date=r["open_date"],
+                close_date=r["close_date"],
+                is_open=bool(r["is_open"]),
             )
             for r in rows
         ],
@@ -296,7 +367,7 @@ def stores(engine: Engine) -> dict[str, Any]:
 
 
 def store(engine: Engine, store_id: int) -> dict[str, Any]:
-    rows = _read(engine, "store_summary", _STORE_SQL, {"store_id": store_id})
+    rows = _read(engine, _STORE_SQL, {"store_id": store_id})
     heads = _section(rows, "section", "store")
     if not heads:
         raise NotFound(f"Store {store_id} not found.")
@@ -308,7 +379,8 @@ def store(engine: Engine, store_id: int) -> dict[str, Any]:
         "store": StoreDimensionOut(
             store_id=_int(head["store_id"]),
             store_name=head["store_name"],
-            address=head["address"],
+            street=head["street"],
+            subdivision=head["subdivision"],
             city=head["city"],
             zip=head["zip"],
             county_fips=head["county_fips"],
@@ -316,6 +388,10 @@ def store(engine: Engine, store_id: int) -> dict[str, Any]:
             sqft=_int(head["sqft"]),
             open_date=head["open_date"],
             base_daily_revenue=_float(head["base_daily_revenue"]),
+            close_date=head["close_date"],
+            region=head["region"],
+            address=head["street"],
+            is_open=bool(head["is_open"]),
         ),
         "current_year": head["current_year"],
         "prior_year": head["prior_year"],
@@ -374,7 +450,7 @@ _DEPARTMENT_SQL = _statement(
 
 
 def departments(engine: Engine) -> dict[str, Any]:
-    rows = _read(engine, "department_summary", _DEPARTMENTS_SQL, {})
+    rows = _read(engine, _DEPARTMENTS_SQL, {})
     rows = _section(rows, "period_grain", "window")
     return {
         "window": _window(rows[0]["data_start"], rows[0]["data_end"]) if rows else None,
@@ -408,9 +484,7 @@ def _department_period(row: Row) -> DepartmentPeriodKpis:
 
 
 def department(engine: Engine, department_id: int) -> dict[str, Any]:
-    rows = _read(
-        engine, "department_summary", _DEPARTMENT_SQL, {"department_id": department_id}
-    )
+    rows = _read(engine, _DEPARTMENT_SQL, {"department_id": department_id})
     heads = _section(rows, "period_grain", "window")
     if not heads:
         raise NotFound(f"Department {department_id} not found.")
@@ -461,7 +535,8 @@ def department(engine: Engine, department_id: int) -> dict[str, Any]:
 # /summary/exceptions
 # ---------------------------------------------------------------------------
 
-_EXCEPTIONS_SQL = f"""
+def _exceptions_sql(currency_columns: str, currency: str) -> str:
+    return f"""
 with matching as (
     select {_columns(exception_list, "e")}, s.store_name
     from marts.exception_list as e
@@ -479,19 +554,34 @@ facets as (
     from matching
 ),
 currency as (
-    select {_currency("exception_list", "anomaly_flags")}
+    {currency}
 )
-select currency.*, facets.*, page.date, page.store_id, page.rule_id, page.actual_value,
-       page.expected_low, page.expected_high, page.distance_from_band, page.severity_score,
-       page.severity_level, page.store_name
+select {currency_columns}, facets.*, traded.store_days, page.date, page.store_id,
+       page.rule_id, page.actual_value, page.expected_low, page.expected_high,
+       page.distance_from_band, page.severity_score, page.severity_level, page.store_name
 from currency
 cross join facets
+cross join lateral (
+    select count(*) as store_days
+    from grocery.store_daily_metrics as s
+    where s.date between facets.window_start and facets.window_end
+) as traded
 left join lateral (
     select * from matching order by date desc, store_id, rule_id
     limit :limit offset :offset
 ) as page on true
 order by page.date desc nulls last, page.store_id, page.rule_id
 """
+
+
+_EXCEPTIONS_SQL = MartQuery(
+    mart="exception_list",
+    sql=_exceptions_sql("currency.mart_current", _built("exception_list")),
+    by_rows=_exceptions_sql(
+        "currency.mart_low, currency.mart_high, currency.landing_load_id, currency.source_empty",
+        f"select {_row_currency('exception_list', 'anomaly_flags')}",
+    ),
+)
 
 
 def exceptions(
@@ -503,7 +593,6 @@ def exceptions(
 ) -> dict[str, Any]:
     rows = _read(
         engine,
-        "exception_list",
         _EXCEPTIONS_SQL,
         {"start_date": start_date, "end_date": end_date, "limit": limit, "offset": offset},
     )
@@ -522,6 +611,7 @@ def exceptions(
         "severity_counts": _severity(first),
         "rule_ids": [str(v) for v in first["rule_ids"]],
         "store_ids": [int(v) for v in first["store_ids"]],
+        "store_days": None if first["window_start"] is None else _int(first["store_days"]),
         "items": items,
     }
 
@@ -532,38 +622,113 @@ def exceptions(
 
 # Each serving mart: the statement for its last date (shown, not used to
 # judge currency) and the landing table its rows come from.
-_HEALTH: dict[str, tuple[str, str]] = {
-    "dashboard_summary": (_DASHBOARD_END, "store_daily_metrics"),
-    "store_summary": (_STORE_END, "store_daily_metrics"),
-    "department_summary": (_DEPARTMENT_END, "department_daily_metrics"),
-    "exception_list": ("select max(date) from marts.exception_list", "anomaly_flags"),
+_HEALTH: dict[str, tuple[Table, str, str]] = {
+    "dashboard_summary": (dashboard_summary, _DASHBOARD_END, "store_daily_metrics"),
+    "store_summary": (store_summary, _STORE_END, "store_daily_metrics"),
+    "department_summary": (department_summary, _DEPARTMENT_END, "department_daily_metrics"),
+    "exception_list": (
+        exception_list, "select max(date) from marts.exception_list", "anomaly_flags"
+    ),
 }
+
+
+def _has_columns(table: Table, label: str = "shape_rows") -> str:
+    """A column that names every column the summaries read from
+    ``table``, so a mart of an earlier shape fails here as it fails
+    there."""
+    return (
+        f"(select count(*) from (select {_columns(table, 'm')} from marts.{table.name} as m "
+        f"limit 1) as shape) as {label}"
+    )
+
+
+def health_columns() -> str:
+    """Select-list columns that report every mart at once, for /health's
+    single statement: each mart's last date, a probe of the columns the
+    summaries read, and each serving mart's currency from
+    marts.mart_builds. Any missing table, column or grant fails the whole
+    statement; the caller then falls back to ``health``, which probes
+    each mart on its own."""
+    names = ", ".join(f"('{name}')" for name in _HEALTH)
+    columns = [
+        part
+        for name, (table, end_sql, _source) in _HEALTH.items()
+        for part in (f"({end_sql}) as {name}_end", _has_columns(table, f"{name}_shape"))
+    ]
+    columns.append(f"""(
+        select json_object_agg(
+            m.mart_name, b.source_load_id is not distinct from l.load_id)
+        from (values {names}) as m(mart_name)
+        cross join (select max(load_id) as load_id from grocery.store_daily_metrics) as l
+        left join marts.mart_builds as b on b.mart_name = m.mart_name
+    ) as mart_currency""")
+    columns.append("(select count(*) from (select 1 from marts.dim_store limit 1) as d) "
+                   "as dim_store_seen")
+    return ",\n    ".join(columns)
+
+
+def health_from_row(row: Row) -> dict[str, dict[str, Any]]:
+    """The marts' state from a row with ``health_columns``."""
+    out: dict[str, dict[str, Any]] = {
+        name: {
+            "readable": True,
+            "current": bool(row["mart_currency"][name]),
+            "data_through": row[f"{name}_end"],
+        }
+        for name in _HEALTH
+    }
+    out["dim_store"] = {"readable": True, "current": True, "data_through": None}
+    return out
 UNREADABLE = {"readable": False, "current": False, "data_through": None}
 
 
 def _probe(engine: Engine, name: str, sql: str) -> Row | None:
     """One statement; None when the mart cannot be read."""
     try:
-        with engine.connect() as conn:
-            row = conn.execute(text(sql)).mappings().first()
+        rows = _execute(engine, sql, {})
     except ProgrammingError as exc:
-        logger.warning("mart_unreadable", mart=name, pgcode=getattr(exc.orig, "pgcode", None),
-                       error_type=type(exc.orig).__name__)
+        _unreadable(name, exc)
         return None
-    return {} if row is None else dict(row)
+    return rows[0] if rows else {}
+
+
+def _probe_mart(
+    engine: Engine, table: Table, end_sql: str, source: str
+) -> dict[str, Any]:
+    """One mart's state, judged by the summaries' rule: its build row,
+    or its own rows when the database has no marts.mart_builds yet. A
+    mart without a column the summaries read counts as unreadable."""
+    name = table.name
+    built = (
+        f"select ({end_sql}) as mart_end, {_has_columns(table)}, currency.mart_current "
+        f"from ({_built(name)}) as currency"
+    )
+    try:
+        row = _execute(engine, built, {})[0]
+        current = bool(row["mart_current"])
+    except ProgrammingError as exc:
+        if getattr(exc.orig, "pgcode", None) != UNDEFINED_TABLE:
+            _unreadable(name, exc)
+            return UNREADABLE
+        by_rows = _probe(engine, name, f"select ({end_sql}) as mart_end, "
+                                       f"{_has_columns(table)}, {_row_currency(name, source)}")
+        if by_rows is None:
+            return UNREADABLE
+        row, current = by_rows, _rows_current(by_rows)
+    return {"readable": True, "current": current, "data_through": row["mart_end"]}
 
 
 def health(engine: Engine) -> dict[str, dict[str, Any]]:
     """For each mart the summaries read: readable, current (judged as the
     summaries judge it, so it says whether they answer from the mart)
-    and its last date. One statement per mart, so one unreadable mart
-    does not hide the others. Connection errors propagate."""
-    out: dict[str, dict[str, Any]] = {}
-    for name, (end_sql, source) in _HEALTH.items():
-        row = _probe(engine, name, f"select ({end_sql}) as mart_end, {_currency(name, source)}")
-        out[name] = UNREADABLE if row is None else {
-            "readable": True, "current": _is_current(row), "data_through": row["mart_end"],
-        }
+    and its last date. One statement per mart (two without
+    marts.mart_builds), so one unreadable mart does not hide the others:
+    the fallback when /health's single statement fails. Connection
+    errors propagate."""
+    out = {
+        name: _probe_mart(engine, table, end_sql, source)
+        for name, (table, end_sql, source) in _HEALTH.items()
+    }
     readable = _probe(engine, "dim_store", "select 1 from marts.dim_store limit 1") is not None
     out["dim_store"] = {"readable": readable, "current": readable, "data_through": None}
     return out

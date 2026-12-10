@@ -24,9 +24,12 @@ from app.main import app
 from app.services import grocery_source, mart_summaries, response_cache, summaries
 from tests.integration import grocery_db
 
-STORE_IDS = sorted(
-    int(s) for s in pd.read_parquet(grocery_db.FIXTURES / "dim_stores.parquet")["store_id"]
-)
+_DIMS = pd.read_parquet(grocery_db.FIXTURES / "dim_stores.parquet")
+_LAST_DATE = max(pd.read_parquet(grocery_db.FIXTURES / "store_daily_metrics.parquet")["date"])
+_OPENED = _DIMS["open_date"].map(str) <= _LAST_DATE.isoformat()
+# The stores open by the last date have pages; the chain's later stores do not.
+STORE_IDS = sorted(int(s) for s in _DIMS.loc[_OPENED, "store_id"])
+NOT_YET_OPEN = sorted(int(s) for s in _DIMS.loc[~_OPENED, "store_id"])
 DEPARTMENT_IDS = sorted(
     int(d)
     for d in pd.read_parquet(grocery_db.FIXTURES / "department_daily_metrics.parquet")[
@@ -53,7 +56,8 @@ EXCEPTIONS_PARAMETERS = [
     "/summary/exceptions?start_date=2030-01-01",
 ]
 NOT_FOUND = [
-    f"/summary/stores/{max(STORE_IDS) + 1}",
+    f"/summary/stores/{max(_DIMS['store_id']) + 1}",
+    *[f"/summary/stores/{s}" for s in NOT_YET_OPEN],
     f"/summary/departments/{max(DEPARTMENT_IDS) + 1}",
 ]
 ENVELOPE = ("freshness", "served_from")
@@ -257,8 +261,21 @@ def _reload_with_store_raised(engine, day, store_id, amount) -> int:
 
 
 def _rebuilt(engine, run_id, *marts) -> None:
-    """What a build leaves behind for the marts it got through: they
+    """What a build leaves behind for the marts it got through: their
+    rows in marts.mart_builds (and, for the table marts, every row)
     reflect ``run_id``. The others keep the load they were built from."""
+    grocery_db.record_builds(engine, run_id, *marts)
+    with engine.begin() as conn:
+        for mart in marts:
+            if mart != "exception_list":
+                conn.execute(
+                    text(f"UPDATE marts.{mart} SET source_load_id = :run"), {"run": run_id}
+                )
+
+
+def _rows_say(engine, run_id, *marts) -> None:
+    """Set the per-row source_load_id only, leaving marts.mart_builds as
+    it was."""
     with engine.begin() as conn:
         for mart in marts:
             conn.execute(text(f"UPDATE marts.{mart} SET source_load_id = :run"), {"run": run_id})
@@ -298,14 +315,75 @@ def test_serving_marts_behind_the_latest_load_are_answered_from_the_landing_tabl
     assert health["marts"]["exception_list"]["current"] is True
 
 
+def test_a_mart_is_judged_by_its_build_row_not_by_its_rows(
+    client, use_database, restore_canonical
+):
+    """marts.mart_builds is the one record of what a mart reflects. Rows
+    that name the latest load do not make a mart current when its build
+    row is behind (exception_list no longer carries the column at all)."""
+    day = date(2025, 6, 15)
+    run_id = _reload_with_store_raised(use_database, day, STORE_IDS[0], 1000)
+    _rows_say(use_database, run_id, "dashboard_summary", "store_summary", "department_summary")
+    response_cache.clear()
+    for path in ["/summary/dashboard", "/summary/stores", "/summary/departments"]:
+        assert _get(client, path)["served_from"] == "landing", path
+    health = _get(client, "/health")["grocery_pipeline"]
+    assert health["served_from"] == "landing"
+    assert not any(m["current"] for name, m in health["marts"].items() if name != "dim_store")
+
+
+def test_a_mart_with_no_build_row_is_answered_from_the_landing_tables(
+    client, use_database, restore_marts
+):
+    """A mart never built by a release that writes marts.mart_builds."""
+    with use_database.begin() as conn:
+        conn.execute(text("DELETE FROM marts.mart_builds WHERE mart_name = 'dashboard_summary'"))
+    assert _get(client, "/summary/dashboard")["served_from"] == "landing"
+    assert _get(client, "/summary/stores")["served_from"] == "mart"
+    marts = _get(client, "/health")["grocery_pipeline"]["marts"]
+    assert marts["dashboard_summary"] == {**marts["dashboard_summary"], "current": False}
+    assert marts["store_summary"]["current"] is True
+
+
+def test_without_the_build_table_each_mart_is_judged_by_its_own_rows(
+    client, use_database, restore_marts, restore_canonical, monkeypatch
+):
+    """The API deploys before the ETL's first build that creates
+    marts.mart_builds: the marts of the earlier release still carry
+    source_load_id on every row, and that check still decides."""
+    with use_database.begin() as conn:
+        conn.execute(text("DROP TABLE marts.mart_builds"))
+        # exception_list as the earlier release built it.
+        conn.execute(text("ALTER TABLE marts.exception_list ADD COLUMN source_load_id bigint"))
+        conn.execute(text(
+            "UPDATE marts.exception_list SET source_load_id = "
+            "(SELECT max(run_id) FROM ops.pipeline_runs)"
+        ))
+    for path in PORTAL_PATHS:
+        assert _get(client, path)["served_from"] == "mart", path
+    assert _get(client, "/health")["grocery_pipeline"]["served_from"] == "mart"
+
+    day = date(2025, 6, 15)
+    run_id = _reload_with_store_raised(use_database, day, STORE_IDS[0], 1000)
+    _rows_say(use_database, run_id, "department_summary", "exception_list")
+    response_cache.clear()
+    assert _get(client, "/summary/dashboard")["served_from"] == "landing"
+    assert _get(client, "/summary/departments")["served_from"] == "mart"
+    assert _get(client, "/summary/exceptions")["served_from"] == "mart"
+    marts = _get(client, "/health")["grocery_pipeline"]["marts"]
+    assert [marts[m]["current"] for m in grocery_db.SERVING_MARTS] == [False, False, True, True]
+
+
 def test_marts_built_before_source_load_id_are_answered_from_the_landing_tables(
     client, use_database, restore_marts, monkeypatch
 ):
-    """A database whose last build predates the column: not current."""
+    """A database whose last build predates both the build table and the
+    column: not current."""
     marts = ["dashboard_summary", "store_summary", "department_summary", "exception_list"]
     with use_database.begin() as conn:
+        conn.execute(text("DROP TABLE marts.mart_builds"))
         for mart in marts:
-            conn.execute(text(f"ALTER TABLE marts.{mart} DROP COLUMN source_load_id"))
+            conn.execute(text(f"ALTER TABLE marts.{mart} DROP COLUMN IF EXISTS source_load_id"))
     for path in PORTAL_PATHS:
         body = _get(client, path)
         assert body["served_from"] == "landing", path
@@ -441,3 +519,36 @@ def test_marts_without_a_grant_are_answered_from_the_landing_tables(
     for path, body in bodies.items():
         assert (body["served_from"], body["freshness"]["source"]) == ("landing", "database")
         assert _figures(body) == _figures(_from_files(client, monkeypatch, path))
+
+
+def test_landing_lists_trade_areas_in_the_marts_profile_order(
+    client, use_database, restore_canonical
+):
+    """The mart orders trade areas by the ETL's profiles file. The landing
+    fallback takes that order from the dashboard mart's rows (current or
+    not), so a fourth profile ordered first in the file comes first from
+    both, with no code change."""
+    new = "rural-town"
+    with use_database.begin() as conn:
+        conn.execute(
+            text("UPDATE grocery.dim_stores SET trade_area_profile = :p "
+                 "WHERE store_id BETWEEN 21 AND 24"),
+            {"p": new},
+        )
+        # What the next build writes: the new profile first in display order.
+        conn.execute(text("UPDATE marts.dashboard_summary SET sort_order = sort_order + 1 "
+                          "WHERE section = 'trade_area'"))
+        conn.execute(text(
+            "INSERT INTO marts.dashboard_summary (section, trade_area_profile, sort_order) "
+            "VALUES ('trade_area', :p, 1)"
+        ), {"p": new})
+        mart_order = conn.execute(text(
+            "SELECT trade_area_profile FROM marts.dashboard_summary "
+            "WHERE section = 'trade_area' ORDER BY sort_order"
+        )).scalars().all()
+    _reload_with_store_raised(use_database, date(2025, 6, 15), STORE_IDS[0], 0)
+    response_cache.clear()
+    body = _get(client, "/summary/dashboard")
+    assert body["served_from"] == "landing"
+    assert [a["trade_area_profile"] for a in body["trade_areas"]] == mart_order
+    assert mart_order[0] == new

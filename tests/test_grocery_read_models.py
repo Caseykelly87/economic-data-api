@@ -28,14 +28,16 @@ _DOC_TYPES = {
     "text": "TEXT",
     "timestamptz": "TIMESTAMP WITH TIME ZONE",
     "numeric(14, 2)": "NUMERIC(14, 2)",
+    "boolean": "BOOLEAN",
 }
 _COLUMN = re.compile(r"`([a-z_]+) (bigserial|bigint|integer|double precision|timestamptz|date|text)"
                      r"( not null)?`")
-_TABLE_ROW = re.compile(r"^\| `((?:grocery|ops)\.[a-z_]+)` \| (.*?) \| (.*?) \|$", re.M)
+_TABLE_ROW = re.compile(r"^\| `((?:grocery|ops|marts)\.[a-z_]+)` \| (.*?) \| (.*?) \|$", re.M)
 
 
 def _landing_tables() -> dict[str, list[tuple[str, str, bool]]]:
-    """Columns of the landing tables and the run log: (name, type, nullable)."""
+    """Columns of the landing tables, the run log and the build log:
+    (name, type, nullable)."""
     tables: dict[str, list[tuple[str, str, bool]]] = {}
     for name, columns, keys in _TABLE_ROW.findall(DOC):
         primary = set(re.findall(r"PK `([a-z_]+)`", keys))
@@ -88,6 +90,7 @@ def test_the_document_was_parsed():
         "grocery.anomaly_flags",
         "grocery.dim_stores",
         "ops.pipeline_runs",
+        "marts.mart_builds",
     ],
 )
 def test_landing_columns_types_nullability_and_order_match(key):

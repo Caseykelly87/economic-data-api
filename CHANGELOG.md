@@ -7,6 +7,22 @@ All notable changes to this project are recorded here. The format follows
 ## [Unreleased]
 
 ### Added
+- Chain-aware store fields: `/dim-stores` and the `store` object of `/summary/stores/{id}`
+  carry `street` (no house number), `subdivision`, `region`, `close_date` and `is_open`;
+  `/summary/stores` entries carry `street`, `subdivision`, `city`, `zip`, `region`,
+  `open_date`, `close_date` and `is_open`. Location fields are nullable (a chain without
+  places has none).
+- `store_days` (store rows, the denominator of a flag rate) on the dashboard totals and periods
+  and on `/summary/exceptions` (store rows from `window.start` to `window.end`).
+- `grocery_pipeline.chain_id` on `/health` (the chain of the latest successful run that names
+  one) and `chain_id` on each recent run; `null` before the ETL's `chain_id` column exists.
+- `scripts/check_etl_contract.py` compares the bundled fixtures' detection rules with the
+  chain's rules file;
+  `--contract` checks another copy of the contract.
+- `tests/integration/test_earlier_schema.py`: the API against the schema it deploys onto
+  (before the ETL's revision 0005 and its first build of `marts.mart_builds`).
+- `ETL_FILES_DIR` for the opt-in live parity test, to compare a database of another chain with
+  that chain's files.
 - `grocery_pipeline.recent_runs` on `/health`: the last 7 rows of `ops.pipeline_runs`, newest
   first (run id, status, macro status, trigger, start and finish times, duration, row counts),
   read in one statement. `trigger` is `null` for runs started without one and while the ETL's
@@ -41,6 +57,36 @@ All notable changes to this project are recorded here. The format follows
   pipeline run whose `macro_status` is set and not `skipped`, or `null`. It changes no status.
 
 ### Changed
+- The suite measures coverage with sys.monitoring (`.coveragerc`), loads its test data with
+  `COPY` and computes the snapshot tests' summaries once: 952 s to 159 s for the full run with
+  coverage on the same machine.
+- `docs/deploy.md` describes `DATABASE_URL_SECRET_VERSION`, the Secret Manager version of
+  `DATABASE_URL` each deploy pins (`latest` until it is set).
+- The dashboard and department period comparisons (`pop`, `yoy`) are described in the OpenAPI
+  document as whole-chain figures that include stores opened between the periods.
+- Trade areas are ordered by the ETL's profiles data instead of a list in code: the landing
+  fallback follows the dashboard mart's order, and file mode reads `trade_area_profiles.csv`
+  (bundled with the fixtures). A new profile needs no code change.
+- The summaries judge each mart by its row in `marts.mart_builds`, in the same statement that
+  reads the mart; a database without that table is judged by the per-row `source_load_id` of
+  the earlier release.
+- Stores count only while they trade, as the ETL's marts count them: a store not open by the
+  last date of the data is not in `/dim-stores` or `/summary/stores` and its page is a 404; a
+  trade area is listed only for a profile with data, its `store_count` is its stores open on
+  the last day and its `avg_sales_per_store` shares each day's sales among the stores that
+  traded that day; a department's `total_stores` counts the stores that traded. With the same
+  stores every day each figure equals the earlier one.
+- `address` on the store dimension holds the street (no house number), for clients written
+  before `street`; on a database not yet migrated it is the earlier street line.
+- The bundled fixtures are the knot-shore chain (the chain the live site serves): 24 stores
+  open by 2025-12-31 and 10 opening later, 16,081 store-days, 1,289 flags. Fixture-mode figures
+  change accordingly; the test marts are captured from the ETL's build of the same window.
+- `/health` reads the database in three statements (the data state, the grocery half, the macro
+  half) instead of fourteen; the macro half's last-refresh query also shows the database
+  answers.
+- The `/health` trigger examples name the values the platform records: `cloud-scheduler`,
+  `github-schedule`, `manual` and `compose-rehearsal`.
+- `requirements-dev.txt` includes `requirements.txt`.
 - Summary figures are computed from exact decimals and rounded half away from zero, as the
   marts do, in the landing fallback and from the files. An exact half cent (common in an average
   over two stores) used to round either way depending on the float sum. No figure on the frozen

@@ -1,11 +1,11 @@
 """Contract tests pinning the ETL -> API boundary.
 
 The bundled parquets at ``app/fixtures/`` are byte-identical (verified by
-SHA-256) with the ETL's canonical output at ``data/processed/canonical/`` ,
-the same artifacts the ETL's own ``test_sim_engine_contract.py`` exercises.
-This file treats them as a fixed upstream contract and asserts that the
-API's read/serve pipeline returns specific, independently-known values for
-them.
+SHA-256) with what the ETL's ``scripts/build_canonical_fixtures.py``
+writes for the knot-shore chain's frozen window (the command is with the
+hashes below). This file treats them as a fixed upstream contract and
+asserts that the API's read/serve pipeline returns specific,
+independently-known values for them.
 
 A failure here means one of: the ETL changed its canonical output schema or
 values, the API's read pipeline silently transformed a value, the schema
@@ -50,24 +50,31 @@ DEPARTMENTS_PER_STORE = 10
 # Maps each live-path setting to its canonical filename.
 CANONICAL_FILES = {spec.setting: spec.filename for spec in GROCERY_FILES.values()}
 
-# SHA-256 of each bundled fixture, as reported by the ETL for its
-# data/processed/canonical/ output at commit 316dc8c (two-year window,
-# 2024-01-01 to 2025-12-31). They are computed on the ETL side and pinned
-# here, so the test compares against an independent value rather than a
-# re-hash of the same bytes. detection_quality.json comes from the ETL
-# branch feature/warehouse-models-and-holdout-evaluation, which adds the
-# holdout evaluation; the four parquet files are unchanged by it.
+# SHA-256 of each bundled fixture: the knot-shore chain (the chain the
+# live site serves, so fixture mode shows the same stores), two-year
+# window 2024-01-01 to 2025-12-31. Built by the ETL at commit 2be6147 with
+#   python scripts/build_canonical_fixtures.py --sim-output-root <tree>
+#     --output-dir <dir> --rules-path config/chains/knot-shore/detection_rules.yaml
+#     --training-seed 42 --holdout-sim-output-root <seed 43 tree> --holdout-seed 43
+# from simulator trees (commit 6cd5cab) made with
+#   knot-shore init --chain knot-shore --seed S --output <tree>
+#   knot-shore backfill --chain knot-shore --seed S --output <tree>
+#     --start-date 2024-01-01 --days 731
+# for S = 42 and 43. The same rows are what the ETL's backfill of that
+# tree loads into the landing tables. Pinned here so the test compares
+# against values computed on the ETL side, not a re-hash of the same
+# bytes.
 EXPECTED_FIXTURE_SHA256 = {
     "store_daily_metrics.parquet":
-        "3b0f6c16796ed3b66f6922b3982c73be8a1a7744a60e36cef8626630daf4e41e",
+        "31bd0cd953d7db5f88da413d33434c91eb9c31e7c83ac1b3015cb037eb87a093",
     "department_daily_metrics.parquet":
-        "9548c3d3f7cc17774bcf046a6d633b434492e03fd098859e7a37d5c5093b69a5",
+        "7ea65d1146b2c6e0406c6575c7f4785fde4de4e17d0e1adf0e8c98e6a670a2f6",
     "dim_stores.parquet":
-        "000c99476fb0e34de1e659b80bf5cd86e992a4f99b6734a5ce8ae5c0c172f1fc",
+        "73d6388ed2f40caecec6aa551c53c28ed0d9f77dddecdd78f8acd5b82b39573d",
     "anomaly_flags.parquet":
-        "9df0edb00f1bf94ab886b4d282ec6dec3d1ce7107c72e610ac718fe18b080c60",
+        "4a0265707352e23973bd617e07139e9d9ea07bc13e3e898ca62fc451baac5019",
     "detection_quality.json":
-        "3e8de873aff3b1f7ee020b315195c5cd1ccf4c9f8afd495feefe9d347fc364f3",
+        "7719d0d9ce2ddc9b88dd17e386fdc1961dbdf56df5466206b7944d9739850628",
 }
 
 # Extensions Git's autocrlf treats as text and normalizes to LF in the
@@ -236,7 +243,8 @@ def test_api_dim_stores_enforces_string_identifier_schema(client):
     and so never run it.
     """
     rows = client.get("/dim-stores").json()
-    assert len(rows) == 8
+    # The 24 stores open by 2025-12-31, the bundled data's last date.
+    assert len(rows) == 24
     by_id = {r["store_id"]: r for r in rows}
 
     store1 = by_id[1]

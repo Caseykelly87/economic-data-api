@@ -39,10 +39,9 @@ def _load_script(name: str):
 
 check_etl_contract = _load_script("check_etl_contract")
 CONTRACT_PATH = REPO_ROOT / "tests" / "contracts" / "etl_contract.json"
-CONTRACT = {
-    name: entry["value"]
-    for name, entry in json.loads(CONTRACT_PATH.read_text(encoding="utf-8"))["constants"].items()
-}
+CONTRACT_FILE = json.loads(CONTRACT_PATH.read_text(encoding="utf-8"))
+CONTRACT = {name: entry["value"] for name, entry in CONTRACT_FILE["constants"].items()}
+FIXTURES = CONTRACT_FILE["fixtures"]
 
 
 def test_rule_id_filter_accepts_exactly_the_etl_rule_ids():
@@ -76,11 +75,47 @@ def test_detection_thresholds_match_the_etl():
         (StoreMetricOut, "STORE_DAILY_METRICS_COLUMNS"),
         (DepartmentMetricOut, "DEPARTMENT_DAILY_METRICS_COLUMNS"),
         (AnomalyFlagOut, "ANOMALY_FLAG_COLUMNS"),
-        (StoreDimensionOut, "DIM_STORES_FULL_COLUMNS"),
     ],
 )
 def test_response_fields_match_the_etl_columns(model, constant):
     assert list(model.model_fields) == CONTRACT[constant]
+
+
+# Fields the store dimension serves beyond the ETL's columns: the street
+# under its earlier name, for clients written before street existed, and
+# whether the store still trades on the last date of the data.
+STORE_DIMENSION_EXTRAS = ["address", "is_open"]
+
+
+def test_store_dimension_serves_every_etl_column_in_order_then_its_extras():
+    columns = CONTRACT["DIM_STORES_FULL_COLUMNS"]
+    fields = list(StoreDimensionOut.model_fields)
+    assert fields == [*columns, *STORE_DIMENSION_EXTRAS]
+
+
+def test_the_bundled_profiles_file_lists_every_bundled_profile():
+    """File mode orders trade areas by the profiles file bundled with the
+    fixtures (the ETL's file, copied with them); it must know each profile
+    the bundled stores have."""
+    import csv
+
+    import pandas as pd
+
+    fixtures = REPO_ROOT / "app" / "fixtures"
+    with (fixtures / "trade_area_profiles.csv").open(encoding="utf-8", newline="") as handle:
+        listed = {row["trade_area_profile"] for row in csv.DictReader(handle)}
+    dims = pd.read_parquet(fixtures / "dim_stores.parquet")
+    assert set(dims["trade_area_profile"]) <= listed
+
+
+def test_the_bundled_files_are_the_chain_the_contract_names():
+    """The fixtures, the captured marts and the contract agree on the chain;
+    the contract also pins the detection rules the bundled flags came from."""
+    marts = json.loads(
+        (REPO_ROOT / "tests" / "fixtures" / "marts" / "manifest.json").read_text(encoding="utf-8")
+    )
+    assert marts["chain_id"] == FIXTURES["chain_id"] == "knot-shore"
+    assert FIXTURES["detection_rules"]["file"] == "config/chains/knot-shore/detection_rules.yaml"
 
 
 # --- scripts/check_etl_contract.py ------------------------------------------
@@ -103,7 +138,15 @@ def _fake_etl(root: Path, contract: dict) -> Path:
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text("".join(lines), encoding="utf-8")
     _fake_mart_contracts(root, PINNED_MARTS)
+    rules = root / FIXTURES["detection_rules"]["file"]
+    rules.parent.mkdir(parents=True, exist_ok=True)
+    rules.write_bytes(RULES_TEXT)
     return root
+
+
+# Stands in for the ETL's rules file; its SHA-256 replaces the pinned one
+# in the contract the fake tree is checked against.
+RULES_TEXT = b"rules: []\n"
 
 
 PINNED_MARTS = check_etl_contract.pinned_marts(
@@ -125,9 +168,20 @@ def _fake_mart_contracts(root: Path, marts: dict) -> None:
     path.write_text("".join(lines), encoding="utf-8")
 
 
-def _run_check(etl_root: Path) -> subprocess.CompletedProcess:
+def _run_check(etl_root: Path, rules_sha256: str | None = None) -> subprocess.CompletedProcess:
+    """Run the script against ``etl_root`` with a copy of the contract whose
+    pinned rules hash is the fake tree's (or ``rules_sha256``)."""
+    import hashlib
+
+    contract = json.loads(CONTRACT_PATH.read_text(encoding="utf-8"))
+    contract["fixtures"]["detection_rules"]["sha256"] = (
+        rules_sha256 or hashlib.sha256(RULES_TEXT).hexdigest()
+    )
+    pinned = etl_root / "contract.json"
+    pinned.write_text(json.dumps(contract), encoding="utf-8")
     return subprocess.run(
-        [sys.executable, str(REPO_ROOT / "scripts" / "check_etl_contract.py"), str(etl_root)],
+        [sys.executable, str(REPO_ROOT / "scripts" / "check_etl_contract.py"), str(etl_root),
+         "--contract", str(pinned)],
         capture_output=True,
         text=True,
     )
@@ -172,3 +226,12 @@ def test_check_script_fails_when_a_mart_has_no_contract(tmp_path):
     result = _run_check(root)
     assert result.returncode == 1
     assert "DRIFT  marts.exception_list: no dbt contract" in result.stdout
+
+
+def test_check_script_fails_when_the_fixture_chain_rules_change(tmp_path):
+    """The bundled flags came from these rules; a refit in the ETL means
+    the fixtures must be rebuilt."""
+    result = _run_check(_fake_etl(tmp_path, CONTRACT), rules_sha256="0" * 64)
+    assert result.returncode == 1
+    assert "DRIFT  fixtures" in result.stdout
+    assert FIXTURES["detection_rules"]["file"] in result.stdout

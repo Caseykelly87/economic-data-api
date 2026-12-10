@@ -16,8 +16,15 @@ GitHub authenticates to Google Cloud with workload identity federation. No servi
 | `GCP_REGION` | no | defaults to `us-central1` |
 | `ARTIFACT_REGISTRY_REPOSITORY` | no | Docker repository in Artifact Registry; defaults to `knot-shore` |
 | `CLOUD_RUN_SERVICE` | no | service name; defaults to `economic-data-api` |
+| `DATABASE_URL_SECRET_VERSION` | no | the Secret Manager version of `DATABASE_URL` the service reads (a number such as `3`); defaults to `latest` |
 
 No GitHub secrets are needed.
+
+## Which database the service reads
+
+Each deploy sets the service's `DATABASE_URL` from the Secret Manager secret of that name, at the version `DATABASE_URL_SECRET_VERSION` names. With a version number the revision reads exactly that version: an instance that starts later (the service scales to zero, so every cold start is one) gets the same connection string, and adding a new version to the secret changes nothing until a deploy asks for it. Switching databases is then deliberate: add the new version, set the variable to its number, and run the Deploy workflow by hand (Actions, Deploy, Run workflow on `main`); to go back, set the variable to the previous number and deploy again.
+
+Without the variable the deploy asks for `latest`, which Cloud Run resolves at each instance start: a newly added version reaches the live service at its next cold start, before any deploy. Set the variable before adding a version you do not want served yet.
 
 ## Roles
 
@@ -42,7 +49,7 @@ Run once by a person with project owner rights, in this order. The commands are 
 4. Create the workload identity pool and an OIDC provider for `https://token.actions.githubusercontent.com`: `gcloud iam workload-identity-pools create`, then `gcloud iam workload-identity-pools providers create-oidc` with an attribute mapping for `repository` and `ref` and an attribute condition that accepts only this repository and its main branch: `assertion.repository == '<owner>/economic-data-api' && assertion.ref == 'refs/heads/main'`. Tokens from forks, pull requests or other branches are then refused by Google Cloud as well as by the workflow.
 5. Let the provider act as the deploy account: `gcloud iam service-accounts add-iam-policy-binding` on the deploy account, role `roles/iam.workloadIdentityUser`, member the provider's `principalSet` for `attribute.repository/<owner>/economic-data-api`.
 6. Grant the deploy account its roles: `gcloud artifacts repositories add-iam-policy-binding` (writer) and `gcloud iam service-accounts add-iam-policy-binding` on the runtime account (`roles/iam.serviceAccountUser`).
-7. Create the secret and its first version: `gcloud secrets create DATABASE_URL`, `gcloud secrets versions add DATABASE_URL --data-file=-`, then `gcloud secrets add-iam-policy-binding DATABASE_URL` for the runtime account (`roles/secretmanager.secretAccessor`).
+7. Create the secret and its first version: `gcloud secrets create DATABASE_URL`, `gcloud secrets versions add DATABASE_URL --data-file=-` (note the version number it prints for `DATABASE_URL_SECRET_VERSION`), then `gcloud secrets add-iam-policy-binding DATABASE_URL` for the runtime account (`roles/secretmanager.secretAccessor`).
 8. Create the service once, so its IAM can be set before the first workflow run: `gcloud run deploy <service>` with the public placeholder image `us-docker.pkg.dev/cloudrun/container/hello`, `--no-allow-unauthenticated`, `--service-account=<runtime account>`.
 9. Make it public: `gcloud run services add-iam-policy-binding <service>` with member `allUsers` and role `roles/run.invoker`. Grant the deploy account `roles/run.developer` on the same service the same way.
 10. Set the repository variables. The next push to `main` that passes Tests deploys; so does a manual run.
