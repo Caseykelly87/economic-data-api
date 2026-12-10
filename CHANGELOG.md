@@ -7,6 +7,10 @@ All notable changes to this project are recorded here. The format follows
 ## [Unreleased]
 
 ### Added
+- `severity`, `rule_id` and `store_id` on `/summary/exceptions`. `items`, `total`, `returned` and
+  `truncated` follow the filters; `severity_counts`, `rule_ids`, `store_ids` and `store_days` still
+  describe the whole date range. An unknown `severity` is 422; an unknown `rule_id` or `store_id`
+  gives an empty page. The marts, the landing tables and the files answer alike.
 - Chain-aware store fields: `/dim-stores` and the `store` object of `/summary/stores/{id}`
   carry `street` (no house number), `subdivision`, `region`, `close_date` and `is_open`;
   `/summary/stores` entries carry `street`, `subdivision`, `city`, `zip`, `region`,
