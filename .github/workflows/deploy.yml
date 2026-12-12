@@ -4,9 +4,11 @@ name: Deploy
 # Cloud Run after the Tests workflow passes for a push to this
 # repository's main branch, or on demand from main. The new revision
 # gets no traffic until its /health, called on the revision's own tagged
-# URL, says it reads the database (mode "database") and serves the marts
-# (served_from "mart"); any failure before that leaves traffic on the
-# revision that had it. Code from forks or
+# URL, answers 200 and says it reads the database (mode "database",
+# served_from "mart" or "landing", never the bundled files); any failure
+# before that leaves traffic on the revision that had it. Marts that are
+# behind the latest load do not block a deploy: landing is still the
+# database, and that is when a fix may need deploying. Code from forks or
 # pull requests never reaches the steps that hold cloud credentials: the
 # job requires the triggering run to be a push to main in this
 # repository. Authentication is workload identity federation, and the
@@ -125,8 +127,9 @@ jobs:
 
       # A revision that falls back to the bundled files answers /health
       # with 200, so the status code alone proves nothing: the body must
-      # say database and mart. Retries cover a cold start and a database
-      # compute that is waking up.
+      # say database mode, served from the marts or the landing tables.
+      # served_from and on_target go to the job summary as information.
+      # Retries cover a cold start and a database compute that is waking up.
       - name: Require database mode on the new revision
         env:
           URL: ${{ steps.candidate.outputs.url }}
@@ -134,17 +137,24 @@ jobs:
           for attempt in 1 2 3 4 5; do
             if curl --fail --silent --show-error --max-time 60 "${URL}/health" > health.json \
               && python3 -c "
-          import json, sys
+          import json, os, sys
           g = json.load(open('health.json'))['grocery_pipeline']
-          print('grocery mode:', g['mode'], 'served from:', g['served_from'],
-                'reason:', g['reason'], 'data through:', g['data_through'])
-          sys.exit(0 if (g['mode'], g['served_from']) == ('database', 'mart') else 1)
+          line = (f\"grocery mode: {g['mode']}, served_from: {g['served_from']}, \"
+                  f\"on_target: {g['on_target']}, reason: {g['reason']}, \"
+                  f\"data_through: {g['data_through']}\")
+          print(line)
+          summary = os.environ.get('GITHUB_STEP_SUMMARY')
+          if summary:
+              with open(summary, 'a') as out:
+                  out.write('New revision /health: ' + line + chr(10))
+          ok = g['mode'] == 'database' and g['served_from'] in ('mart', 'landing')
+          sys.exit(0 if ok else 1)
           "; then
               exit 0
             fi
             sleep 15
           done
-          echo "The new revision does not serve the database marts; traffic stays where it was." >&2
+          echo "The new revision does not read the database; traffic stays where it was." >&2
           exit 1
 
       - name: Move traffic to the new revision

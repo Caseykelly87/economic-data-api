@@ -122,8 +122,8 @@ All notable changes to this project are recorded here. The format follows
   `Retry-After: 5`), not down; it no longer sends the API to the files for 30 seconds.
 - The summary cache is sized from the store and department counts (pages plus 8, at least 32);
   a full pass over the 38 pages of the 24-store chain no longer evicts itself.
-- The deploy moves traffic to a new revision only after its `/health` reports `mode: database`
-  and `served_from: mart`.
+- The deploy moves traffic to a new revision only after its `/health` answers 200 with
+  `mode: database` (`served_from` `mart` or `landing`).
 - CI runs with a read-only token, pins actions to commits and fails on any dependency advisory
   not listed in `.github/audit-allowlist.txt`.
 - The README no longer lists `http_requests_inprogress`, which `/metrics` does not expose.
