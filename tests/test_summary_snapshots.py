@@ -65,10 +65,9 @@ def test_each_file_is_the_response_without_its_envelope(fetch, tmp_path):
         assert hashlib.sha256(data).hexdigest() == entry["sha256"]
         assert len(data) == entry["bytes"]
         body = fetch(entry["request"])
-        assert set(body) - set(json.loads(data)) == {"freshness", "served_from"}
-        assert json.loads(data) == {
-            k: v for k, v in body.items() if k not in ("freshness", "served_from")
-        }
+        envelope = {"freshness", "served_from", "data_through"}
+        assert set(body) - set(json.loads(data)) == envelope
+        assert json.loads(data) == {k: v for k, v in body.items() if k not in envelope}
         assert data.endswith(b"\n") and b"\r\n" not in data
 
 
