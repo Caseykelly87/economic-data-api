@@ -187,6 +187,19 @@
             "title": "Daily Trend",
             "type": "array"
           },
+          "data_through": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Latest date in the store daily metrics of the source that answered; null when it has no rows. A range past this date has no rows in this response because the source ends here.",
+            "title": "Data Through"
+          },
           "freshness": {
             "$ref": "#/components/schemas/FreshnessOut"
           },
@@ -250,6 +263,7 @@
           "periods",
           "trade_areas",
           "served_from",
+          "data_through",
           "freshness"
         ],
         "title": "DashboardOut",
@@ -275,6 +289,19 @@
             "title": "Daily Sales Trend",
             "type": "array"
           },
+          "data_through": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Latest date in the store daily metrics of the source that answered; null when it has no rows. A range past this date has no rows in this response because the source ends here.",
+            "title": "Data Through"
+          },
           "end_date": {
             "format": "date",
             "title": "End Date",
@@ -286,6 +313,15 @@
             },
             "title": "Exception Count By Severity",
             "type": "array"
+          },
+          "served_from": {
+            "description": "What answered: 'landing' (the database's landing tables) or 'fixture' (the bundled files, or live files when no database is configured).",
+            "enum": [
+              "landing",
+              "fixture"
+            ],
+            "title": "Served From",
+            "type": "string"
           },
           "start_date": {
             "format": "date",
@@ -316,7 +352,9 @@
           "average_labor_cost_pct",
           "top_stores_by_revenue",
           "exception_count_by_severity",
-          "daily_sales_trend"
+          "daily_sales_trend",
+          "served_from",
+          "data_through"
         ],
         "title": "DashboardSummaryOut",
         "type": "object"
@@ -469,6 +507,19 @@
             "title": "Daily Trend",
             "type": "array"
           },
+          "data_through": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Latest date in the store daily metrics of the source that answered; null when it has no rows. A range past this date has no rows in this response because the source ends here.",
+            "title": "Data Through"
+          },
           "data_window": {
             "$ref": "#/components/schemas/DateWindow"
           },
@@ -519,6 +570,7 @@
           "daily_trend",
           "deduplication",
           "served_from",
+          "data_through",
           "freshness"
         ],
         "title": "DepartmentDetailOut",
@@ -786,6 +838,19 @@
       },
       "DepartmentsOut": {
         "properties": {
+          "data_through": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Latest date in the store daily metrics of the source that answered; null when it has no rows. A range past this date has no rows in this response because the source ends here.",
+            "title": "Data Through"
+          },
           "deduplication": {
             "$ref": "#/components/schemas/Deduplication"
           },
@@ -825,6 +890,7 @@
           "departments",
           "deduplication",
           "served_from",
+          "data_through",
           "freshness"
         ],
         "title": "DepartmentsOut",
@@ -993,6 +1059,19 @@
       },
       "ExceptionsOut": {
         "properties": {
+          "data_through": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Latest date in the store daily metrics of the source that answered; null when it has no rows. A range past this date has no rows in this response because the source ends here.",
+            "title": "Data Through"
+          },
           "freshness": {
             "$ref": "#/components/schemas/FreshnessOut"
           },
@@ -1076,6 +1155,7 @@
           "store_days",
           "items",
           "served_from",
+          "data_through",
           "freshness"
         ],
         "title": "ExceptionsOut",
@@ -1140,7 +1220,7 @@
             "type": "string"
           },
           "stale": {
-            "description": "Database mode only: data_through is more than 2 days before today's date in America/Chicago. Always false for the bundled files.",
+            "description": "True when the data cannot be current: in database mode, data_through is more than 2 days before today's date in America/Chicago; with a database configured but not serving (reason set), always. False for files with no database configured.",
             "title": "Stale",
             "type": "boolean"
           }
@@ -1360,6 +1440,7 @@
             "type": "string"
           },
           "stale": {
+            "description": "True when the data cannot be current: the database's data is more than 2 days behind today in America/Chicago, or a database is configured but not serving (reason says why). False for files with no database configured.",
             "title": "Stale",
             "type": "boolean"
           },
@@ -1827,6 +1908,19 @@
       },
       "PaginatedAnomaliesOut": {
         "properties": {
+          "data_through": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Latest date in the store daily metrics of the source that answered; null when it has no rows. A range past this date has no rows in this response because the source ends here.",
+            "title": "Data Through"
+          },
           "items": {
             "items": {
               "$ref": "#/components/schemas/AnomalyFlagOut"
@@ -1842,6 +1936,15 @@
             "title": "Offset",
             "type": "integer"
           },
+          "served_from": {
+            "description": "What answered: 'landing' (the database's landing tables) or 'fixture' (the bundled files, or live files when no database is configured).",
+            "enum": [
+              "landing",
+              "fixture"
+            ],
+            "title": "Served From",
+            "type": "string"
+          },
           "total": {
             "title": "Total",
             "type": "integer"
@@ -1851,13 +1954,28 @@
           "total",
           "limit",
           "offset",
-          "items"
+          "items",
+          "served_from",
+          "data_through"
         ],
         "title": "PaginatedAnomaliesOut",
         "type": "object"
       },
       "PaginatedDepartmentMetricsOut": {
         "properties": {
+          "data_through": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Latest date in the store daily metrics of the source that answered; null when it has no rows. A range past this date has no rows in this response because the source ends here.",
+            "title": "Data Through"
+          },
           "items": {
             "items": {
               "$ref": "#/components/schemas/DepartmentMetricOut"
@@ -1873,6 +1991,15 @@
             "title": "Offset",
             "type": "integer"
           },
+          "served_from": {
+            "description": "What answered: 'landing' (the database's landing tables) or 'fixture' (the bundled files, or live files when no database is configured).",
+            "enum": [
+              "landing",
+              "fixture"
+            ],
+            "title": "Served From",
+            "type": "string"
+          },
           "total": {
             "title": "Total",
             "type": "integer"
@@ -1882,7 +2009,9 @@
           "total",
           "limit",
           "offset",
-          "items"
+          "items",
+          "served_from",
+          "data_through"
         ],
         "title": "PaginatedDepartmentMetricsOut",
         "type": "object"
@@ -1920,6 +2049,19 @@
       },
       "PaginatedStoreMetricsOut": {
         "properties": {
+          "data_through": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Latest date in the store daily metrics of the source that answered; null when it has no rows. A range past this date has no rows in this response because the source ends here.",
+            "title": "Data Through"
+          },
           "items": {
             "items": {
               "$ref": "#/components/schemas/StoreMetricOut"
@@ -1935,6 +2077,15 @@
             "title": "Offset",
             "type": "integer"
           },
+          "served_from": {
+            "description": "What answered: 'landing' (the database's landing tables) or 'fixture' (the bundled files, or live files when no database is configured).",
+            "enum": [
+              "landing",
+              "fixture"
+            ],
+            "title": "Served From",
+            "type": "string"
+          },
           "total": {
             "title": "Total",
             "type": "integer"
@@ -1944,7 +2095,9 @@
           "total",
           "limit",
           "offset",
-          "items"
+          "items",
+          "served_from",
+          "data_through"
         ],
         "title": "PaginatedStoreMetricsOut",
         "type": "object"
@@ -2281,6 +2434,46 @@
         "title": "SeriesOut",
         "type": "object"
       },
+      "ServiceUnavailableOut": {
+        "description": "The 503 body when a configured database is not serving and the\nrequest reaches past the bundled files, or the database is busy.",
+        "properties": {
+          "data_through": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Last date the bundled files cover; null when they cannot be read.",
+            "title": "Data Through"
+          },
+          "detail": {
+            "title": "Detail",
+            "type": "string"
+          },
+          "reason": {
+            "description": "'unreachable': no connection; 'error': the database answered with an error; 'empty': it has no grocery rows; 'busy': it is starting up, full or slow.",
+            "enum": [
+              "unreachable",
+              "error",
+              "empty",
+              "busy"
+            ],
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "required": [
+          "detail",
+          "reason",
+          "data_through"
+        ],
+        "title": "ServiceUnavailableOut",
+        "type": "object"
+      },
       "SeverityCount": {
         "properties": {
           "count": {
@@ -2373,6 +2566,19 @@
               }
             ]
           },
+          "data_through": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Latest date in the store daily metrics of the source that answered; null when it has no rows. A range past this date has no rows in this response because the source ends here.",
+            "title": "Data Through"
+          },
           "deduplication": {
             "$ref": "#/components/schemas/Deduplication"
           },
@@ -2437,6 +2643,7 @@
           "deduplication",
           "anomalies",
           "served_from",
+          "data_through",
           "freshness"
         ],
         "title": "StoreDetailOut",
@@ -2919,6 +3126,19 @@
       },
       "StoresOut": {
         "properties": {
+          "data_through": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Latest date in the store daily metrics of the source that answered; null when it has no rows. A range past this date has no rows in this response because the source ends here.",
+            "title": "Data Through"
+          },
           "freshness": {
             "$ref": "#/components/schemas/FreshnessOut"
           },
@@ -2954,6 +3174,7 @@
           "window",
           "stores",
           "served_from",
+          "data_through",
           "freshness"
         ],
         "title": "StoresOut",
@@ -3382,6 +3603,16 @@
               }
             },
             "description": "Validation Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceUnavailableOut"
+                }
+              }
+            },
+            "description": "A database is configured but not serving (unreachable, answering with an error, empty, or busy) and the request reaches past the last date of the bundled files; or the database is busy. Sent with Retry-After."
           }
         },
         "summary": "List Anomalies",
@@ -3440,6 +3671,16 @@
               }
             },
             "description": "Validation Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceUnavailableOut"
+                }
+              }
+            },
+            "description": "A database is configured but not serving (unreachable, answering with an error, empty, or busy) and the request reaches past the last date of the bundled files; or the database is busy. Sent with Retry-After."
           }
         },
         "summary": "Get Dashboard Summary",
@@ -3578,6 +3819,16 @@
               }
             },
             "description": "Validation Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceUnavailableOut"
+                }
+              }
+            },
+            "description": "A database is configured but not serving (unreachable, answering with an error, empty, or busy) and the request reaches past the last date of the bundled files; or the database is busy. Sent with Retry-After."
           }
         },
         "summary": "List Department Metrics",
@@ -3588,7 +3839,7 @@
     },
     "/dim-stores": {
       "get": {
-        "description": "Return the store dimension rows.\n\nReference data for the stores in the grocery dataset. The full\npayload is returned as a flat array (no pagination). Sorted by\n``store_id``.\n\nFields:\n- ``store_id``: integer store id\n- ``store_name``: display name\n- ``street`` (street name, no house number), ``subdivision``,\n  ``city``, ``region``: location details; null for a chain without\n  places\n- ``zip``, ``county_fips``: 5-character zero-padded identifier\n  strings, or null\n- ``trade_area_profile``: the store's profile, for example\n  ``suburban-family``, ``urban-dense`` or ``value-market``\n- ``sqft``: store square footage\n- ``open_date``: first day the store trades; ``close_date``: first\n  day it no longer trades, null while it trades\n- ``base_daily_revenue``: simulation engine baseline parameter\n- ``address``: the street, kept for clients written before\n  ``street`` existed",
+        "description": "Return the store dimension rows.\n\nReference data for the stores in the grocery dataset. The full\npayload is returned as a flat array (no pagination). Sorted by\n``store_id``.\n\nFields:\n- ``store_id``: integer store id\n- ``store_name``: display name\n- ``street`` (street name, no house number), ``subdivision``,\n  ``city``, ``region``: location details; null for a chain without\n  places\n- ``zip``, ``county_fips``: 5-character zero-padded identifier\n  strings, or null\n- ``trade_area_profile``: the store's profile, for example\n  ``suburban-family``, ``urban-dense`` or ``value-market``\n- ``sqft``: store square footage\n- ``open_date``: first day the store trades; ``close_date``: first\n  day it no longer trades, null while it trades\n- ``base_daily_revenue``: simulation engine baseline parameter\n- ``address``: the street, kept for clients written before\n  ``street`` existed\n\nThe body is a list, so the source is in two headers:\n``X-Served-From`` (``landing`` or ``fixture``) and ``X-Data-Through``\n(the latest date of the store data, ``YYYY-MM-DD``, empty when there\nis none).",
         "operationId": "list_dim_stores_dim_stores_get",
         "responses": {
           "200": {
@@ -3604,6 +3855,16 @@
               }
             },
             "description": "Successful Response"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceUnavailableOut"
+                }
+              }
+            },
+            "description": "A database is configured but not serving (unreachable, answering with an error, empty, or busy) and the request reaches past the last date of the bundled files; or the database is busy. Sent with Retry-After."
           }
         },
         "summary": "List Dim Stores",
@@ -4262,6 +4523,16 @@
               }
             },
             "description": "Validation Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceUnavailableOut"
+                }
+              }
+            },
+            "description": "A database is configured but not serving (unreachable, answering with an error, empty, or busy) and the request reaches past the last date of the bundled files; or the database is busy. Sent with Retry-After."
           }
         },
         "summary": "List Store Metrics",
@@ -4284,6 +4555,16 @@
               }
             },
             "description": "Successful Response"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceUnavailableOut"
+                }
+              }
+            },
+            "description": "A database is configured but not serving (unreachable, answering with an error, empty, or busy) and the request reaches past the last date of the bundled files; or the database is busy. Sent with Retry-After."
           }
         },
         "summary": "Get Dashboard",
@@ -4306,6 +4587,16 @@
               }
             },
             "description": "Successful Response"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceUnavailableOut"
+                }
+              }
+            },
+            "description": "A database is configured but not serving (unreachable, answering with an error, empty, or busy) and the request reaches past the last date of the bundled files; or the database is busy. Sent with Retry-After."
           }
         },
         "summary": "Get Departments",
@@ -4350,6 +4641,16 @@
               }
             },
             "description": "Validation Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceUnavailableOut"
+                }
+              }
+            },
+            "description": "A database is configured but not serving (unreachable, answering with an error, empty, or busy) and the request reaches past the last date of the bundled files; or the database is busy. Sent with Retry-After."
           }
         },
         "summary": "Get Department",
@@ -4509,6 +4810,16 @@
               }
             },
             "description": "Validation Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceUnavailableOut"
+                }
+              }
+            },
+            "description": "A database is configured but not serving (unreachable, answering with an error, empty, or busy) and the request reaches past the last date of the bundled files; or the database is busy. Sent with Retry-After."
           }
         },
         "summary": "Get Exceptions",
@@ -4531,6 +4842,16 @@
               }
             },
             "description": "Successful Response"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceUnavailableOut"
+                }
+              }
+            },
+            "description": "A database is configured but not serving (unreachable, answering with an error, empty, or busy) and the request reaches past the last date of the bundled files; or the database is busy. Sent with Retry-After."
           }
         },
         "summary": "Get Stores",
@@ -4575,6 +4896,16 @@
               }
             },
             "description": "Validation Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceUnavailableOut"
+                }
+              }
+            },
+            "description": "A database is configured but not serving (unreachable, answering with an error, empty, or busy) and the request reaches past the last date of the bundled files; or the database is busy. Sent with Retry-After."
           }
         },
         "summary": "Get Store",

@@ -35,14 +35,25 @@ def _fixture_mode(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def _both(client, use_database, monkeypatch, path, params=None):
-    """(database payload, fixture payload) for one request."""
+    """(database payload, fixture payload) for one request, without
+    served_from, which names each source: landing and fixture (for
+    /dim-stores, a list, the same is checked on X-Served-From)."""
     db_resp = client.get(path, params=params)
     assert db_resp.status_code == 200, db_resp.text
     with monkeypatch.context() as m:
         _fixture_mode(m)
         file_resp = client.get(path, params=params)
     assert file_resp.status_code == 200, file_resp.text
-    return db_resp.json(), file_resp.json()
+    from_db, from_files = db_resp.json(), file_resp.json()
+    if isinstance(from_db, dict):
+        assert (from_db.pop("served_from"), from_files.pop("served_from")) == (
+            "landing", "fixture",
+        )
+    else:
+        assert (db_resp.headers["X-Served-From"], file_resp.headers["X-Served-From"]) == (
+            "landing", "fixture",
+        )
+    return from_db, from_files
 
 
 def test_database_mode_is_active(client, use_database):
@@ -173,6 +184,7 @@ def test_dashboard_summary_agrees_on_every_day_and_month(use_database, monkeypat
         from_files = [svc.get_dashboard_summary(start_date=s, end_date=e) for s, e in RANGES]
     assert grocery_source.resolve_state().is_database
     mismatched = [
-        (s, e) for (s, e), a, b in zip(RANGES, from_db, from_files, strict=True) if a != b
+        (s, e) for (s, e), a, b in zip(RANGES, from_db, from_files, strict=True)
+        if a.model_dump(exclude={"served_from"}) != b.model_dump(exclude={"served_from"})
     ]
     assert mismatched == []

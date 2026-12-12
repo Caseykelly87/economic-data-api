@@ -4,6 +4,7 @@ import structlog
 from fastapi import APIRouter, Query
 
 from app.api.dates import check_date_range
+from app.api.responses import NOT_SERVING
 from app.schemas.grocery import DashboardSummaryOut
 from app.services import grocery as svc
 
@@ -12,7 +13,7 @@ logger = structlog.get_logger(__name__)
 router = APIRouter(prefix="/dashboard-summary", tags=["dashboard"])
 
 
-@router.get("", response_model=DashboardSummaryOut)
+@router.get("", response_model=DashboardSummaryOut, responses=NOT_SERVING)
 def get_dashboard_summary(
     start_date: date = Query(..., description="Start of the summary window (YYYY-MM-DD)"),
     end_date: date = Query(..., description="End of the summary window (YYYY-MM-DD)"),

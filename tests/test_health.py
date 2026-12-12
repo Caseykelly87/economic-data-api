@@ -267,6 +267,7 @@ def test_health_with_an_unreachable_database_serves_fixtures_and_says_why(client
     assert resp.status_code == 200
     grocery = resp.json()["grocery_pipeline"]
     assert (grocery["mode"], grocery["reason"]) == ("fixture", "unreachable")
+    assert grocery["stale"] is True
     assert "hunter2" not in resp.text and "127.0.0.1" not in resp.text
 
 

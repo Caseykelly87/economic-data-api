@@ -106,7 +106,8 @@ def test_load_anomaly_flags_raises_when_path_missing(monkeypatch):
 # ---------------------------------------------------------------------------
 
 def test_get_store_metrics_returns_total_and_items():
-    total, items = svc.get_store_metrics(limit=10, offset=0)
+    page = svc.get_store_metrics(limit=10, offset=0)
+    total, items = page.total, page.items
     assert isinstance(total, int)
     # total is the full row count, independent of the page size.
     assert total == 16081
@@ -122,9 +123,9 @@ def test_get_store_metrics_returns_total_and_items():
 
 
 def test_get_store_metrics_pagination_honored():
-    total_full, _ = svc.get_store_metrics(limit=1, offset=0)
-    _, page_a = svc.get_store_metrics(limit=5, offset=0)
-    _, page_b = svc.get_store_metrics(limit=5, offset=5)
+    total_full = svc.get_store_metrics(limit=1, offset=0).total
+    page_a = svc.get_store_metrics(limit=5, offset=0).items
+    page_b = svc.get_store_metrics(limit=5, offset=5).items
     assert total_full == 16081
     assert len(page_a) == 5
     assert len(page_b) == 5
@@ -144,14 +145,15 @@ def test_get_store_metrics_date_range_filter():
     df = svc.load_store_metrics_df()
     min_date = min(df["date"])
     max_date = max(df["date"])
-    total, _ = svc.get_store_metrics(
+    total = svc.get_store_metrics(
         start_date=min_date, end_date=max_date, limit=1, offset=0
-    )
+    ).total
     assert total == len(df)
 
 
 def test_get_store_metrics_store_id_filter():
-    total, items = svc.get_store_metrics(store_id=1, limit=500, offset=0)
+    page = svc.get_store_metrics(store_id=1, limit=500, offset=0)
+    total, items = page.total, page.items
     assert total > 0
     for item in items:
         assert item.store_id == 1
@@ -160,9 +162,10 @@ def test_get_store_metrics_store_id_filter():
 def test_get_store_metrics_combined_filters_compose():
     df = svc.load_store_metrics_df()
     sample_date = max(df["date"])
-    total, items = svc.get_store_metrics(
+    page = svc.get_store_metrics(
         start_date=sample_date, end_date=sample_date, store_id=2, limit=10
     )
+    total, items = page.total, page.items
     assert total == 1
     assert items[0].store_id == 2
     assert items[0].date == sample_date
@@ -170,9 +173,10 @@ def test_get_store_metrics_combined_filters_compose():
 
 def test_get_store_metrics_empty_when_no_match():
     impossible = date(1900, 1, 1)
-    total, items = svc.get_store_metrics(
+    page = svc.get_store_metrics(
         start_date=impossible, end_date=impossible
     )
+    total, items = page.total, page.items
     assert total == 0
     assert items == []
 
@@ -182,7 +186,8 @@ def test_get_store_metrics_empty_when_no_match():
 # ---------------------------------------------------------------------------
 
 def test_get_anomalies_returns_total_and_items():
-    total, items = svc.get_anomalies(limit=500, offset=0)
+    page = svc.get_anomalies(limit=500, offset=0)
+    total, items = page.total, page.items
     assert isinstance(total, int)
     # Full anomaly_flags row count, whatever the page size.
     assert total == 1289
@@ -202,7 +207,8 @@ def test_get_anomalies_returns_total_and_items():
 def test_get_anomalies_severity_filter():
     df = svc.load_anomaly_flags_df()
     target = df["severity_level"].iloc[0]
-    total, items = svc.get_anomalies(severity_level=target, limit=200, offset=0)
+    page = svc.get_anomalies(severity_level=target, limit=200, offset=0)
+    total, items = page.total, page.items
     assert total > 0
     for item in items:
         assert item.severity_level == target
@@ -211,7 +217,8 @@ def test_get_anomalies_severity_filter():
 def test_get_anomalies_rule_filter():
     df = svc.load_anomaly_flags_df()
     target = df["rule_id"].iloc[0]
-    total, items = svc.get_anomalies(rule_id=target, limit=200, offset=0)
+    page = svc.get_anomalies(rule_id=target, limit=200, offset=0)
+    total, items = page.total, page.items
     assert total > 0
     for item in items:
         assert item.rule_id == target
@@ -221,22 +228,23 @@ def test_get_anomalies_date_range_filter():
     df = svc.load_anomaly_flags_df()
     min_date = min(df["date"])
     max_date = max(df["date"])
-    total, _ = svc.get_anomalies(start_date=min_date, end_date=max_date, limit=1)
+    total = svc.get_anomalies(start_date=min_date, end_date=max_date, limit=1).total
     assert total == len(df)
 
 
 def test_get_anomalies_store_id_filter():
     df = svc.load_anomaly_flags_df()
     target = int(df["store_id"].iloc[0])
-    total, items = svc.get_anomalies(store_id=target, limit=200)
+    page = svc.get_anomalies(store_id=target, limit=200)
+    total, items = page.total, page.items
     assert total > 0
     for item in items:
         assert item.store_id == target
 
 
 def test_get_anomalies_pagination_honored():
-    _, page_a = svc.get_anomalies(limit=2, offset=0)
-    _, page_b = svc.get_anomalies(limit=2, offset=2)
+    page_a = svc.get_anomalies(limit=2, offset=0).items
+    page_b = svc.get_anomalies(limit=2, offset=2).items
     assert len(page_a) == 2
     assert len(page_b) == 2
     # Rows sort by (date, store_id, rule_id); offset=2 advances exactly two
@@ -255,7 +263,8 @@ def test_get_anomalies_pagination_honored():
 
 def test_get_anomalies_empty_when_no_match():
     impossible = date(1900, 1, 1)
-    total, items = svc.get_anomalies(start_date=impossible, end_date=impossible)
+    page = svc.get_anomalies(start_date=impossible, end_date=impossible)
+    total, items = page.total, page.items
     assert total == 0
     assert items == []
 
@@ -429,12 +438,13 @@ def test_live_file_rewritten_in_place_is_served_without_restart(monkeypatch, tmp
     _write_store_metrics(live, total_sales=1.0)
     monkeypatch.setattr(svc.settings, "STORE_METRICS_PATH", str(live), raising=False)
 
-    _, before = svc.get_store_metrics()
+    before = svc.get_store_metrics().items
     assert [item.total_sales for item in before] == [1.0]
 
     _write_store_metrics(live, total_sales=2.0, rows=2)
 
-    total, after = svc.get_store_metrics()
+    page = svc.get_store_metrics()
+    total, after = page.total, page.items
     assert total == 2
     assert [item.total_sales for item in after] == [2.0, 2.0]
 
@@ -446,7 +456,7 @@ def test_same_size_rewrite_is_detected_by_mtime(monkeypatch, tmp_path):
     _write_store_metrics(live, total_sales=1.0)
     monkeypatch.setattr(svc.settings, "STORE_METRICS_PATH", str(live), raising=False)
     first_size = live.stat().st_size
-    assert svc.get_store_metrics()[1][0].total_sales == 1.0
+    assert svc.get_store_metrics().items[0].total_sales == 1.0
 
     _write_store_metrics(live, total_sales=3.0)
     assert live.stat().st_size == first_size
@@ -455,7 +465,7 @@ def test_same_size_rewrite_is_detected_by_mtime(monkeypatch, tmp_path):
     stat = live.stat()
     os.utime(live, ns=(stat.st_atime_ns, stat.st_mtime_ns + 1_000_000_000))
 
-    assert svc.get_store_metrics()[1][0].total_sales == 3.0
+    assert svc.get_store_metrics().items[0].total_sales == 3.0
 
 
 def test_unchanged_live_file_is_read_once(monkeypatch, tmp_path):

@@ -4,6 +4,7 @@ import structlog
 from fastapi import APIRouter, Query
 
 from app.api.dates import check_date_range
+from app.api.responses import NOT_SERVING
 from app.schemas.grocery import PaginatedDepartmentMetricsOut
 from app.services import grocery as svc
 
@@ -12,7 +13,7 @@ logger = structlog.get_logger(__name__)
 router = APIRouter(prefix="/department-metrics", tags=["department-metrics"])
 
 
-@router.get("", response_model=PaginatedDepartmentMetricsOut)
+@router.get("", response_model=PaginatedDepartmentMetricsOut, responses=NOT_SERVING)
 def list_department_metrics(
     start_date: date | None = Query(
         default=None, description="Filter rows on or after this date (YYYY-MM-DD)"
@@ -39,7 +40,7 @@ def list_department_metrics(
     duplicated department rows, which the anomaly flags report.
     """
     check_date_range(start_date, end_date)
-    total, items = svc.get_department_metrics(
+    return svc.get_department_metrics(
         start_date=start_date,
         end_date=end_date,
         store_id=store_id,
@@ -47,4 +48,3 @@ def list_department_metrics(
         limit=limit,
         offset=offset,
     )
-    return PaginatedDepartmentMetricsOut(total=total, limit=limit, offset=offset, items=items)

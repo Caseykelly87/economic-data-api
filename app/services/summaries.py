@@ -64,7 +64,7 @@ from app.schemas.summaries import (
     TradeAreaSummary,
     YoyPoint,
 )
-from app.services import exact, mart_summaries, response_cache
+from app.services import exact, grocery_source, mart_summaries, response_cache
 from app.services.grocery import opened_stores, read, store_dimension
 from app.services.grocery_repository import DatabaseRepository, GroceryRepository, RowFilter
 from app.services.grocery_source import DataState
@@ -104,7 +104,10 @@ def _labor_between(labor: pd.DataFrame, period: Period) -> float | None:
 
 
 def freshness(state: DataState) -> FreshnessOut:
-    stale = False
+    """The freshness block. Stale when the database's data is more than
+    STALE_AFTER_DAYS old, and whenever a configured database is not
+    serving: the files are then a year or more behind what it holds."""
+    stale = grocery_source.database_not_serving(state)
     if state.is_database and state.data_through is not None:
         today = now().astimezone(CHICAGO).date()
         stale = (today - state.data_through).days > STALE_AFTER_DAYS
@@ -127,8 +130,6 @@ def freshness(state: DataState) -> FreshnessOut:
 
 
 def get_freshness() -> FreshnessOut:
-    from app.services import grocery_source
-
     return freshness(grocery_source.resolve_state())
 
 
@@ -141,10 +142,13 @@ def _serve(
     from_mart: Callable[[Engine], Body],
     from_rows: Callable[[GroceryRepository], Body],
     *,
+    end: date | None = None,
     cache: bool = True,
 ) -> tuple[Body, FreshnessOut]:
     """The response body from the mart, the landing tables or the files,
-    with ``served_from`` set, and the freshness block."""
+    with ``served_from`` and ``data_through`` set, and the freshness
+    block. ``end`` is the last date the request asks about; None (the
+    whole loaded window, the default) reaches the present."""
 
     def run(repo: GroceryRepository, state: DataState) -> Body:
         def key(source: str) -> Hashable:
@@ -169,8 +173,8 @@ def _serve(
         except MartUnavailable:
             return store("landing", from_rows(repo), LANDING_TTL_SECONDS)
 
-    body, state = read(service, run)
-    return body, freshness(state)
+    body, state = read(service, run, end=end)
+    return {**body, "data_through": state.data_through}, freshness(state)
 
 
 def _records(df: pd.DataFrame) -> list[dict[str, Any]]:
@@ -697,6 +701,7 @@ def get_exceptions(
         lambda repo: _build_exceptions(
             repo, start_date, end_date, limit, offset, severity, rule_id, store_id
         ),
+        end=end_date,
         cache=key == (None, None, None, None, None, EXCEPTIONS_ROW_CAP, 0),
     )
     return ExceptionsOut(**body, freshness=fresh)

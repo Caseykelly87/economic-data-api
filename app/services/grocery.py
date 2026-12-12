@@ -17,6 +17,10 @@ from app.schemas.grocery import (
     DailySalesPoint,
     DashboardSummaryOut,
     DepartmentMetricOut,
+    PaginatedAnomaliesOut,
+    PaginatedDepartmentMetricsOut,
+    PaginatedStoreMetricsOut,
+    RowServedFrom,
     SeverityCount,
     StoreDimensionOut,
     StoreMetricOut,
@@ -48,12 +52,22 @@ def source_label(state: DataState) -> str:
     return "database" if state.is_database else settings.grocery_data_source
 
 
-def read(service: str, fn: Callable[[GroceryRepository, DataState], T]) -> tuple[T, DataState]:
-    """Run one service read, count it and label it with its source."""
+def read(
+    service: str, fn: Callable[[GroceryRepository, DataState], T], *, end: date | None
+) -> tuple[T, DataState]:
+    """Run one service read, count it and label it with its source.
+    ``end`` is the last date the request asks about, None for no upper
+    bound: with a configured database that is not serving, the files
+    answer only a range they cover (grocery_source.require_covered)."""
     service_call_total.labels(service=service).inc()
-    result, state = grocery_source.run(fn)
+    result, state = grocery_source.run(fn, end=end)
     grocery_data_source_total.labels(source=source_label(state)).inc()
     return result, state
+
+
+def served_from(state: DataState) -> RowServedFrom:
+    """The row endpoints' served_from: the landing tables or the files."""
+    return "landing" if state.is_database else "fixture"
 
 
 def _log_page(service: str, state: DataState, total: int, returned: int) -> None:
@@ -77,16 +91,19 @@ def get_store_metrics(
     store_id: int | None = None,
     limit: int = 50,
     offset: int = 0,
-) -> tuple[int, list[StoreMetricOut]]:
-    """Return (total, page) of store_daily_metrics rows after filters,
-    ordered by (date, store_id)."""
+) -> PaginatedStoreMetricsOut:
+    """One page of store_daily_metrics rows after filters, ordered by
+    (date, store_id), with the total and the source."""
     f = RowFilter(start_date=start_date, end_date=end_date, store_id=store_id)
     (total, rows), state = read(
-        "get_store_metrics", lambda repo, _s: repo.store_rows(f, limit, offset)
+        "get_store_metrics", lambda repo, _s: repo.store_rows(f, limit, offset), end=end_date
     )
     items = [StoreMetricOut.model_validate(r) for r in rows]
     _log_page("get_store_metrics", state, total, len(items))
-    return total, items
+    return PaginatedStoreMetricsOut(
+        total=total, limit=limit, offset=offset, items=items,
+        served_from=served_from(state), data_through=state.data_through,
+    )
 
 
 def get_anomalies(
@@ -98,9 +115,9 @@ def get_anomalies(
     rule_id: str | None = None,
     limit: int = 50,
     offset: int = 0,
-) -> tuple[int, list[AnomalyFlagOut]]:
-    """Return (total, page) of anomaly_flags rows after filters, ordered
-    by (date, store_id, rule_id)."""
+) -> PaginatedAnomaliesOut:
+    """One page of anomaly_flags rows after filters, ordered by (date,
+    store_id, rule_id), with the total and the source."""
     f = RowFilter(
         start_date=start_date,
         end_date=end_date,
@@ -109,11 +126,14 @@ def get_anomalies(
         rule_id=rule_id,
     )
     (total, rows), state = read(
-        "get_anomalies", lambda repo, _s: repo.flag_rows(f, limit, offset)
+        "get_anomalies", lambda repo, _s: repo.flag_rows(f, limit, offset), end=end_date
     )
     items = [AnomalyFlagOut.model_validate(r) for r in rows]
     _log_page("get_anomalies", state, total, len(items))
-    return total, items
+    return PaginatedAnomaliesOut(
+        total=total, limit=limit, offset=offset, items=items,
+        served_from=served_from(state), data_through=state.data_through,
+    )
 
 
 def get_department_metrics(
@@ -124,19 +144,24 @@ def get_department_metrics(
     department_id: int | None = None,
     limit: int = 50,
     offset: int = 0,
-) -> tuple[int, list[DepartmentMetricOut]]:
-    """Return (total, page) of department_daily_metrics rows after
-    filters, ordered by (date, store_id, department_id). Exact duplicate
-    rows are served as stored."""
+) -> PaginatedDepartmentMetricsOut:
+    """One page of department_daily_metrics rows after filters, ordered
+    by (date, store_id, department_id), with the total and the source.
+    Exact duplicate rows are served as stored."""
     f = RowFilter(
         start_date=start_date, end_date=end_date, store_id=store_id, department_id=department_id
     )
     (total, rows), state = read(
-        "get_department_metrics", lambda repo, _s: repo.department_rows(f, limit, offset)
+        "get_department_metrics",
+        lambda repo, _s: repo.department_rows(f, limit, offset),
+        end=end_date,
     )
     items = [DepartmentMetricOut.model_validate(r) for r in rows]
     _log_page("get_department_metrics", state, total, len(items))
-    return total, items
+    return PaginatedDepartmentMetricsOut(
+        total=total, limit=limit, offset=offset, items=items,
+        served_from=served_from(state), data_through=state.data_through,
+    )
 
 
 def store_dimension(row: Record, as_of: date | None) -> StoreDimensionOut:
@@ -202,13 +227,14 @@ def _padded(value: Any) -> str | None:
     return str(value).strip().zfill(5) if isinstance(value, str) else f"{int(value):05d}"
 
 
-def get_dim_stores() -> list[StoreDimensionOut]:
-    """Return the store dimension rows of the stores open by the last date
-    of the store data, by store_id."""
-    rows, state = read("get_dim_stores", lambda repo, _s: repo.dim_store_rows())
+def get_dim_stores() -> tuple[list[StoreDimensionOut], DataState]:
+    """The store dimension rows of the stores open by the last date of
+    the store data, by store_id, and the state that answered. The list is
+    as of the latest date, so it reaches the present."""
+    rows, state = read("get_dim_stores", lambda repo, _s: repo.dim_store_rows(), end=None)
     items = opened_stores(rows, state.data_through)
     _log_page("get_dim_stores", state, len(items), len(items))
-    return items
+    return items, state
 
 
 # ---------------------------------------------------------------------------
@@ -220,7 +246,7 @@ def get_dashboard_summary(*, start_date: date, end_date: date) -> DashboardSumma
     and the daily sales trend for one date range."""
     f = RowFilter(start_date=start_date, end_date=end_date)
 
-    def build(repo: GroceryRepository, _state: DataState) -> DashboardSummaryOut:
+    def build(repo: GroceryRepository, state: DataState) -> DashboardSummaryOut:
         daily = repo.store_daily(f)
         labor = repo.store_labor(f)
         stores = repo.store_totals(f)
@@ -268,9 +294,11 @@ def get_dashboard_summary(*, start_date: date, end_date: date) -> DashboardSumma
                 SeverityCount(severity_level=lvl, count=counts[lvl]) for lvl in SEVERITY_LEVELS
             ],
             daily_sales_trend=trend,
+            served_from=served_from(state),
+            data_through=state.data_through,
         )
 
-    summary, state = read("get_dashboard_summary", build)
+    summary, state = read("get_dashboard_summary", build, end=end_date)
     logger.info(
         "service_call_completed",
         service="get_dashboard_summary",

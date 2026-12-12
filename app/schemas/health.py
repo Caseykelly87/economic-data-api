@@ -63,7 +63,11 @@ class GroceryHealth(_Strict):
     reason: Literal["not_configured", "unreachable", "error", "empty"] | None
     data_through: date | None
     last_run: LastRunOut | None
-    stale: bool
+    stale: bool = Field(
+        description="True when the data cannot be current: the database's data is more than "
+        "2 days behind today in America/Chicago, or a database is configured but not serving "
+        "(reason says why). False for files with no database configured."
+    )
     datasets: dict[str, DatasetHealth]
     chain_id: str | None = Field(
         description="The chain the database holds: the chain of its latest successful run "

@@ -1,6 +1,33 @@
 from datetime import date
+from typing import Literal
 
 from pydantic import BaseModel, Field
+
+RowServedFrom = Literal["landing", "fixture"]
+
+ROW_SERVED_FROM = Field(
+    description="What answered: 'landing' (the database's landing tables) or 'fixture' "
+    "(the bundled files, or live files when no database is configured)."
+)
+DATA_THROUGH = Field(
+    description="Latest date in the store daily metrics of the source that answered; null "
+    "when it has no rows. A range past this date has no rows in this response because the "
+    "source ends here."
+)
+
+
+class ServiceUnavailableOut(BaseModel):
+    """The 503 body when a configured database is not serving and the
+    request reaches past the bundled files, or the database is busy."""
+
+    detail: str
+    reason: Literal["unreachable", "error", "empty", "busy"] = Field(
+        description="'unreachable': no connection; 'error': the database answered with an "
+        "error; 'empty': it has no grocery rows; 'busy': it is starting up, full or slow."
+    )
+    data_through: date | None = Field(
+        description="Last date the bundled files cover; null when they cannot be read."
+    )
 
 # ---------------------------------------------------------------------------
 # store_daily_metrics rows
@@ -22,6 +49,8 @@ class PaginatedStoreMetricsOut(BaseModel):
     limit: int
     offset: int
     items: list[StoreMetricOut]
+    served_from: RowServedFrom = ROW_SERVED_FROM
+    data_through: date | None = DATA_THROUGH
 
 
 # ---------------------------------------------------------------------------
@@ -45,6 +74,8 @@ class PaginatedDepartmentMetricsOut(BaseModel):
     limit: int
     offset: int
     items: list[DepartmentMetricOut]
+    served_from: RowServedFrom = ROW_SERVED_FROM
+    data_through: date | None = DATA_THROUGH
 
 
 # ---------------------------------------------------------------------------
@@ -108,6 +139,8 @@ class PaginatedAnomaliesOut(BaseModel):
     limit: int
     offset: int
     items: list[AnomalyFlagOut]
+    served_from: RowServedFrom = ROW_SERVED_FROM
+    data_through: date | None = DATA_THROUGH
 
 
 # ---------------------------------------------------------------------------
@@ -139,3 +172,5 @@ class DashboardSummaryOut(BaseModel):
     top_stores_by_revenue: list[StoreRevenueRank]
     exception_count_by_severity: list[SeverityCount]
     daily_sales_trend: list[DailySalesPoint]
+    served_from: RowServedFrom = ROW_SERVED_FROM
+    data_through: date | None = DATA_THROUGH

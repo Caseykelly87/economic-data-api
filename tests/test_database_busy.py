@@ -88,5 +88,6 @@ def test_a_connect_time_refusal_is_busy_not_down(client, monkeypatch, refusal):
             grocery_source.reset()
     assert resp.status_code == 503
     assert resp.headers["Retry-After"] == "5"
+    assert resp.json()["reason"] == "busy"
     assert "hunter2" not in resp.text and "127.0.0.1" not in resp.text
     assert retry_after == 0.0

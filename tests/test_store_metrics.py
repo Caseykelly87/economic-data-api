@@ -7,6 +7,8 @@ tests/integration/test_grocery_parity.py.
 """
 from unittest.mock import patch
 
+from app.schemas.grocery import PaginatedStoreMetricsOut
+
 SVC = "app.services.grocery"
 
 def test_store_metrics_limit_too_large_returns_422(client):
@@ -18,7 +20,10 @@ def test_store_metrics_offset_at_cap_returns_200(client):
     """Structural: confirms the offset bound accepts the documented
     maximum (100_000) so the cap is exactly at the boundary, not one
     below it."""
-    with patch(f"{SVC}.get_store_metrics", return_value=(0, [])):
+    page = PaginatedStoreMetricsOut(
+        total=0, limit=50, offset=100_000, items=[], served_from="fixture", data_through=None
+    )
+    with patch(f"{SVC}.get_store_metrics", return_value=page):
         resp = client.get("/store-metrics?offset=100000")
     assert resp.status_code == 200
 

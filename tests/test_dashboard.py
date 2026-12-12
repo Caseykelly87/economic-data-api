@@ -36,6 +36,8 @@ def _summary(**kwargs) -> DashboardSummaryOut:
         daily_sales_trend=[
             DailySalesPoint(date=date(2026, 1, 1), total_sales=400000.0, transaction_count=10500),
         ],
+        served_from="landing",
+        data_through=date(2026, 1, 31),
     )
     return DashboardSummaryOut(**{**defaults, **kwargs})
 

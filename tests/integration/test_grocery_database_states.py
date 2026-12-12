@@ -41,12 +41,17 @@ def _add_day(engine, day: date) -> int:
     return run_id
 
 
-def test_empty_landing_tables_serve_fixtures(client, use_database, restore_canonical):
+def test_empty_landing_tables_serve_only_what_the_files_hold(
+    client, use_database, restore_canonical
+):
     grocery_db.truncate(use_database)
     state = grocery_source.resolve_state()
     assert (state.source, state.reason) == ("fixture", "empty")
-    resp = client.get("/store-metrics", params={"limit": 1})
-    assert resp.json()["total"] == 16081
+    resp = client.get("/store-metrics", params={"end_date": "2025-12-31", "limit": 1})
+    assert (resp.json()["total"], resp.json()["served_from"]) == (16081, "fixture")
+    later = client.get("/store-metrics", params={"limit": 1})
+    assert later.status_code == 503
+    assert later.json()["reason"] == "empty"
 
 
 def test_missing_landing_tables_serve_fixtures(client, use_database, restore_canonical):
@@ -145,12 +150,21 @@ def test_reloading_a_date_replaces_its_rows(use_database, restore_canonical):
     assert total == 24
 
 
-def test_a_failure_mid_request_answers_from_the_files(client, use_database):
+def test_a_failure_mid_request_answers_from_the_files_what_they_hold(client, use_database):
     boom = OperationalError("SELECT 1", {}, Exception("server closed the connection"))
     with patch.object(DatabaseRepository, "store_rows", side_effect=boom):
-        resp = client.get("/store-metrics", params={"limit": 3})
+        resp = client.get("/store-metrics", params={"end_date": "2025-12-31", "limit": 3})
     assert resp.status_code == 200
-    assert resp.json()["total"] == 16081
+    assert (resp.json()["total"], resp.json()["served_from"]) == (16081, "fixture")
     # The failure is remembered: the next request does not try the database.
     assert grocery_source.resolve_state().reason == "unreachable"
+
+
+def test_a_failure_mid_request_past_the_files_is_503(client, use_database):
+    boom = OperationalError("SELECT 1", {}, Exception("server closed the connection"))
+    with patch.object(DatabaseRepository, "store_rows", side_effect=boom):
+        resp = client.get("/store-metrics", params={"start_date": "2026-01-01"})
+    assert resp.status_code == 503
+    assert resp.json()["reason"] == "unreachable"
+    assert resp.json()["data_through"] == "2025-12-31"
 

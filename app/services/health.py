@@ -155,7 +155,7 @@ def grocery_health() -> dict[str, Any]:
             datasets, marts, runs, chain_id = _database_health(get_engine())
         except SQLAlchemyError as exc:
             if grocery_source.classify(exc) == "busy":
-                raise grocery_source.DatabaseBusyError() from None
+                raise grocery_source.busy_error(exc) from None
             grocery_source.mark_database_failed(exc)
             state = grocery_source.resolve_state()
     if datasets is None or marts is None:

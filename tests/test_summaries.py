@@ -402,12 +402,21 @@ def test_stale_is_more_than_two_days_behind_the_chicago_date(monkeypatch, chicag
     assert fresh.last_run is not None and fresh.last_run.run_id == 7
 
 
-def test_fixture_data_is_never_stale(monkeypatch):
+def test_files_with_no_database_configured_are_never_stale(monkeypatch):
     monkeypatch.setattr(
         summaries, "now", lambda: datetime(2030, 1, 1, tzinfo=timezone.utc) + timedelta(days=1)
     )
     state = DataState("fixture", "not_configured", date(2025, 12, 31), None, ("fixture",))
     assert summaries.freshness(state).stale is False
+
+
+@pytest.mark.parametrize("reason", ["unreachable", "error", "empty"])
+def test_files_standing_in_for_a_configured_database_are_stale(reason):
+    """The database holds data the files do not, so their answer cannot
+    be current, whatever the clock says."""
+    state = DataState("fixture", reason, date(2025, 12, 31), None, ("fixture",))
+    fresh = summaries.freshness(state)
+    assert (fresh.stale, fresh.reason) == (True, reason)
 
 
 FIRST_STORE = int(pd.read_parquet(f"{FIXTURES}/dim_stores.parquet")["store_id"].min())
