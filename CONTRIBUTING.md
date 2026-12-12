@@ -48,7 +48,7 @@ The tests empty the tables they use, so never point this at a database you want 
 Write the test that states the behaviour first, then the change. A test should fail when the
 behaviour it names breaks. The conventions are in [__TESTING_NOTES.md](__TESTING_NOTES.md).
 
-If you change a dependency pin, run `pip-audit` and say in the pull request what it reported.
+If you change a dependency pin, run `pip-audit -r requirements.txt -r requirements-dev.txt` and say in the pull request what it reported. CI fails on any advisory that `.github/audit-allowlist.txt` does not list with a reason.
 If you change the bundled fixtures, follow "Refreshing the bundled fixtures" in the README.
 
 ## Pull requests

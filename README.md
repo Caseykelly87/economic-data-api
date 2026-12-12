@@ -93,9 +93,11 @@ The macro database counts as configured when `DATABASE_URL` is set, or `DB_HOST`
 The source is decided on every request:
 
 1. **Database.** `DATABASE_URL` is set and `grocery.store_daily_metrics` has rows. Store, department, flag and store dimension data come from the landing tables the ETL writes (schema in `app/models/grocery.py`). Filters, ordering and pagination run in SQL; ties are broken by `line_no`, the row's position in the ETL's output, so pages match the files exactly. The `/summary/*` endpoints read the ETL's dbt serving marts, one statement per request (see [Page summaries](#page-summaries-marts-landing-tables-files)).
-2. **Files.** Anything else: no usable `DATABASE_URL`, a database whose connection fails, missing tables or no rows. `/health` and `/freshness` give the reason (`not_configured`, `unreachable`, `error`, `empty`). `error` means the database answered with an error, such as a missing grant, rather than not answering. After a failed connection the files are served for `DB_RETRY_AFTER_SECONDS` before the database is tried again, and a request whose connection fails part way is answered from the files.
+2. **Files.** Anything else: no usable `DATABASE_URL`, a database whose connection fails, missing tables or no rows. `/health` and `/freshness` give the reason (`not_configured`, `unreachable`, `error`, `empty`). `error` means the database answered with an error, such as a missing grant, rather than not answering. After a failed connection the database is left alone for `DB_RETRY_AFTER_SECONDS` before it is tried again.
 
-A database that is reachable but busy is not a reason to switch: when no pooled connection is free within `DB_POOL_TIMEOUT`, or the server cancels a statement (`statement_timeout`), the request gets 503 with `Retry-After: 5` and the next one reads the database again. A mart that is missing or that the API's role cannot read affects only the summaries it serves, which are then computed from the landing tables.
+While `DATABASE_URL` is set and the files stand in for the database, they answer only what they hold: a request whose `end_date` is on or before their last date (2025-12-31) is answered from them with `served_from: fixture`, and anything later, open-ended or undated (`/dim-stores`, the `/summary/*` pages except a dated `/summary/exceptions`) is a 503 with `reason`, the files' `data_through` and `Retry-After`. An outage never reads as zero sales. A request whose connection fails part way follows the same rule. With no database configured the files are the data and answer every request.
+
+A database that is reachable but busy is not a reason to switch: when no pooled connection is free within `DB_POOL_TIMEOUT`, the server cancels a statement (`statement_timeout`), or it refuses the connection because it is starting up or has no slot free, the request gets 503 with `reason: busy` and `Retry-After: 5`, and the next one reads the database again. A mart that is missing or that the API's role cannot read affects only the summaries it serves, which are then computed from the landing tables.
 
 All grocery data sets switch together, so one request never mixes sources. The detection report is always a file. In file mode, each of the five files resolves on its own:
 
@@ -108,7 +110,7 @@ Files are cached in memory, keyed on path, modification time and size. When the 
 
 ### Page summaries: marts, landing tables, files
 
-Each `/summary/*` response says what answered it in `served_from`:
+Each `/summary/*` response says what answered it in `served_from`, and how far that source reaches in `data_through` (the row endpoints and `/dashboard-summary` carry the same two fields with `served_from` `landing` or `fixture`; `/dim-stores` sends them as the headers `X-Served-From` and `X-Data-Through`):
 
 1. **`mart`.** In database mode each endpoint reads its serving mart, built by the ETL's dbt project after every load (`marts.dashboard_summary`, `marts.store_summary`, `marts.department_summary`, `marts.exception_list` with `marts.dim_store`), with one statement. The marts hold the finished figures, so the API maps columns to fields and does no arithmetic. The same statement checks that the mart is current: each build of a serving mart writes one row to `marts.mart_builds` with the landing load it reflects, and the mart is current exactly when that equals `max(load_id)` of `grocery.store_daily_metrics` (the ETL's own check, joined to the mart's rows). Every load, of a new date or of an old date again, writes store rows under a new, higher run id, so a mart the last build did not get through (a failing test skips it) is never served as the mart. A database the ETL has not yet built with `marts.mart_builds` (the API deploys first) is judged by the `source_load_id` the earlier release kept on every mart row, at the cost of a second statement until that build.
 2. **`landing`.** When the mart is missing (the API can deploy before the first build that creates it), cannot be read (no grant), has an older shape (a column the API reads is missing), or is behind the latest load (the daily job records its run before its dbt build), the same figures are computed with SQL over the landing tables and Python.
@@ -168,7 +170,7 @@ All endpoints are `GET`. Paginated endpoints take `limit` (1 to 200, default 50)
 | `404` | `/series/{series_id}` for an unknown series; `/summary/stores/{id}` and `/summary/departments/{id}` for an unknown store or department. |
 | `422` | A query parameter fails validation (bad date, an id below 1, unknown `rule_id`). |
 | `500` | Unhandled error. Body is always `{"detail": "An internal server error occurred."}`; details go to the log. |
-| `503` | A dependency is missing: a macro endpoint with no database configured or a database that does not answer, or a grocery file that does not exist. `detail` says which, without hosts or paths. Also `/health` when a grocery data set cannot be read, and any grocery endpoint while the database is busy (with `Retry-After: 5`). |
+| `503` | A dependency is missing: a macro endpoint with no database configured or a database that does not answer, or a grocery file that does not exist. `detail` says which, without hosts or paths. Also `/health` when a grocery data set cannot be read; any grocery endpoint while the database is busy (`reason: busy`, `Retry-After: 5`); and a grocery request past the bundled files' last date while a configured database is not serving (`reason` `unreachable`, `error` or `empty`, with the files' `data_through` and `Retry-After`). |
 
 Every response, including 500s, carries an `X-Request-ID` header, and the CORS headers when the request sends an `Origin` header.
 
@@ -217,7 +219,7 @@ Every response, including 500s, carries an `X-Request-ID` header, and the CORS h
 (An example of the shape; the values are illustrative.)
 
 - `grocery_pipeline.mode` is `database`, or in file mode `live` (all five files live), `fixture` (all bundled) or `mixed`. `reason` says why the files are served when a database is configured: `unreachable`, `error` or `empty`; `not_configured` without `DATABASE_URL`.
-- `data_through` is the latest date in the store daily metrics; `last_run` is the latest row of `ops.pipeline_runs` (null in file mode); `stale` is true in database mode when `data_through` is more than 2 days before today's date in America/Chicago.
+- `data_through` is the latest date in the store daily metrics; `last_run` is the latest row of `ops.pipeline_runs` (null in file mode); `stale` is true in database mode when `data_through` is more than 2 days before today's date in America/Chicago, and always while a configured database is not serving.
 - `datasets.*.readable` is a real read: a query in database mode; in file mode the parquet footer or the JSON document is parsed. A missing or truncated file is `false`.
 - `grocery_pipeline.status` is `healthy` when every data set is readable, `unavailable` otherwise.
 - `grocery_pipeline.marts` (database mode; `null` in file mode) lists each dbt mart the summaries read: `readable` (the role can read it), `current` (its `marts.mart_builds` row names the latest load, so the summaries it serves come from it) and its last date. A mart without a column the summaries read (an earlier build) counts as not readable. `served_from` is `mart` when every mart is current, `landing` when at least one summary falls back to the landing tables, `fixture` in file mode. A mart that cannot be read changes no status: the summaries still answer, from the landing tables.
@@ -253,7 +255,6 @@ The middleware accepts an incoming `X-Request-ID` only if it is a lowercase cano
 |---|---|---|---|
 | `http_requests_total` | Counter | `method`, `handler`, `status` | From prometheus-fastapi-instrumentator |
 | `http_request_duration_seconds` | Histogram | `method`, `handler` | From the instrumentator |
-| `http_requests_inprogress` | Gauge | `method`, `handler` | From the instrumentator |
 | `grocery_data_source_total` | Counter | `source` | One per grocery request, detection report included; `source` is `database`, or for the files the mode (`live`, `fixture` or `mixed`); the detection report counts under its own file's source |
 | `service_call_total` | Counter | `service` | One per grocery service call (`get_store_metrics`, `get_anomalies`, `get_dashboard_summary`, `get_department_metrics`, `get_dim_stores`, `get_detection_quality`) |
 
@@ -275,7 +276,7 @@ mypy
 python -m pytest -q --cov=app --cov-report=term-missing --cov-fail-under=90
 ```
 
-These are the checks CI runs (`.github/workflows/test.yml`, Python 3.12), followed by `pip-audit`. `mypy` reads `mypy.ini` and checks `app` and `scripts`. The suite needs no network, and no database unless you opt in:
+These are the checks CI runs (`.github/workflows/test.yml`, Python 3.12), followed by `pip-audit -r requirements.txt -r requirements-dev.txt`, which fails on any advisory not listed with its reason in `.github/audit-allowlist.txt`. `mypy` reads `mypy.ini` and checks `app` and `scripts`. The suite needs no network, and no database unless you opt in:
 
 - Route tests override the database dependency with a mock and, for the macro routes, patch the service.
 - `tests/test_economic_service.py` runs the real macro queries against an in-memory SQLite database with the `raw` and `public_analytics` schemas attached.
@@ -365,7 +366,7 @@ docker run -p 8000:8000 -e DATABASE_URL='postgresql://<user>:<password>@<host>/<
 
 `PORT` and `WORKERS` set the uvicorn port and worker count inside the container. File mode with live paths still works: mount a directory of the ETL's files and set the `*_PATH` variables.
 
-The repository deploys to Cloud Run (min 0, max 1 instances, concurrency 8) from GitHub Actions with workload identity federation, reading `DATABASE_URL` from Secret Manager at the version the repository variable `DATABASE_URL_SECRET_VERSION` names (`latest` until it is set). Only pushes to this repository's `main` deploy. The workflow does nothing until its repository variables are set; [docs/deploy.md](docs/deploy.md) lists them, the roles each account needs, the one-time setup and the database role (grants, default privileges, `statement_timeout`).
+The repository deploys to Cloud Run (min 0, max 1 instances, concurrency 8) from GitHub Actions with workload identity federation, reading `DATABASE_URL` from Secret Manager at the version the repository variable `DATABASE_URL_SECRET_VERSION` names (`latest` until it is set). Only pushes to this repository's `main` deploy. Each deploy creates a revision with no traffic, requires its `/health` to report `mode: database` and `served_from: mart`, and only then moves traffic to it; a failed check leaves traffic where it was. The workflow does nothing until its repository variables are set; [docs/deploy.md](docs/deploy.md) lists them, the roles each account needs, the one-time setup and the database role (grants, default privileges, `statement_timeout`).
 
 ### Smoke test
 
@@ -385,6 +386,7 @@ app/
     metrics.py              custom Prometheus counters
   api/
     dates.py                shared start/end date check
+    responses.py            the 503 response declared on the grocery routes
     routes/                 one module per router: anomalies, dashboard, department_metrics,
                             dim_stores, insights, metrics, series, store_metrics, summaries
   db/session.py             lazy engine and pool settings, get_db and get_optional_db dependencies
@@ -395,7 +397,7 @@ app/
   services/
     economic.py             macro queries
     grocery.py              row endpoints and /dashboard-summary
-    grocery_source.py       per-request choice of database or files, with fallback
+    grocery_source.py       per-request choice of database or files, the fallback and its 503
     grocery_repository.py   the same reads from the database (SQL) and from the files (pandas)
     grocery_files.py        cached parquet readers and the file probe
     summaries.py            page summaries (mart, then landing tables or files) and the freshness block

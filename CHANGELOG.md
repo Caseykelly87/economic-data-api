@@ -7,6 +7,11 @@ All notable changes to this project are recorded here. The format follows
 ## [Unreleased]
 
 ### Added
+- `served_from` (`landing` or `fixture`) and `data_through` on `/store-metrics`,
+  `/department-metrics`, `/anomalies` and `/dashboard-summary`; top-level `data_through` on every
+  `/summary/*` page; headers `X-Served-From` and `X-Data-Through` on `/dim-stores`.
+- A 503 body with `detail`, `reason` and `data_through`, declared on every grocery route in
+  `openapi.json`.
 - `severity`, `rule_id` and `store_id` on `/summary/exceptions`. `items`, `total`, `returned` and
   `truncated` follow the filters; `severity_counts`, `rule_ids`, `store_ids` and `store_days` still
   describe the whole date range. An unknown `severity` is 422; an unknown `rule_id` or `store_id`
@@ -105,6 +110,23 @@ All notable changes to this project are recorded here. The format follows
   checks.
 - Route tests that only returned a mocked response and checked that it came back are removed;
   the routes are covered by the service, contract and parity tests.
+
+### Fixed
+- With `DATABASE_URL` set and the database not serving (unreachable, an error, no rows), grocery
+  requests past the bundled files' last date answered 200 with zero totals. They now answer 503
+  with the reason, the files' last date and `Retry-After`; requests the files cover are answered
+  from them with `served_from: fixture`.
+- `stale` in `/freshness`, `/health` and every summary is true while a configured database is not
+  serving.
+- A server that refuses connections while starting up or when it has no slot free is busy (503,
+  `Retry-After: 5`), not down; it no longer sends the API to the files for 30 seconds.
+- The summary cache is sized from the store and department counts (pages plus 8, at least 32);
+  a full pass over the 38 pages of the 24-store chain no longer evicts itself.
+- The deploy moves traffic to a new revision only after its `/health` reports `mode: database`
+  and `served_from: mart`.
+- CI runs with a read-only token, pins actions to commits and fails on any dependency advisory
+  not listed in `.github/audit-allowlist.txt`.
+- The README no longer lists `http_requests_inprogress`, which `/metrics` does not expose.
 
 ## [1.2.0] - 2026-12-02
 
