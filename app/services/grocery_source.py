@@ -60,15 +60,34 @@ RETRY_AFTER_SECONDS = 5
 BUSY_MESSAGE = "The database is busy. Retry shortly."
 
 # Server error codes that mean "busy", not "gone": the statement was
-# cancelled (statement_timeout), a lock was not available, or the server
-# is starting up.
-_BUSY_CODES = frozenset({"57014", "55P03", "57P03"})
+# cancelled (statement_timeout), a lock was not available, the server is
+# starting up, or it has no connection slot free.
+_BUSY_CODES = frozenset({"57014", "55P03", "57P03", "53300"})
+
+# A refusal while connecting carries no SQLSTATE in the driver error:
+# the server's FATAL message is all there is. These are the server's and
+# the pooler's wording for "starting up" and "no slot free". The message
+# is only matched here; it names the host, so it is never logged.
+_BUSY_CONNECT_MESSAGES = (
+    "the database system is starting up",
+    "the database system is not yet accepting connections",
+    "too many connections",
+    "sorry, too many clients already",
+    "remaining connection slots are reserved",
+    "no more connections allowed",
+)
+
+
+def _busy_at_connect(exc: DBAPIError) -> bool:
+    message = str(exc.orig).lower()
+    return any(marker in message for marker in _BUSY_CONNECT_MESSAGES)
 
 
 def classify(exc: SQLAlchemyError) -> str:
-    """"busy" (pool wait or server-side timeout: answer 503 and stay on
-    the database), "connection" (the connection could not be made or was
-    lost: serve the files) or "other"."""
+    """"busy" (pool wait, server-side timeout, or a server that refused
+    the connection because it is starting up or full: answer 503 and stay
+    on the database), "connection" (the connection could not be made or
+    was lost: serve the files) or "other"."""
     if isinstance(exc, PoolTimeoutError):
         return "busy"
     if isinstance(exc, DBAPIError):
@@ -77,6 +96,8 @@ def classify(exc: SQLAlchemyError) -> str:
             return "busy"
         if exc.connection_invalidated:
             return "connection"
+        if isinstance(exc, OperationalError) and code is None and _busy_at_connect(exc):
+            return "busy"
         if isinstance(exc, (OperationalError, InterfaceError)) and code is None:
             return "connection"
     return "other"
