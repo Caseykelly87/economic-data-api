@@ -146,6 +146,9 @@ app.add_middleware(
     allow_credentials=False,   # no cookies or auth headers yet
     allow_methods=["GET"],     # read-only API
     allow_headers=["*"],
+    # /dim-stores answers a list, so its source travels in headers that
+    # browser code on another origin may read only when listed here.
+    expose_headers=["X-Served-From", "X-Data-Through"],
 )
 
 # Auto-instrument HTTP request metrics and expose /metrics. Must be

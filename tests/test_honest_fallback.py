@@ -146,3 +146,10 @@ def test_without_a_database_the_files_answer_every_range_and_say_where_they_end(
     summary = client.get("/summary/dashboard").json()
     assert (summary["served_from"], summary["data_through"]) == ("fixture", FILES_END)
     assert summary["freshness"]["stale"] is False
+
+
+def test_a_browser_on_another_origin_may_read_the_source_headers(client, monkeypatch):
+    _use_url(monkeypatch, None)
+    resp = client.get("/dim-stores", headers={"Origin": "https://portal.example"})
+    exposed = resp.headers["Access-Control-Expose-Headers"].lower()
+    assert "x-served-from" in exposed and "x-data-through" in exposed
