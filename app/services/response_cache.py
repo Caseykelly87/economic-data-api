@@ -7,6 +7,11 @@ mode. A new or finished run changes the token, so the next request
 builds a fresh entry and the old one ages out of the LRU. An entry may
 also carry a time to live (the summaries' landing fallback does). Each
 process (each Cloud Run instance) has its own cache.
+
+The capacity follows the data: one data token needs one entry per
+summary page (the dashboard, the store and department indexes, the
+default exceptions set, and one drilldown per store and per
+department), and the summaries report that count through size_for.
 """
 from __future__ import annotations
 
@@ -18,12 +23,14 @@ from typing import TypeVar
 
 T = TypeVar("T")
 
-# One data token needs about 22 entries today (three index summaries, one
-# per store and per department, the exceptions set); entries for older
-# tokens age out. Filtered exception requests are never cached.
-MAX_ENTRIES = 32
+# The smallest capacity, and the room above one token's pages for a
+# landing answer beside a mart answer while a build finishes. Filtered
+# exception requests are never cached.
+MIN_ENTRIES = 32
+HEADROOM = 8
 
 _lock = threading.Lock()
+_capacity = MIN_ENTRIES
 _entries: OrderedDict[Hashable, tuple[object, float | None]] = OrderedDict()
 _stats = {"hits": 0, "misses": 0}
 
@@ -54,7 +61,7 @@ def put(key: Hashable, value: object, ttl: float | None = None) -> None:
         _stats["misses"] += 1
         _entries[key] = (value, None if ttl is None else clock() + ttl)
         _entries.move_to_end(key)
-        while len(_entries) > MAX_ENTRIES:
+        while len(_entries) > _capacity:
             _entries.popitem(last=False)
 
 
@@ -67,8 +74,23 @@ def get_or_build(key: Hashable, build: Callable[[], T], ttl: float | None = None
     return value
 
 
-def clear() -> None:
+def size_for(pages: int) -> None:
+    """Hold ``pages`` entries plus HEADROOM, never fewer than MIN_ENTRIES.
+    A smaller size evicts the oldest entries at the next put."""
+    global _capacity
     with _lock:
+        _capacity = max(MIN_ENTRIES, pages + HEADROOM)
+
+
+def capacity() -> int:
+    with _lock:
+        return _capacity
+
+
+def clear() -> None:
+    global _capacity
+    with _lock:
+        _capacity = MIN_ENTRIES
         _entries.clear()
         _stats["hits"] = 0
         _stats["misses"] = 0

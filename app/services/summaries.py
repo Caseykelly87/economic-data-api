@@ -392,8 +392,23 @@ def _build_stores(repo: GroceryRepository) -> dict[str, Any]:
     return {"window": _window(first, last), "stores": entries}
 
 
+# Summary pages that are not drilldowns: the dashboard, the two indexes
+# and the default exceptions set.
+INDEX_PAGES = 4
+_drilldowns = {"stores": 0, "departments": 0}
+
+
+def _size_cache(kind: str, count: int) -> None:
+    """Size the response cache for one pass over every page: the index
+    pages plus one drilldown per store and per department, as the two
+    indexes last listed them."""
+    _drilldowns[kind] = count
+    response_cache.size_for(INDEX_PAGES + _drilldowns["stores"] + _drilldowns["departments"])
+
+
 def get_stores() -> StoresOut:
     body, fresh = _serve("summary_stores", (), mart_summaries.stores, _build_stores)
+    _size_cache("stores", len(body["stores"]))
     return StoresOut(**body, freshness=fresh)
 
 
@@ -526,6 +541,7 @@ def get_departments() -> DepartmentsOut:
     body, fresh = _serve(
         "summary_departments", (), mart_summaries.departments, _build_departments
     )
+    _size_cache("departments", len(body["departments"]))
     return DepartmentsOut(**body, freshness=fresh)
 
 
