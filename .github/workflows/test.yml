@@ -27,6 +27,10 @@ on:
       - "docs/**"
       - ".github/PULL_REQUEST_TEMPLATE.md"
 
+# The suite only reads the repository.
+permissions:
+  contents: read
+
 jobs:
   test:
     runs-on: ubuntu-latest
@@ -54,15 +58,15 @@ jobs:
 
     steps:
       - name: Check out code
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       - name: Set up Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
         with:
           python-version: "3.12"
 
       - name: Cache pip
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: ~/.cache/pip
           key: ${{ runner.os }}-pip-${{ hashFiles('**/requirements*.txt') }}
@@ -88,13 +92,12 @@ jobs:
       - name: Run pytest
         run: python -m pytest -q --cov=app --cov-report=term-missing --cov-fail-under=90
 
-      # Supply-chain hygiene signal. Audits the installed dependency set
-      # against the Python advisory database. Non-blocking for now so a
-      # transitive medium advisory doesn't wall the build; the result is
-      # still visible as its own step, and a High/Critical finding is the
-      # cue to bump a dependency.
-      - name: Dependency scan (pip-audit)
-        continue-on-error: true
+      # Audits the pinned dependencies (not the runner's own tools)
+      # against the Python advisory database. Any advisory fails the
+      # build unless .github/audit-allowlist.txt lists its ID with the
+      # reason it does not apply.
+      - name: Dependency audit (pip-audit)
         run: |
-          python -m pip install pip-audit
-          pip-audit
+          python -m pip install pip-audit==2.10.1
+          ignores=$(grep -v '^#' .github/audit-allowlist.txt | awk 'NF {print "--ignore-vuln " $1}')
+          pip-audit -r requirements.txt -r requirements-dev.txt $ignores
