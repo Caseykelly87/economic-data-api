@@ -31,14 +31,17 @@ def configured_db():
 
 def test_import_does_not_construct_engine():
     """Reloading the module with create_engine patched proves no engine
-    is built at import time. The finally-clause reload restores the real
-    create_engine binding for later tests."""
+    is built at import time. The finally clause puts the original objects
+    back: modules that imported get_engine by name hold the original
+    function and its cache, and a reloaded copy beside it would let a
+    later test clear one cache while the app reads the other."""
+    original = dict(vars(session_module))
     try:
         with patch("sqlalchemy.create_engine") as mock_create_engine:
             importlib.reload(session_module)
             mock_create_engine.assert_not_called()
     finally:
-        importlib.reload(session_module)
+        vars(session_module).update(original)
 
 
 def test_get_db_yields_and_closes_session(configured_db):
