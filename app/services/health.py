@@ -143,8 +143,44 @@ def _database_health(
     return _datasets(row), marts, _runs(row["recent_runs"]), row["chain_id"]
 
 
+def _busy_grocery(state: grocery_source.DataState | None) -> dict[str, Any]:
+    """The grocery half while the database is busy (no free connection in
+    time, a cancelled statement, a server starting up or full). Nothing was
+    read, so every database data set is unreadable and served_from, marts
+    and the run history are empty. data_through and last_run come from the
+    data state when it was read before the database turned busy."""
+    unread = {"source": "database", "readable": False, "data_through": None}
+    datasets: dict[str, dict[str, Any]] = {name: dict(unread) for name in DAILY}
+    datasets["dim_stores"] = dict(unread)
+    datasets["detection_quality"] = {**probe_files()["detection_quality"], "data_through": None}
+    fresh = None if state is None else freshness(state)
+    data_through = None if fresh is None else fresh.data_through
+    last_run = None if fresh is None or fresh.last_run is None else fresh.last_run
+    clock = summaries.now()
+    return {
+        "status": "unavailable",
+        "mode": "database",
+        "reason": grocery_source.REASON_BUSY,
+        "data_through": data_through,
+        "last_run": None if last_run is None else last_run.model_dump(mode="json"),
+        "stale": True,
+        "datasets": datasets,
+        "chain_id": None,
+        "served_from": None,
+        "marts": None,
+        "recent_runs": [],
+        "on_target": None
+        if data_through is None
+        else freshness_target.is_on_target(data_through, clock),
+        "target_data_through": freshness_target.target_data_through(clock),
+    }
+
+
 def grocery_health() -> dict[str, Any]:
-    state = grocery_source.resolve_state()
+    try:
+        state = grocery_source.resolve_state()
+    except grocery_source.DatabaseBusyError:
+        return _busy_grocery(None)
     datasets: dict[str, dict[str, Any]] | None = None
     marts: dict[str, dict[str, Any]] | None = None
     runs: list[dict[str, Any]] = []
@@ -155,7 +191,8 @@ def grocery_health() -> dict[str, Any]:
             datasets, marts, runs, chain_id = _database_health(get_engine())
         except SQLAlchemyError as exc:
             if grocery_source.classify(exc) == "busy":
-                raise grocery_source.busy_error(exc) from None
+                logger.warning("grocery_database_busy", error_type=type(exc).__name__)
+                return _busy_grocery(state)
             grocery_source.mark_database_failed(exc)
             state = grocery_source.resolve_state()
     if datasets is None or marts is None:

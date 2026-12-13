@@ -1411,7 +1411,8 @@
                   "not_configured",
                   "unreachable",
                   "error",
-                  "empty"
+                  "empty",
+                  "busy"
                 ],
                 "type": "string"
               },
@@ -1419,6 +1420,7 @@
                 "type": "null"
               }
             ],
+            "description": "Why the database is not serving, or null when it is or none is configured. 'busy': the database is there but did not answer in time; the response is 503 with Retry-After and nothing was read.",
             "title": "Reason"
           },
           "recent_runs": {
@@ -1430,14 +1432,21 @@
             "type": "array"
           },
           "served_from": {
-            "description": "What answered: 'mart' (the ETL's serving mart, the normal case in database mode), 'landing' (the same figures computed from the landing tables, because the mart is missing, unreadable or behind the latest load) or 'fixture' (the bundled files).",
-            "enum": [
-              "mart",
-              "landing",
-              "fixture"
+            "anyOf": [
+              {
+                "enum": [
+                  "mart",
+                  "landing",
+                  "fixture"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
             ],
-            "title": "Served From",
-            "type": "string"
+            "description": "What the summaries are served from: 'mart' (every mart current), 'landing' (at least one summary falls back to the landing tables) or 'fixture' (the bundled files). Null while the database is busy, because nothing was read.",
+            "title": "Served From"
           },
           "stale": {
             "description": "True when the data cannot be current: the database's data is more than 2 days behind today in America/Chicago, or a database is configured but not serving (reason says why). False for files with no database configured.",
@@ -3897,7 +3906,7 @@
     },
     "/health": {
       "get": {
-        "description": "Component-level health check.\n\ngrocery_pipeline: the source being served (mode \"database\", or\n\"live\", \"fixture\" or \"mixed\" for the files), why the files are served\nwhen a database is configured (reason), the latest date covered, the\nlatest pipeline run, whether the data is stale, and for each data set\nits source, whether it can be read and the latest date it covers. If\na data set cannot be read, the grocery status is \"unavailable\" and the\nresponse is 503. In database mode, marts lists each dbt mart the\nsummaries read (readable, current: it covers the latest load, and its\nlast date) and served_from says what the summaries come from: \"mart\"\nwhen every mart is current, \"landing\" when at least one summary falls\nback to the landing tables, \"fixture\" for the files (marts is then\nnull). A mart that cannot be read does not change any status.\n\nchain_id is the chain the database holds (the chain of its latest\nsuccessful run that names one; null for the files). recent_runs\nlists the last seven ops.pipeline_runs rows, newest first (run_id,\nstatus, macro_status, trigger, chain_id, started_at, finished_at,\nduration_seconds, rows_store, rows_department, rows_flags; times in\nUTC). trigger is what started the run, as the\nplatform records it (cloud-scheduler, github-schedule, manual or\ncompose-rehearsal); it is null for a run started without one and\nwhile the database lacks the column; the list is\nempty for the files or when the run log cannot be read.\ntarget_data_through is the date the data should reach now:\nyesterday in America/Chicago once 09:00 there has passed, the day\nbefore yesterday until then. on_target says whether data_through\nhas reached it (null for the files). Neither changes any status.\n\nmacro_pipeline: \"healthy\", \"unavailable\" (database configured but not\nanswering; overall status \"degraded\", still 200) or \"not_configured\"\n(no database settings; overall status unaffected). last_refresh is\nthe latest ops.pipeline_runs row that tried to refresh the macro\ntables (status, run_id, finished_at in UTC), or null when there is\nnone, no database answers, or the run log cannot be read. A failed\nrefresh does not change any status.\n\nIn database mode a call costs three statements: the data state, one\nfor the grocery half and one for the macro half (more only on a\ndatabase the ETL has not yet migrated or built for this release).\n\nThe payload never contains filesystem paths, hosts or credentials.",
+        "description": "Component-level health check.\n\ngrocery_pipeline: the source being served (mode \"database\", or\n\"live\", \"fixture\" or \"mixed\" for the files), why the files are served\nwhen a database is configured (reason), the latest date covered, the\nlatest pipeline run, whether the data is stale, and for each data set\nits source, whether it can be read and the latest date it covers. If\na data set cannot be read, the grocery status is \"unavailable\" and the\nresponse is 503. A busy database (no free connection in time, a\ncancelled statement, a server starting up or full) gives the same\nbody shape with reason \"busy\", served_from and marts null, the macro\nhalf \"unavailable\" without a second query, and Retry-After.\nIn database mode, marts lists each dbt mart the\nsummaries read (readable, current: it covers the latest load, and its\nlast date) and served_from says what the summaries come from: \"mart\"\nwhen every mart is current, \"landing\" when at least one summary falls\nback to the landing tables, \"fixture\" for the files (marts is then\nnull). A mart that cannot be read does not change any status.\n\nchain_id is the chain the database holds (the chain of its latest\nsuccessful run that names one; null for the files). recent_runs\nlists the last seven ops.pipeline_runs rows, newest first (run_id,\nstatus, macro_status, trigger, chain_id, started_at, finished_at,\nduration_seconds, rows_store, rows_department, rows_flags; times in\nUTC). trigger is what started the run, as the\nplatform records it (cloud-scheduler, github-schedule, manual or\ncompose-rehearsal); it is null for a run started without one and\nwhile the database lacks the column; the list is\nempty for the files or when the run log cannot be read.\ntarget_data_through is the date the data should reach now:\nyesterday in America/Chicago once 09:00 there has passed, the day\nbefore yesterday until then. on_target says whether data_through\nhas reached it (null for the files). Neither changes any status.\n\nmacro_pipeline: \"healthy\", \"unavailable\" (database configured but not\nanswering; overall status \"degraded\", still 200) or \"not_configured\"\n(no database settings; overall status unaffected). last_refresh is\nthe latest ops.pipeline_runs row that tried to refresh the macro\ntables (status, run_id, finished_at in UTC), or null when there is\nnone, no database answers, or the run log cannot be read. A failed\nrefresh does not change any status.\n\nIn database mode a call costs three statements: the data state, one\nfor the grocery half and one for the macro half (more only on a\ndatabase the ETL has not yet migrated or built for this release).\n\nThe payload never contains filesystem paths, hosts or credentials.",
         "operationId": "health_check_health_get",
         "responses": {
           "200": {
@@ -3918,7 +3927,7 @@
                 }
               }
             },
-            "description": "A grocery data set cannot be read."
+            "description": "A grocery data set cannot be read, or the database is busy (reason 'busy', with Retry-After)."
           }
         },
         "summary": "Health Check",

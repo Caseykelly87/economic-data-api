@@ -32,6 +32,7 @@ from app.core.errors import ServiceUnavailableError
 from app.core.logging_config import configure_logging
 from app.db.session import get_optional_db
 from app.schemas.health import HealthOut
+from app.services import grocery_source
 from app.services.health import grocery_health, macro_health
 
 # Configure logging before the app object is used by anything else.
@@ -216,7 +217,11 @@ log_grocery_data_source(settings)
     response_model=None,
     responses={
         200: {"model": HealthOut, "description": "Healthy or degraded."},
-        503: {"model": HealthOut, "description": "A grocery data set cannot be read."},
+        503: {
+            "model": HealthOut,
+            "description": "A grocery data set cannot be read, or the database is busy "
+            "(reason 'busy', with Retry-After).",
+        },
     },
 )
 def health_check(db: Session | None = Depends(get_optional_db)):
@@ -229,7 +234,11 @@ def health_check(db: Session | None = Depends(get_optional_db)):
     latest pipeline run, whether the data is stale, and for each data set
     its source, whether it can be read and the latest date it covers. If
     a data set cannot be read, the grocery status is "unavailable" and the
-    response is 503. In database mode, marts lists each dbt mart the
+    response is 503. A busy database (no free connection in time, a
+    cancelled statement, a server starting up or full) gives the same
+    body shape with reason "busy", served_from and marts null, the macro
+    half "unavailable" without a second query, and Retry-After.
+    In database mode, marts lists each dbt mart the
     summaries read (readable, current: it covers the latest load, and its
     last date) and served_from says what the summaries come from: "mart"
     when every mart is current, "landing" when at least one summary falls
@@ -267,6 +276,7 @@ def health_check(db: Session | None = Depends(get_optional_db)):
     """
     grocery = grocery_health()
     grocery_available = grocery["status"] == "healthy"
+    busy = grocery["reason"] == grocery_source.REASON_BUSY
 
     macro: dict[str, Any]
     if db is None:
@@ -275,6 +285,10 @@ def health_check(db: Session | None = Depends(get_optional_db)):
             "reason": settings.database_not_configured_reason,
             "last_refresh": None,
         }
+    elif busy:
+        # The same database just failed to answer in time; asking again
+        # would only make the caller wait twice.
+        macro = {"status": "unavailable", "reason": "database busy", "last_refresh": None}
     else:
         macro = macro_health(db)
 
@@ -285,8 +299,10 @@ def health_check(db: Session | None = Depends(get_optional_db)):
     else:
         overall_status, http_status = "healthy", 200
 
+    headers = {"Retry-After": str(grocery_source.RETRY_AFTER_SECONDS)} if busy else None
     return JSONResponse(
         status_code=http_status,
+        headers=headers,
         content=jsonable_encoder({
             "status": overall_status,
             "version": settings.API_VERSION,

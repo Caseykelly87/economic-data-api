@@ -389,3 +389,74 @@ def test_a_run_log_that_cannot_be_read_gives_an_empty_history(code):
     row = health._landing_and_run_log(engine)
     assert (health._runs(row["recent_runs"]), row["chain_id"]) == ([], None)
     assert len(calls) == 4
+
+
+# --- a busy database ------------------------------------------------------
+
+def _busy_health(client, monkeypatch, *, busy_at_state: bool):
+    """GET /health with the database busy when the data state is read, or
+    after it, while the health statement runs."""
+    from datetime import UTC, date, datetime
+
+    from pydantic import SecretStr
+    from sqlalchemy.exc import TimeoutError as PoolTimeout
+
+    from app.services import grocery_source, health
+
+    monkeypatch.setattr(settings, "DATABASE_URL", SecretStr("postgresql://u@db.example/econ"))
+    grocery_source.reset()
+    if busy_at_state:
+        monkeypatch.setattr(
+            grocery_source, "_database_state", lambda: (_ for _ in ()).throw(PoolTimeout("full"))
+        )
+    else:
+        run = grocery_source.RunInfo(
+            7, "succeeded", datetime(2026, 12, 2, 11, 5, tzinfo=UTC),
+            datetime(2026, 12, 2, 11, 6, tzinfo=UTC),
+        )
+        state = grocery_source.DataState(
+            source="database", reason=None, data_through=date(2026, 12, 1),
+            last_run=run, token=("database",),
+        )
+        monkeypatch.setattr(grocery_source, "_database_state", lambda: state)
+        monkeypatch.setattr(health, "get_engine", lambda: None)
+
+        def busy(engine):
+            raise PoolTimeout("full")
+
+        monkeypatch.setattr(health, "_database_health", busy)
+    try:
+        return client.get("/health")
+    finally:
+        grocery_source.reset()
+
+
+@pytest.mark.parametrize("busy_at_state", [True, False], ids=["state", "health-statement"])
+def test_a_busy_database_gives_a_documented_health_body(client, monkeypatch, busy_at_state):
+    from app.schemas.health import HealthOut
+
+    resp = _busy_health(client, monkeypatch, busy_at_state=busy_at_state)
+
+    assert resp.status_code == 503
+    assert resp.headers["Retry-After"] == "5"
+    body = HealthOut.model_validate(resp.json())
+    assert body.status == "unhealthy"
+    grocery = body.grocery_pipeline
+    assert (grocery.status, grocery.mode, grocery.reason) == ("unavailable", "database", "busy")
+    assert grocery.served_from is None and grocery.marts is None
+    assert all(
+        not d.readable for name, d in grocery.datasets.items() if d.source == "database"
+    )
+    assert "db.example" not in resp.text
+
+
+def test_a_busy_health_statement_keeps_what_the_data_state_read(client, monkeypatch):
+    grocery = _busy_health(client, monkeypatch, busy_at_state=False).json()["grocery_pipeline"]
+    assert grocery["data_through"] == "2026-12-01"
+    assert grocery["last_run"]["run_id"] == 7
+
+
+def test_a_busy_database_is_not_asked_again_for_the_macro_half(client, monkeypatch, mock_db):
+    resp = _busy_health(client, monkeypatch, busy_at_state=True)
+    assert resp.json()["macro_pipeline"]["status"] == "unavailable"
+    mock_db.execute.assert_not_called()
