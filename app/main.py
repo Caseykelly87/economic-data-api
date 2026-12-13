@@ -1,5 +1,6 @@
 import re
 import time
+import traceback
 import uuid
 from typing import Any
 
@@ -30,6 +31,7 @@ from app.core import (
 from app.core.config import GROCERY_FILES, Settings, settings
 from app.core.errors import ServiceUnavailableError
 from app.core.logging_config import configure_logging
+from app.core.masking import mask_message
 from app.db.session import get_optional_db
 from app.schemas.health import HealthOut
 from app.services import grocery_source
@@ -81,13 +83,17 @@ _INTERNAL_ERROR_BODY = {"detail": "An internal server error occurred."}
 
 
 def _log_unhandled(request: Request, exc: Exception) -> None:
+    """The type, a masked message and the frames. The traceback is
+    formatted here without the exception line, because a rendered
+    traceback ends with the raw message, which can name a host or a
+    path."""
     logger.error(
         "unhandled_exception",
         method=request.method,
         path=str(request.url.path),
-        error=str(exc),
+        error=mask_message(str(exc)),
         error_type=type(exc).__name__,
-        exc_info=exc,
+        stack="".join(traceback.format_tb(exc.__traceback__)),
     )
 
 

@@ -245,7 +245,7 @@ Logs are structured with [structlog](https://www.structlog.org/) and written to 
 
 ### Request correlation
 
-The middleware accepts an incoming `X-Request-ID` only if it is a lowercase canonical UUID (36 characters); anything else is replaced with a new UUID and not logged. The id is bound to every log line of the request and echoed on the response. A request that fails with an unhandled exception logs `unhandled_exception` with the traceback and the same `request_id`, then `request_handled` with `status_code: 500`.
+The middleware accepts an incoming `X-Request-ID` only if it is a lowercase canonical UUID (36 characters); anything else is replaced with a new UUID and not logged. The id is bound to every log line of the request and echoed on the response. A request that fails with an unhandled exception logs `unhandled_exception` with the exception type, its message with URLs, credentials, addresses, paths and host names masked, the stack frames (`stack`) and the same `request_id`, then `request_handled` with `status_code: 500`.
 
 ## Metrics
 
