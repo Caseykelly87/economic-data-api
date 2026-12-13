@@ -73,10 +73,11 @@ def test_retry_happens_once_the_wait_is_over(unreachable, monkeypatch):
     assert state.reason == "empty"
 
 
-def test_rows_are_served_from_fixtures_while_the_database_is_down(unreachable, bare_client):
-    resp = bare_client.get("/store-metrics", params={"limit": 1})
+def test_rows_the_files_hold_are_served_while_the_database_is_down(unreachable, bare_client):
+    resp = bare_client.get("/store-metrics", params={"end_date": "2025-12-31", "limit": 1})
     assert resp.status_code == 200
     assert resp.json()["total"] == 16081
+    assert resp.json()["served_from"] == "fixture"
 
 
 def test_the_failure_log_names_neither_host_nor_password(unreachable):

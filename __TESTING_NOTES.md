@@ -12,9 +12,9 @@ mypy
 python -m pytest -q --cov=app --cov-report=term-missing --cov-fail-under=90
 ```
 
-These are the checks CI runs on Python 3.12, followed by `pip-audit`. `python -m pytest --collect-only -q` prints the current test count.
+These are the checks CI runs on Python 3.12, followed by `pip-audit -r requirements.txt -r requirements-dev.txt`, which fails on any advisory not listed in `.github/audit-allowlist.txt`. `python -m pytest --collect-only -q` prints the current test count.
 
-The tests in `tests/integration/` need PostgreSQL. They run when `TEST_DATABASE_URL` names a database whose name ends in `_test` or starts with `test_`, for example `postgresql+psycopg2://postgres:postgres@localhost:5432/economic_test`, and are skipped otherwise. CI runs them against a `postgres:16` service container, so a CI run executes the whole suite; a local run without the variable needs no database, no network and no environment variables. The coverage gate holds both ways.
+The tests in `tests/integration/` need PostgreSQL. They run when `TEST_DATABASE_URL` names a database whose name ends in `_test` or starts with `test_`, for example `postgresql+psycopg2://postgres:postgres@localhost:5432/economic_test`, and are skipped otherwise. CI runs them against a `postgres:16` service container, so a CI run executes the whole suite; a local run without the variable needs no database, no network and no environment variables. The coverage gate of 90 percent is met only with PostgreSQL: without it the database paths are not run and the documented command fails the gate. To run the suite without a database, drop `--cov-fail-under=90`.
 
 ## Conventions
 

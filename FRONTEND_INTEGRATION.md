@@ -32,7 +32,7 @@ Grocery examples below were produced against the bundled fixtures in `app/fixtur
 | `404` | `{"detail": "Series 'XYZ' not found."}` | `/series/{series_id}` with an unknown id; `/summary/stores/{id}` and `/summary/departments/{id}` with an unknown store or department |
 | `422` | `{"detail": [{"type", "loc", "msg", "input", "ctx"?}]}` | A parameter fails validation |
 | `500` | `{"detail": "An internal server error occurred."}` | Unhandled error; no details are sent |
-| `503` | `{"detail": "<reason>"}` | A dependency is missing; see below |
+| `503` | `{"detail": "<reason>"}`; grocery endpoints add `reason` and `data_through` | A dependency is missing or the grocery database is not serving; see below |
 
 A `422` example, for `/store-metrics?store_id=0` (ids start at 1; an id above the highest one in the data is not an error and returns an empty page):
 
@@ -59,11 +59,14 @@ A `422` example, for `/store-metrics?store_id=0` (ids start at 1; an id above th
 
 - Macro endpoints with no database configured: `"Macro database is not configured: set DATABASE_URL, or DB_HOST, DB_NAME, DB_USER."` (the list names only the missing variables).
 - Macro endpoints when the database does not answer: `"The database is not available."`
-- Any grocery endpoint while the database is reachable but busy (no free connection in time, or a statement cancelled by the server's timeout): `"The database is busy. Retry shortly."` with a `Retry-After: 5` header. Retry after that many seconds; the next request reads the database again.
+- Any grocery endpoint while the database is busy (no free connection in time, a statement cancelled by the server's timeout, or a server that refuses the connection because it is starting up or has no slot free): `{"detail": "The database is busy. Retry shortly.", "reason": "busy", "data_through": "2025-12-31"}` with a `Retry-After: 5` header. Retry after that many seconds; the next request reads the database again.
+- A grocery request while a configured database is not serving (`reason`: `unreachable`, `error` when it answered with an error such as a missing grant, or `empty` when it has no grocery rows yet), when the request reaches past the last date of the bundled files: `{"detail": "...", "reason": "unreachable", "data_through": "2025-12-31"}` with `Retry-After` (seconds until the API tries the database again, at most 30). `data_through` is the files' last date. "Reaches past" means an `end_date` after that date, no `end_date`, or an endpoint without a date range (`/dim-stores` and every `/summary/*` page except a dated `/summary/exceptions`).
 - Grocery endpoints whose file does not exist: `"Grocery data file store_daily_metrics is not available."`
 - `/health` when a grocery data set cannot be read (see section 4.1).
 
-A grocery database that is down is not an error for clients: the grocery endpoints answer from the bundled files and `freshness.reason` says `unreachable` (or `error` when the database answered with an error).
+While a configured database is not serving, a request that ends on or before the files' last date is answered from the bundled files with `served_from: "fixture"`, and `freshness.stale` is `true`. Show a range the API answered with 503 as unavailable, never as zero.
+
+Every grocery data response says what answered it. The row endpoints (`/store-metrics`, `/department-metrics`, `/anomalies`) and `/dashboard-summary` carry `served_from` (`landing` for the database, `fixture` for the files) and `data_through` (the latest date of the store data in that source) at the top level; the `/summary/*` pages carry `served_from` (`mart`, `landing` or `fixture`) and `data_through`. `/dim-stores` answers a list, so it sends the two values as the headers `X-Served-From` and `X-Data-Through`. Rows after `data_through` do not exist in that source: an empty page for a later range means "not in this source", not "zero". With no database configured (the bundled files are the data) nothing is refused.
 
 ---
 
@@ -135,7 +138,7 @@ Fixture mode, no database configured:
 | `grocery_pipeline.reason` | why the files are served: `not_configured`, `unreachable`, `error` or `empty`; `null` in database mode |
 | `grocery_pipeline.data_through` | latest date in the store daily metrics |
 | `grocery_pipeline.last_run` | `{run_id, status, started_at, finished_at}` of the latest pipeline run, or `null` |
-| `grocery_pipeline.stale` | database mode: `data_through` is more than 2 days before today's date in America/Chicago. Always `false` in file mode |
+| `grocery_pipeline.stale` | database mode: `data_through` is more than 2 days before today's date in America/Chicago. Always `true` while a configured database is not serving (`reason` set); `false` for files with no database configured |
 | `grocery_pipeline.datasets.<name>.source` | `database`, `live` or `fixture` |
 | `grocery_pipeline.datasets.<name>.readable` | `true` if the data set can be read |
 | `grocery_pipeline.datasets.<name>.data_through` | latest date for the three daily data sets, `null` for the others |
@@ -176,7 +179,9 @@ Store-day rows from `store_daily_metrics`, sorted by `date`, then `store_id`.
       "avg_basket_size": 38.32338010730499,
       "labor_cost_pct": 0.1107
     }
-  ]
+  ],
+  "served_from": "fixture",
+  "data_through": "2025-12-31"
 }
 ```
 
@@ -208,7 +213,9 @@ Store-day-department rows from `department_daily_metrics`, sorted by `date`, `st
       "units_sold": 960,
       "gross_margin_pct": 0.4796
     }
-  ]
+  ],
+  "served_from": "fixture",
+  "data_through": "2025-12-31"
 }
 ```
 
@@ -245,7 +252,9 @@ Detection flags from `anomaly_flags`, sorted by `date`, `store_id`, `rule_id`.
       "severity_score": 3.109999999999999,
       "severity_level": "critical"
     }
-  ]
+  ],
+  "served_from": "fixture",
+  "data_through": "2025-12-31"
 }
 ```
 
@@ -279,18 +288,20 @@ One request with the totals for a window. `start_date` and `end_date` are both r
   "daily_sales_trend": [
     {"date": "2025-07-01", "total_sales": 1785487.77, "transaction_count": 50814},
     {"date": "2025-07-02", "total_sales": 1872288.11, "transaction_count": 53140}
-  ]
+  ],
+  "served_from": "fixture",
+  "data_through": "2025-12-31"
 }
 ```
 
 - `top_stores_by_revenue` has at most five entries, highest first.
 - `exception_count_by_severity` always lists all three levels, in the order `info`, `warning`, `critical`, including zero counts.
 - Totals come from `/store-metrics` rows only, so department duplicates do not affect them. Severity counts count flag rows, one per rule per store-day.
-- A window with no data returns zero totals, empty lists and `average_labor_cost_pct: null`.
+- A window with no data in the source returns zero totals, empty lists and `average_labor_cost_pct: null`; compare `end_date` with `data_through` before showing those zeros. With a configured database that is not serving, a window past the files is a 503 instead.
 
 ### 4.6 `GET /dim-stores`
 
-The stores open by the last date of the store data, as a flat array sorted by `store_id`. No parameters, no pagination. A store of the chain that opens later is not listed until the data reaches its opening day. First entry:
+The stores open by the last date of the store data, as a flat array sorted by `store_id`. No parameters, no pagination. The headers `X-Served-From` and `X-Data-Through` say what answered and its last date. A store of the chain that opens later is not listed until the data reaches its opening day. First entry:
 
 ```json
 {
@@ -484,7 +495,7 @@ One array entry per series in `public_analytics.mart_inflation`, `mart_labor_mar
 
 Each `/summary/*` endpoint returns what one portal page shows in one response, over the whole loaded window. Sums are exact; money is rounded to 2 decimals and ratios to 6, half away from zero, once, on the final figure. Margins are weighted by net sales: `sum(net_sales * gross_margin_pct) / sum(net_sales)`. Department figures are computed after dropping exact duplicate rows, and `deduplication.exact_duplicate_rows_dropped` says how many. Every summary carries `freshness`, the same object `/freshness` returns, and `served_from`: `mart` (the ETL's dbt serving mart, the normal case in database mode), `landing` (the same figures computed from the landing tables while the mart is missing, unreadable or behind the latest load) or `fixture` (the bundled files). The figures are the same whichever answered; `served_from` is for operations, not for display. Arrays in the examples are shortened to two items.
 
-Types: `openapi.json` in this repository is the app's OpenAPI document (named schemas for every summary, `FreshnessOut` and `HealthOut`); generate client types from it rather than copying these examples. Snapshots: `python scripts/export_summary_snapshots.py --out <folder>` writes every summary the portal requests, without `freshness` and `served_from`, for replay when the API is not available (see the README).
+Types: `openapi.json` in this repository is the app's OpenAPI document (named schemas for every summary, `FreshnessOut` and `HealthOut`); generate client types from it rather than copying these examples. Snapshots: `python scripts/export_summary_snapshots.py --out <folder>` writes every summary the portal requests, without `freshness`, `served_from` and `data_through`, for replay when the API is not available (see the README).
 
 `GET /freshness`:
 
@@ -505,7 +516,7 @@ Types: `openapi.json` in this repository is the app's OpenAPI document (named sc
 | `reason` | `null` in database mode; `not_configured`, `unreachable`, `error` or `empty` when the files are served |
 | `data_through` | latest date in the store daily metrics |
 | `last_run` | latest pipeline run `{run_id, status, started_at, finished_at}`, or `null` |
-| `stale` | database mode: `data_through` more than 2 days before today's America/Chicago date |
+| `stale` | database mode: `data_through` more than 2 days before today's America/Chicago date; always `true` while a configured database is not serving; `false` for files with no database configured |
 | `as_of` | when the block was computed |
 
 `GET /summary/dashboard`: totals, the daily trend, the top five stores by sales, flag counts, KPIs for the recent, prior (`pop`) and year-earlier (`yoy`) periods and trade-area totals. `recent` is the latest three complete months; `pop` the three before; `yoy` the same months a year earlier; a comparison that would start before the data is `null`. Each period covers every store that traded in it, so a change from `pop` or `yoy` to `recent` includes stores opened in between, not only same-store growth: label it as whole-chain (for example "all stores, incl. new") and show each period's `store_days` beside it. Department periods follow the same rule. `avg_labor_cost_pct` is the mean of the store-day values. `store_days` (in `totals` and each period) counts the store rows in the window or period: the denominator for a flag rate, which stays right when stores open part-way through. A trade area is listed for each profile with store data, in the display order of the ETL's profiles file (do not sort them yourself): `store_count` is its stores open on the window's last day, and `avg_sales_per_store` adds up each day's sales divided by the profile's stores that traded that day (with the same stores every day this is sales over the store count).
@@ -598,6 +609,7 @@ Types: `openapi.json` in this repository is the app's OpenAPI document (named sc
     }
   ],
   "served_from": "fixture",
+  "data_through": "2025-12-31",
   "freshness": {
     "source": "fixture",
     "reason": "not_configured",
@@ -662,6 +674,7 @@ Types: `openapi.json` in this repository is the app's OpenAPI document (named sc
     }
   ],
   "served_from": "fixture",
+  "data_through": "2025-12-31",
   "freshness": {
     "source": "fixture",
     "reason": "not_configured",
@@ -758,6 +771,7 @@ Types: `openapi.json` in this repository is the app's OpenAPI document (named sc
     }
   ],
   "served_from": "fixture",
+  "data_through": "2025-12-31",
   "freshness": {
     "source": "fixture",
     "reason": "not_configured",
@@ -801,6 +815,7 @@ Types: `openapi.json` in this repository is the app's OpenAPI document (named sc
     "exact_duplicate_rows_dropped": 90
   },
   "served_from": "fixture",
+  "data_through": "2025-12-31",
   "freshness": {
     "source": "fixture",
     "reason": "not_configured",
@@ -891,6 +906,7 @@ Types: `openapi.json` in this repository is the app's OpenAPI document (named sc
     "exact_duplicate_rows_dropped": 12
   },
   "served_from": "fixture",
+  "data_through": "2025-12-31",
   "freshness": {
     "source": "fixture",
     "reason": "not_configured",
@@ -954,6 +970,7 @@ Types: `openapi.json` in this repository is the app's OpenAPI document (named sc
     }
   ],
   "served_from": "fixture",
+  "data_through": "2025-12-31",
   "freshness": {
     "source": "fixture",
     "reason": "not_configured",

@@ -1,0 +1,7 @@
+# Advisories the dependency audit accepts. pip-audit reports no severity,
+# so the audit fails on every known advisory in requirements.txt and
+# requirements-dev.txt except the IDs listed here. One line per advisory:
+# the ID first, then why it does not apply here and the date it was
+# reviewed. Remove a line once the dependency is upgraded.
+# Example:
+# PYSEC-0000-000  only reachable through X, which this service never calls  2026-12-11

@@ -121,8 +121,10 @@ about 220 department rows a day (160,665 over the
 731 days of the bundled data), more as the chain opens stores, and a Cloud Run instance with 512 MiB should
 not load the whole history to answer one page. The indexes on `(date)` and
 `(store_id, date)` cover the filters. The summaries change only when a run
-writes data, so the run id is an exact cache key: the cache is never stale
-and never needs a timer. The file path and the SQL path return the same
+writes data, so the run id is an exact cache key for mart and file answers,
+which are never stale. Landing answers, served while a mart is behind the
+latest load, also expire after 60 seconds (`LANDING_TTL_SECONDS`), so a mart
+whose build has finished is served within a minute. The file path and the SQL path return the same
 payloads, which the parity tests check.
 
 **The ceiling.** Offset pagination reads and discards the skipped rows, so a

@@ -50,7 +50,7 @@ def test_rewritten_file_invalidates_the_cache(client, monkeypatch, tmp_path):
 
 
 def test_cache_is_bounded(monkeypatch):
-    monkeypatch.setattr(response_cache, "MAX_ENTRIES", 3)
+    monkeypatch.setattr(response_cache, "_capacity", 3)
     for i in range(5):
         response_cache.get_or_build(("k", i), lambda i=i: i)
     assert response_cache.stats()["entries"] == 3
@@ -78,10 +78,37 @@ def test_filtered_exceptions_are_cut_from_the_cached_whole_set(client):
     assert part["total"] == len(expected)
 
 
-def test_the_cache_holds_a_few_dozen_entries_at_most():
-    # One data token needs 3 index summaries plus one per store and per
-    # department (8 + 10 today) plus the exceptions set.
-    assert response_cache.MAX_ENTRIES <= 32
+def _every_summary_page(client) -> list[str]:
+    """The pages the portal reads, in its order: the indexes first, then
+    one drilldown per store and per department."""
+    stores = client.get("/summary/stores").json()["stores"]
+    departments = client.get("/summary/departments").json()["departments"]
+    return (
+        ["/summary/stores", "/summary/departments", "/summary/dashboard", "/summary/exceptions"]
+        + [f"/summary/stores/{s['store_id']}" for s in stores]
+        + [f"/summary/departments/{d['department_id']}" for d in departments]
+    )
+
+
+def test_a_second_pass_over_every_page_is_served_from_the_cache(client):
+    """The cache is sized from the data's store and department counts, so
+    one pass over every page (38 for the bundled 24-store chain) does not
+    evict its own entries."""
+    pages = _every_summary_page(client)
+    assert len(pages) == 4 + 24 + 10
+    for path in pages:
+        client.get(path)
+    before = response_cache.stats()["hits"]
+    for path in pages:
+        assert client.get(path).status_code == 200
+    assert response_cache.stats()["hits"] - before == len(pages)
+
+
+def test_the_cache_never_shrinks_below_its_floor():
+    response_cache.size_for(3)
+    assert response_cache.capacity() == response_cache.MIN_ENTRIES
+    response_cache.size_for(500)
+    assert response_cache.capacity() == 500 + response_cache.HEADROOM
 
 
 def test_an_entry_with_a_ttl_expires_and_one_without_does_not(monkeypatch):

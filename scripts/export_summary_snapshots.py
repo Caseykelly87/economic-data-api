@@ -18,8 +18,9 @@ every store in /summary/stores, /summary/departments,
 and /summary/exceptions, all with their default parameters (what the
 portal asks for).
 
-Each response is written without its envelope, the ``freshness`` block
-and ``served_from``: those say which source answered and when, so a
+Each response is written without its envelope, the ``freshness`` block,
+``served_from`` and ``data_through``: those say which source answered,
+how far it reaches and when, so a
 snapshot taken from the files and one taken from a database holding the
 same data are byte-identical. Files are UTF-8 JSON with sorted keys,
 two-space indents, floats as the API writes them and a final newline.
@@ -50,7 +51,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 FORMAT = 1
-ENVELOPE = ("freshness", "served_from")
+ENVELOPE = ("freshness", "served_from", "data_through")
 MANIFEST = "manifest.json"
 SUMMARY_DIR = "summary"
 

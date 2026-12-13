@@ -2,7 +2,13 @@ name: Deploy
 
 # Builds the image, pushes it to Artifact Registry and deploys it to
 # Cloud Run after the Tests workflow passes for a push to this
-# repository's main branch, or on demand from main. Code from forks or
+# repository's main branch, or on demand from main. The new revision
+# gets no traffic until its /health, called on the revision's own tagged
+# URL, answers 200 and says it reads the database (mode "database",
+# served_from "mart" or "landing", never the bundled files); any failure
+# before that leaves traffic on the revision that had it. Marts that are
+# behind the latest load do not block a deploy: landing is still the
+# database, and that is when a fix may need deploying. Code from forks or
 # pull requests never reaches the steps that hold cloud credentials: the
 # job requires the triggering run to be a push to main in this
 # repository. Authentication is workload identity federation, and the
@@ -46,18 +52,18 @@ jobs:
 
     steps:
       - name: Check out the tested commit
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           ref: ${{ github.event.workflow_run.head_sha || github.sha }}
 
       - name: Authenticate to Google Cloud
-        uses: google-github-actions/auth@v2
+        uses: google-github-actions/auth@c200f3691d83b41bf9bbd8638997a462592937ed # v2.1.13
         with:
           workload_identity_provider: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
           service_account: ${{ vars.GCP_DEPLOY_SERVICE_ACCOUNT }}
 
       - name: Set up gcloud
-        uses: google-github-actions/setup-gcloud@v2
+        uses: google-github-actions/setup-gcloud@e427ad8a34f8676edf47cf7d7925499adf3eb74f # v2.2.1
 
       - name: Build and push the image
         id: image
@@ -71,13 +77,17 @@ jobs:
           docker push "${image}"
           echo "uri=${image}" >> "$GITHUB_OUTPUT"
 
-      - name: Deploy to Cloud Run
+      - name: Deploy a revision without traffic
         id: deploy
-        uses: google-github-actions/deploy-cloudrun@v2
+        uses: google-github-actions/deploy-cloudrun@251330ba9a8a34bfbc1622895f42e1d53fd14522 # v2.7.6
         with:
           service: ${{ env.SERVICE }}
           region: ${{ env.REGION }}
           image: ${{ steps.image.outputs.uri }}
+          # The revision is reachable only on its tagged URL until the
+          # last step moves traffic to it.
+          no_traffic: true
+          tag: candidate
           # The pooled, read-only connection string from Secret Manager,
           # at the version DATABASE_URL_SECRET_VERSION names. A pinned
           # version is what every instance of this revision reads, so a
@@ -103,9 +113,53 @@ jobs:
             --timeout=30
             --service-account=${{ vars.GCP_RUNTIME_SERVICE_ACCOUNT }}
 
-      - name: Check the deployed service
-        env:
-          URL: ${{ steps.deploy.outputs.url }}
+      - name: Find the new revision
+        id: candidate
         run: |
-          curl --fail --silent --show-error --max-time 60 "${URL}/health" > health.json
-          python3 -c "import json; g = json.load(open('health.json'))['grocery_pipeline']; print('grocery mode:', g['mode'], 'reason:', g['reason'], 'data through:', g['data_through'])"
+          gcloud run services describe "${SERVICE}" --region "${REGION}" --format=json > service.json
+          python3 - <<'PY' >> "$GITHUB_OUTPUT"
+          import json
+          traffic = json.load(open("service.json"))["status"]["traffic"]
+          tagged = next(t for t in traffic if t.get("tag") == "candidate")
+          print(f"revision={tagged['revisionName']}")
+          print(f"url={tagged['url']}")
+          PY
+
+      # A revision that falls back to the bundled files answers /health
+      # with 200, so the status code alone proves nothing: the body must
+      # say database mode, served from the marts or the landing tables.
+      # served_from and on_target go to the job summary as information.
+      # Retries cover a cold start and a database compute that is waking up.
+      - name: Require database mode on the new revision
+        env:
+          URL: ${{ steps.candidate.outputs.url }}
+        run: |
+          for attempt in 1 2 3 4 5; do
+            if curl --fail --silent --show-error --max-time 60 "${URL}/health" > health.json \
+              && python3 -c "
+          import json, os, sys
+          g = json.load(open('health.json'))['grocery_pipeline']
+          line = (f\"grocery mode: {g['mode']}, served_from: {g['served_from']}, \"
+                  f\"on_target: {g['on_target']}, reason: {g['reason']}, \"
+                  f\"data_through: {g['data_through']}\")
+          print(line)
+          summary = os.environ.get('GITHUB_STEP_SUMMARY')
+          if summary:
+              with open(summary, 'a') as out:
+                  out.write('New revision /health: ' + line + chr(10))
+          ok = g['mode'] == 'database' and g['served_from'] in ('mart', 'landing')
+          sys.exit(0 if ok else 1)
+          "; then
+              exit 0
+            fi
+            sleep 15
+          done
+          echo "The new revision does not read the database; traffic stays where it was." >&2
+          exit 1
+
+      - name: Move traffic to the new revision
+        env:
+          REVISION: ${{ steps.candidate.outputs.revision }}
+        run: |
+          gcloud run services update-traffic "${SERVICE}" --region "${REGION}" \
+            --to-revisions "${REVISION}=100"

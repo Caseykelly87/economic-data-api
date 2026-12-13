@@ -3,6 +3,7 @@ from datetime import date
 from fastapi import APIRouter, HTTPException, Path, Query
 
 from app.api.dates import check_date_range
+from app.api.responses import NOT_SERVING
 from app.api.routes.anomalies import SeverityLiteral
 from app.schemas.summaries import (
     DashboardOut,
@@ -25,7 +26,7 @@ def get_freshness():
     return svc.get_freshness()
 
 
-@router.get("/summary/dashboard", response_model=DashboardOut)
+@router.get("/summary/dashboard", response_model=DashboardOut, responses=NOT_SERVING)
 def get_dashboard():
     """Everything the dashboard page shows, over the whole loaded window:
     totals, the daily trend, the top five stores, flag counts, KPIs for
@@ -33,14 +34,14 @@ def get_dashboard():
     return svc.get_dashboard()
 
 
-@router.get("/summary/stores", response_model=StoresOut)
+@router.get("/summary/stores", response_model=StoresOut, responses=NOT_SERVING)
 def get_stores():
     """One entry per store: sales, transactions and flag counts over the
     whole loaded window."""
     return svc.get_stores()
 
 
-@router.get("/summary/stores/{store_id}", response_model=StoreDetailOut)
+@router.get("/summary/stores/{store_id}", response_model=StoreDetailOut, responses=NOT_SERVING)
 def get_store(store_id: int = Path(ge=1)):
     """One store's latest calendar year: totals, the daily trend against
     the year before, the department mix (exact duplicate rows dropped)
@@ -51,14 +52,18 @@ def get_store(store_id: int = Path(ge=1)):
         raise HTTPException(status_code=404, detail=str(exc)) from None
 
 
-@router.get("/summary/departments", response_model=DepartmentsOut)
+@router.get("/summary/departments", response_model=DepartmentsOut, responses=NOT_SERVING)
 def get_departments():
     """One entry per department over the whole loaded window, after
     dropping exact duplicate rows. Gross margin is weighted by net sales."""
     return svc.get_departments()
 
 
-@router.get("/summary/departments/{department_id}", response_model=DepartmentDetailOut)
+@router.get(
+    "/summary/departments/{department_id}",
+    response_model=DepartmentDetailOut,
+    responses=NOT_SERVING,
+)
 def get_department(department_id: int = Path(ge=1)):
     """One department: totals, KPIs for the recent, prior and year-earlier
     periods, sales by store and the daily trend, after dropping exact
@@ -69,7 +74,7 @@ def get_department(department_id: int = Path(ge=1)):
         raise HTTPException(status_code=404, detail=str(exc)) from None
 
 
-@router.get("/summary/exceptions", response_model=ExceptionsOut)
+@router.get("/summary/exceptions", response_model=ExceptionsOut, responses=NOT_SERVING)
 def get_exceptions(
     start_date: date | None = Query(
         default=None, description="Flags on or after this date (YYYY-MM-DD)"

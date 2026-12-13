@@ -1,6 +1,6 @@
 # Deploying to Cloud Run
 
-`.github/workflows/deploy.yml` builds this repository's image, pushes it to Artifact Registry and deploys a new revision to Cloud Run in project `knot-shore`, region `us-central1`. It runs after the Tests workflow passes for a push to this repository's `main`, or by hand from the Actions tab on `main`. Runs started by pull requests or forks never reach the job: it requires the triggering run to be a `push` to `main` in this repository. Until the repository variable `GCP_PROJECT_ID` is set, the job is skipped, so merging it before the cloud setup produces no failed run. GitHub registers workflows, and the `workflow_run` trigger that starts this one, only from the repository's default branch, so the Deploy workflow is registered and triggered only while `main` is the default branch.
+`.github/workflows/deploy.yml` builds this repository's image, pushes it to Artifact Registry and deploys a new revision to Cloud Run in project `knot-shore`, region `us-central1`. The revision starts with no traffic; it receives traffic only after it proves it reads the database (see [After a deploy](#after-a-deploy)). It runs after the Tests workflow passes for a push to this repository's `main`, or by hand from the Actions tab on `main`. Runs started by pull requests or forks never reach the job: it requires the triggering run to be a `push` to `main` in this repository. Until the repository variable `GCP_PROJECT_ID` is set, the job is skipped, so merging it before the cloud setup produces no failed run. GitHub registers workflows, and the `workflow_run` trigger that starts this one, only from the repository's default branch, so the Deploy workflow is registered and triggered only while `main` is the default branch.
 
 GitHub authenticates to Google Cloud with workload identity federation. No service account key is stored in GitHub or in this repository.
 
@@ -30,7 +30,7 @@ Without the variable the deploy asks for `latest`, which Cloud Run resolves at e
 
 | Account | Role | Scope | Why |
 |---|---|---|---|
-| deploy account | `roles/run.developer` | the Cloud Run service | deploy revisions; it cannot change who may invoke the service |
+| deploy account | `roles/run.developer` | the Cloud Run service | deploy revisions and move traffic between them; it cannot change who may invoke the service |
 | deploy account | `roles/artifactregistry.writer` | the Artifact Registry repository | push images |
 | deploy account | `roles/iam.serviceAccountUser` | the runtime account only | deploy a service that runs as the runtime account |
 | deploy account | `roles/iam.workloadIdentityUser` | granted to the provider's principal for this repository | let the workflow act as the deploy account |
@@ -77,21 +77,23 @@ The pipeline job and the migrations use a different, direct connection string (`
 | Setting | Value | Why |
 |---|---|---|
 | min / max instances | 0 / 1 | scales to zero when idle; one instance is enough for a portfolio portal that caches its pages |
-| CPU / memory | 1 / 512 MiB | the bundled files and a cache of at most 32 summaries fit |
+| CPU / memory | 1 / 512 MiB | the bundled files and a cache of one entry per summary page (38 for 24 stores and 10 departments, plus 8) fit |
 | concurrency | 8 | each request holds one database connection at a time and the pool has 3 (`DB_POOL_SIZE` 2 + `DB_MAX_OVERFLOW` 1); 8 concurrent requests keep the wait for a connection well inside `DB_POOL_TIMEOUT` (10 s) |
 | timeout | 30 s | |
 | `LOG_FORMAT` | `json` | one JSON object per line for Cloud Logging |
 | `CORS_ORIGINS` | `PORTAL_URL` | browsers on other origins cannot call the API |
-| ingress | public, unauthenticated (step 9) | read-only synthetic data; `/health` is used by the workflow's final check |
+| ingress | public, unauthenticated (step 9) | read-only synthetic data; the workflow's check calls `/health` on the new revision's tagged URL |
 
 Other connection settings: pre-ping on every checkout, `DB_POOL_RECYCLE_SECONDS=300`, `DB_CONNECT_TIMEOUT=5`. How the API treats database trouble:
 
-- a connection that cannot be made or is lost: the grocery endpoints serve the bundled files, `/health` and `/freshness` say `reason: unreachable`, and the database is tried again after `DB_RETRY_AFTER_SECONDS` (30);
-- an error from the database itself, such as a missing grant on a landing table or a bad query: the same fallback, with `reason: error`. The log line `grocery_database_unavailable` carries the exception class and the SQLSTATE (for example `42501` for a missing privilege), never the message, host or user;
-- no free pooled connection within `DB_POOL_TIMEOUT`, or a statement cancelled by `statement_timeout`: 503 with `Retry-After: 5`, and the next request reads the database again;
-- no grocery rows yet: the bundled files with `reason: empty`;
+- a connection that cannot be made or is lost: `/health` and `/freshness` say `reason: unreachable` and `stale: true`; grocery requests that end on or before the bundled files' last date (2025-12-31) are answered from the files with `served_from: fixture`, and every other grocery request is a 503 with `reason`, the files' `data_through` and `Retry-After`. The database is tried again after `DB_RETRY_AFTER_SECONDS` (30);
+- an error from the database itself, such as a missing grant on a landing table or a bad query: the same, with `reason: error`. The log line `grocery_database_unavailable` carries the exception class and the SQLSTATE (for example `42501` for a missing privilege), never the message, host or user;
+- no free pooled connection within `DB_POOL_TIMEOUT`, a statement cancelled by `statement_timeout`, or a server that refuses the connection because it is starting up or has no slot free: 503 with `reason: busy` and `Retry-After: 5` for every grocery request, and the next request reads the database again;
+- no grocery rows yet: the same as an unreachable database, with `reason: empty`;
 - a `DATABASE_URL` that cannot be parsed: the bundled files with `reason: not_configured`, and one warning in the log that does not repeat the value.
 
 ## After a deploy
 
-The workflow's last step calls `/health` on the new revision and prints the grocery mode, the reason and the data-through date. `mode: database` with a recent `data_through` means the service reads the pipeline's tables; `mode: fixture` with `reason: empty` means the tables exist but have not been loaded yet.
+The deploy step creates the revision with `--no-traffic` and the tag `candidate`, which gives it its own URL. The next step calls `/health` on that URL (up to five tries, 15 seconds apart, for a cold start and a database waking up), prints the grocery mode, `served_from`, `on_target`, the reason and the data-through date (also to the job summary), and fails unless the answer is 200 with `grocery_pipeline.mode` `database` and `served_from` `mart` or `landing`. Marts behind the latest load do not block a deploy: the landing tables are still the database, and that is when a fix may need deploying. Only then does the last step move all traffic to the revision (`gcloud run services update-traffic --to-revisions <revision>=100`). If the check fails, traffic stays on the revision that had it and the run is red; `mode: fixture` with `reason: empty` means the tables exist but have not been loaded yet.
+
+`--no-traffic` needs an existing service, which step 8 of the setup creates. The `candidate` tag moves to each new revision, so it always names the last one deployed.

@@ -146,6 +146,9 @@ app.add_middleware(
     allow_credentials=False,   # no cookies or auth headers yet
     allow_methods=["GET"],     # read-only API
     allow_headers=["*"],
+    # /dim-stores answers a list, so its source travels in headers that
+    # browser code on another origin may read only when listed here.
+    expose_headers=["X-Served-From", "X-Data-Through"],
 )
 
 # Auto-instrument HTTP request metrics and expose /metrics. Must be
@@ -308,7 +311,9 @@ async def service_unavailable_handler(
         reason=exc.reason,
     )
     headers = None if exc.retry_after is None else {"Retry-After": str(exc.retry_after)}
-    return JSONResponse(status_code=503, content={"detail": exc.reason}, headers=headers)
+    return JSONResponse(
+        status_code=503, content={"detail": exc.reason, **exc.body}, headers=headers
+    )
 
 
 @app.exception_handler(SQLAlchemyError)

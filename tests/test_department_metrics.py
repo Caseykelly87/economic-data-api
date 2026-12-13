@@ -7,10 +7,15 @@ tests/integration/test_grocery_parity.py.
 """
 from unittest.mock import patch
 
+from app.schemas.grocery import PaginatedDepartmentMetricsOut
+
 SVC = "app.services.grocery"
 
 def test_department_metrics_default_pagination(client):
-    with patch(f"{SVC}.get_department_metrics", return_value=(0, [])) as m:
+    page = PaginatedDepartmentMetricsOut(
+        total=0, limit=50, offset=0, items=[], served_from="fixture", data_through=None
+    )
+    with patch(f"{SVC}.get_department_metrics", return_value=page) as m:
         resp = client.get("/department-metrics")
     assert resp.status_code == 200
     kwargs = m.call_args.kwargs

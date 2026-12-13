@@ -1,14 +1,13 @@
 """
 Tests for GET /insights/* endpoints.
 
-Service functions are patched so the macro-summary tests stay isolated
-from the DB. The detection-quality tests exercise the real service
-against the bundled detection_quality.json fixture except where the
-contract-verdict math is being asserted, where the underlying loader
-is mocked to inject specific recall/FPR values.
+The detection-quality tests exercise the real service against the
+bundled detection_quality.json fixture except where the contract-verdict
+math is being asserted, where the underlying loader is mocked to inject
+specific recall/FPR values. /insights/summary runs against PostgreSQL in
+tests/integration/test_macro_routes_postgres.py.
 """
 import json
-from datetime import date
 from pathlib import Path
 from unittest.mock import patch
 
@@ -17,53 +16,9 @@ from fastapi.testclient import TestClient
 
 from app.core.config import settings
 from app.main import app
-from app.schemas.economic import KeyIndicator, SummaryOut
 from app.services import insights as insights_svc
 
 SVC = "app.services.economic"
-
-
-def _indicator(**kwargs) -> KeyIndicator:
-    defaults = dict(
-        series_id="CPIAUCSL", series_name="Consumer Price Index", source="BLS",
-        latest_date=date(2024, 6, 1), latest_value=3.5,
-    )
-    return KeyIndicator(**{**defaults, **kwargs})
-
-
-# ---------------------------------------------------------------------------
-# GET /insights/summary
-# ---------------------------------------------------------------------------
-
-def test_summary_returns_200(client):
-    with patch(f"{SVC}.get_summary", return_value=SummaryOut(indicators=[])):
-        resp = client.get("/insights/summary")
-    assert resp.status_code == 200
-
-
-def test_summary_has_indicators_key(client):
-    with patch(f"{SVC}.get_summary", return_value=SummaryOut(indicators=[])):
-        resp = client.get("/insights/summary")
-    data = resp.json()
-    assert "indicators" in data
-    assert isinstance(data["indicators"], list)
-
-
-def test_summary_indicator_shape(client):
-    with patch(f"{SVC}.get_summary", return_value=SummaryOut(indicators=[_indicator()])):
-        resp = client.get("/insights/summary")
-    item = resp.json()["indicators"][0]
-    for field in ("series_id", "series_name", "source", "latest_date", "latest_value"):
-        assert field in item, f"Missing field: {field}"
-
-
-def test_summary_values_correct(client):
-    ind = _indicator(latest_date=date(2024, 6, 1), latest_value=3.5)
-    with patch(f"{SVC}.get_summary", return_value=SummaryOut(indicators=[ind])):
-        resp = client.get("/insights/summary")
-    item = resp.json()["indicators"][0]
-    assert item["latest_date"] == "2024-06-01"
-    assert float(item["latest_value"]) == 3.5
 
 
 # ---------------------------------------------------------------------------

@@ -7,6 +7,11 @@ says why. After a failed check the database is left alone for
 DB_RETRY_AFTER_SECONDS, so an outage costs one connect timeout, not one
 per request.
 
+While a configured database is not serving, the files answer only what
+they hold: a request that reaches past their last date is a 503 that
+says why and how far the files go (require_covered), never an empty or
+zero answer. A busy database is a 503 for every request.
+
 The state carries a token that identifies the data: the latest
 ops.pipeline_runs row in database mode, the files' path, size and
 modification time in file mode. Cached responses are keyed on it, so a
@@ -17,6 +22,7 @@ Nothing here logs or returns the URL, the host or an exception message
 """
 from __future__ import annotations
 
+import math
 import threading
 import time
 from collections.abc import Callable
@@ -55,20 +61,45 @@ REASON_NOT_CONFIGURED = "not_configured"
 REASON_UNREACHABLE = "unreachable"
 REASON_ERROR = "error"
 REASON_EMPTY = "empty"
+REASON_BUSY = "busy"
 
 RETRY_AFTER_SECONDS = 5
 BUSY_MESSAGE = "The database is busy. Retry shortly."
+NOT_SERVING_MESSAGE = (
+    "The database is not serving and the bundled files end on {through}, "
+    "so this range cannot be answered. Retry shortly."
+)
+NO_FILES_MESSAGE = "The database is not serving and the bundled files cannot be read."
 
 # Server error codes that mean "busy", not "gone": the statement was
-# cancelled (statement_timeout), a lock was not available, or the server
-# is starting up.
-_BUSY_CODES = frozenset({"57014", "55P03", "57P03"})
+# cancelled (statement_timeout), a lock was not available, the server is
+# starting up, or it has no connection slot free.
+_BUSY_CODES = frozenset({"57014", "55P03", "57P03", "53300"})
+
+# A refusal while connecting carries no SQLSTATE in the driver error:
+# the server's FATAL message is all there is. These are the server's and
+# the pooler's wording for "starting up" and "no slot free". The message
+# is only matched here; it names the host, so it is never logged.
+_BUSY_CONNECT_MESSAGES = (
+    "the database system is starting up",
+    "the database system is not yet accepting connections",
+    "too many connections",
+    "sorry, too many clients already",
+    "remaining connection slots are reserved",
+    "no more connections allowed",
+)
+
+
+def _busy_at_connect(exc: DBAPIError) -> bool:
+    message = str(exc.orig).lower()
+    return any(marker in message for marker in _BUSY_CONNECT_MESSAGES)
 
 
 def classify(exc: SQLAlchemyError) -> str:
-    """"busy" (pool wait or server-side timeout: answer 503 and stay on
-    the database), "connection" (the connection could not be made or was
-    lost: serve the files) or "other"."""
+    """"busy" (pool wait, server-side timeout, or a server that refused
+    the connection because it is starting up or full: answer 503 and stay
+    on the database), "connection" (the connection could not be made or
+    was lost: serve the files) or "other"."""
     if isinstance(exc, PoolTimeoutError):
         return "busy"
     if isinstance(exc, DBAPIError):
@@ -77,6 +108,8 @@ def classify(exc: SQLAlchemyError) -> str:
             return "busy"
         if exc.connection_invalidated:
             return "connection"
+        if isinstance(exc, OperationalError) and code is None and _busy_at_connect(exc):
+            return "busy"
         if isinstance(exc, (OperationalError, InterfaceError)) and code is None:
             return "connection"
     return "other"
@@ -89,16 +122,45 @@ def failure_reason(exc: SQLAlchemyError) -> str:
     return REASON_UNREACHABLE if classify(exc) == "connection" else REASON_ERROR
 
 
-class DatabaseBusyError(ServiceUnavailableError):
-    """The database is reachable but did not answer in time."""
+class DatabaseNotServingError(ServiceUnavailableError):
+    """A database is configured but not serving, and the request reaches
+    past what the bundled files hold. The body says why (``reason``) and
+    the last date the files cover (``data_through``)."""
 
-    def __init__(self) -> None:
-        super().__init__(BUSY_MESSAGE, retry_after=RETRY_AFTER_SECONDS)
+    def __init__(
+        self, reason: str, data_through: date | None, retry_after: int, detail: str
+    ) -> None:
+        super().__init__(detail, retry_after=retry_after)
+        self.body = {
+            "reason": reason,
+            "data_through": None if data_through is None else data_through.isoformat(),
+        }
 
 
-def _busy(exc: SQLAlchemyError) -> DatabaseBusyError:
+class DatabaseBusyError(DatabaseNotServingError):
+    """The database is reachable but did not answer in time, or refused
+    the connection because it is starting up or full."""
+
+    def __init__(self, data_through: date | None = None) -> None:
+        super().__init__(REASON_BUSY, data_through, RETRY_AFTER_SECONDS, BUSY_MESSAGE)
+
+
+def files_through() -> date | None:
+    """The last date in the bundled (or live) store metrics file, or None
+    when it cannot be read."""
+    try:
+        df = load_store_metrics_df()
+        return df["date"].max() if not df.empty else None
+    except Exception as exc:
+        # A missing or unreadable file: the request that needs the rows
+        # fails on its own read; /health reports the file as unreadable.
+        logger.warning("grocery_data_through_unknown", error_type=type(exc).__name__)
+        return None
+
+
+def busy_error(exc: SQLAlchemyError) -> DatabaseBusyError:
     logger.warning("grocery_database_busy", error_type=type(exc).__name__)
-    return DatabaseBusyError()
+    return DatabaseBusyError(files_through())
 
 
 @dataclass(frozen=True)
@@ -156,18 +218,10 @@ def mark_database_failed(exc: BaseException) -> None:
 
 
 def _file_state(reason: str) -> DataState:
-    try:
-        df = load_store_metrics_df()
-        data_through = df["date"].max() if not df.empty else None
-    except Exception as exc:
-        # A missing or unreadable file: the request that needs the rows
-        # fails on its own read; /health reports the file as unreadable.
-        logger.warning("grocery_data_through_unknown", error_type=type(exc).__name__)
-        data_through = None
     return DataState(
         source="fixture",
         reason=reason,
-        data_through=data_through,
+        data_through=files_through(),
         last_run=None,
         token=("fixture", files_token()),
     )
@@ -280,7 +334,7 @@ def resolve_state() -> DataState:
         state = _database_state()
     except SQLAlchemyError as exc:
         if classify(exc) == "busy":
-            raise _busy(exc) from None
+            raise busy_error(exc) from None
         mark_database_failed(exc)
         return _file_state(failure_reason(exc))
     if state is None:
@@ -294,22 +348,62 @@ def repository_for(state: DataState) -> GroceryRepository:
     return FileRepository()
 
 
-def run(read: Callable[[GroceryRepository, DataState], T]) -> tuple[T, DataState]:
-    """Resolve the source and run ``read`` against it. If the database
-    connection fails part way, record the failure and answer from the
-    files, so a request that started in database mode still gets a full
-    response from one source. A busy database (pool wait or statement
-    timeout) is a 503 with Retry-After instead: it is still there, and
-    switching the public API to the frozen files under load would be
-    wrong."""
+def database_not_serving(state: DataState) -> bool:
+    """True when a database is configured but the files answer instead."""
+    return not state.is_database and state.reason != REASON_NOT_CONFIGURED
+
+
+def _retry_seconds() -> int:
+    """Seconds until the database is tried again, for Retry-After."""
+    with _lock:
+        remaining = _retry_after - time.monotonic()
+    if remaining > 0:
+        return max(1, math.ceil(remaining))
+    return get_settings().DB_RETRY_AFTER_SECONDS
+
+
+def require_covered(state: DataState, end: date | None) -> None:
+    """Refuse to answer from the files what only the database knows.
+
+    With no database configured the files are the data, and anything
+    goes. With a database configured but not serving, the files may
+    answer only a range that ends on or before their last date; ``end``
+    None (no upper bound, or no range at all) reaches the present."""
+    if not database_not_serving(state):
+        return
+    through = state.data_through
+    if end is not None and through is not None and end <= through:
+        return
+    detail = (
+        NO_FILES_MESSAGE if through is None
+        else NOT_SERVING_MESSAGE.format(through=through.isoformat())
+    )
+    raise DatabaseNotServingError(str(state.reason), through, _retry_seconds(), detail)
+
+
+def run(
+    read: Callable[[GroceryRepository, DataState], T], *, end: date | None
+) -> tuple[T, DataState]:
+    """Resolve the source and run ``read`` against it. ``end`` is the
+    last date the request asks about (None: no upper bound).
+
+    If the database connection fails part way, record the failure and
+    answer from the files, so a request that started in database mode
+    still gets a full response from one source, as long as the files
+    cover ``end`` (require_covered); otherwise 503. A busy database (pool
+    wait, statement timeout, starting up, no slot free) is a 503 with
+    Retry-After whatever the range: it is still there, and switching the
+    public API to the frozen files under load would be wrong."""
     state = resolve_state()
     if not state.is_database:
+        require_covered(state, end)
         return read(FileRepository(), state), state
     try:
         return read(repository_for(state), state), state
     except SQLAlchemyError as exc:
         if classify(exc) == "busy":
-            raise _busy(exc) from None
+            raise busy_error(exc) from None
         mark_database_failed(exc)
         fallback = _file_state(failure_reason(exc))
+        require_covered(fallback, end)
         return read(FileRepository(), fallback), fallback

@@ -10,7 +10,7 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
-from app.schemas.grocery import AnomalyFlagOut, StoreDimensionOut
+from app.schemas.grocery import DATA_THROUGH, AnomalyFlagOut, StoreDimensionOut
 
 ServedFrom = Literal["mart", "landing", "fixture"]
 
@@ -43,8 +43,9 @@ class FreshnessOut(BaseModel):
         description="Latest pipeline run; null in fixture mode or before the first run."
     )
     stale: bool = Field(
-        description="Database mode only: data_through is more than 2 days before today's "
-        "date in America/Chicago. Always false for the bundled files."
+        description="True when the data cannot be current: in database mode, data_through is "
+        "more than 2 days before today's date in America/Chicago; with a database configured "
+        "but not serving (reason set), always. False for files with no database configured."
     )
     as_of: datetime
 
@@ -146,6 +147,7 @@ class DashboardOut(BaseModel):
     periods: StorePeriods | None
     trade_areas: list[TradeAreaSummary]
     served_from: ServedFrom = SERVED_FROM
+    data_through: date | None = DATA_THROUGH
     freshness: FreshnessOut
 
 
@@ -178,6 +180,7 @@ class StoresOut(BaseModel):
     window: DateWindow | None
     stores: list[StoreIndexEntry]
     served_from: ServedFrom = SERVED_FROM
+    data_through: date | None = DATA_THROUGH
     freshness: FreshnessOut
 
 
@@ -211,6 +214,7 @@ class StoreDetailOut(BaseModel):
     deduplication: Deduplication
     anomalies: list[AnomalyFlagOut]
     served_from: ServedFrom = SERVED_FROM
+    data_through: date | None = DATA_THROUGH
     freshness: FreshnessOut
 
 
@@ -231,6 +235,7 @@ class DepartmentsOut(BaseModel):
     departments: list[DepartmentIndexEntry]
     deduplication: Deduplication
     served_from: ServedFrom = SERVED_FROM
+    data_through: date | None = DATA_THROUGH
     freshness: FreshnessOut
 
 
@@ -291,6 +296,7 @@ class DepartmentDetailOut(BaseModel):
     daily_trend: list[DepartmentDailyPoint]
     deduplication: Deduplication
     served_from: ServedFrom = SERVED_FROM
+    data_through: date | None = DATA_THROUGH
     freshness: FreshnessOut
 
 
@@ -314,4 +320,5 @@ class ExceptionsOut(BaseModel):
     )
     items: list[ExceptionRowOut]
     served_from: ServedFrom = SERVED_FROM
+    data_through: date | None = DATA_THROUGH
     freshness: FreshnessOut
