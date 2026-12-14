@@ -64,3 +64,31 @@ def test_macro_endpoints_answer_503_when_the_database_is_down(broken_database):
     resp = broken_database.get("/series")
     assert resp.status_code == 503
     assert resp.json() == {"detail": "The database is not available."}
+
+
+def test_an_unhandled_error_logs_its_type_and_frames_but_not_its_message_text():
+    """The 500 log keeps the exception type and the stack, and masks URLs,
+    credentials, hosts and file paths in the message, which an unexpected
+    error can carry from a driver or a library."""
+    from unittest.mock import patch
+
+    message = (
+        "could not use postgresql://reader:pw-9z@db.internal.example:5432/econ "
+        "from 10.20.30.40 or read /srv/secrets/keys.json"
+    )
+    with structlog.testing.capture_logs() as logs:
+        with patch(
+            "app.services.grocery.get_store_metrics", side_effect=RuntimeError(message)
+        ):
+            with TestClient(app, raise_server_exceptions=False) as client:
+                assert client.get("/store-metrics").status_code == 500
+
+    events = [e for e in logs if e["event"] == "unhandled_exception"]
+    assert len(events) == 1
+    event = events[0]
+    text = repr(logs)
+    for leaked in ("pw-9z", "reader:", "db.internal.example", "10.20.30.40", "/srv/secrets"):
+        assert leaked not in text, leaked
+    assert event["error_type"] == "RuntimeError"
+    assert event["error"].startswith("could not use ")
+    assert "get_store_metrics" in event["stack"] or "store_metrics" in event["stack"]

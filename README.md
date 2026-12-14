@@ -170,7 +170,7 @@ All endpoints are `GET`. Paginated endpoints take `limit` (1 to 200, default 50)
 | `404` | `/series/{series_id}` for an unknown series; `/summary/stores/{id}` and `/summary/departments/{id}` for an unknown store or department. |
 | `422` | A query parameter fails validation (bad date, an id below 1, unknown `rule_id`). |
 | `500` | Unhandled error. Body is always `{"detail": "An internal server error occurred."}`; details go to the log. |
-| `503` | A dependency is missing: a macro endpoint with no database configured or a database that does not answer, or a grocery file that does not exist. `detail` says which, without hosts or paths. Also `/health` when a grocery data set cannot be read; any grocery endpoint while the database is busy (`reason: busy`, `Retry-After: 5`); and a grocery request past the bundled files' last date while a configured database is not serving (`reason` `unreachable`, `error` or `empty`, with the files' `data_through` and `Retry-After`). |
+| `503` | A dependency is missing: a macro endpoint with no database configured or a database that does not answer, or a grocery file that does not exist. `detail` says which, without hosts or paths. Also `/health` when a grocery data set cannot be read or the database is busy (its usual body, with `reason: busy` and `Retry-After: 5`); any grocery endpoint while the database is busy (`reason: busy`, `Retry-After: 5`); and a grocery request past the bundled files' last date while a configured database is not serving (`reason` `unreachable`, `error` or `empty`, with the files' `data_through` and `Retry-After`). |
 
 Every response, including 500s, carries an `X-Request-ID` header, and the CORS headers when the request sends an `Origin` header.
 
@@ -218,7 +218,7 @@ Every response, including 500s, carries an `X-Request-ID` header, and the CORS h
 
 (An example of the shape; the values are illustrative.)
 
-- `grocery_pipeline.mode` is `database`, or in file mode `live` (all five files live), `fixture` (all bundled) or `mixed`. `reason` says why the files are served when a database is configured: `unreachable`, `error` or `empty`; `not_configured` without `DATABASE_URL`.
+- `grocery_pipeline.mode` is `database`, or in file mode `live` (all five files live), `fixture` (all bundled) or `mixed`. `reason` says why the files are served when a database is configured: `unreachable`, `error` or `empty`; `not_configured` without `DATABASE_URL`. `busy` means the database is there but did not answer in time: the answer is 503 with `Retry-After`, the same body shape, the database data sets `readable: false`, `served_from` and `marts` null, and the macro half `unavailable` without a second query.
 - `data_through` is the latest date in the store daily metrics; `last_run` is the latest row of `ops.pipeline_runs` (null in file mode); `stale` is true in database mode when `data_through` is more than 2 days before today's date in America/Chicago, and always while a configured database is not serving.
 - `datasets.*.readable` is a real read: a query in database mode; in file mode the parquet footer or the JSON document is parsed. A missing or truncated file is `false`.
 - `grocery_pipeline.status` is `healthy` when every data set is readable, `unavailable` otherwise.
@@ -245,7 +245,7 @@ Logs are structured with [structlog](https://www.structlog.org/) and written to 
 
 ### Request correlation
 
-The middleware accepts an incoming `X-Request-ID` only if it is a lowercase canonical UUID (36 characters); anything else is replaced with a new UUID and not logged. The id is bound to every log line of the request and echoed on the response. A request that fails with an unhandled exception logs `unhandled_exception` with the traceback and the same `request_id`, then `request_handled` with `status_code: 500`.
+The middleware accepts an incoming `X-Request-ID` only if it is a lowercase canonical UUID (36 characters); anything else is replaced with a new UUID and not logged. The id is bound to every log line of the request and echoed on the response. A request that fails with an unhandled exception logs `unhandled_exception` with the exception type, its message with URLs, credentials, addresses, paths and host names masked, the stack frames (`stack`) and the same `request_id`, then `request_handled` with `status_code: 500`.
 
 ## Metrics
 

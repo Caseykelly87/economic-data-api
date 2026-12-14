@@ -12,7 +12,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from app.schemas.summaries import SERVED_FROM, LastRunOut, ServedFrom
+from app.schemas.summaries import LastRunOut, ServedFrom
 
 
 class _Strict(BaseModel):
@@ -60,7 +60,11 @@ class RecentRun(_Strict):
 class GroceryHealth(_Strict):
     status: Literal["healthy", "unavailable"]
     mode: Literal["database", "live", "fixture", "mixed"]
-    reason: Literal["not_configured", "unreachable", "error", "empty"] | None
+    reason: Literal["not_configured", "unreachable", "error", "empty", "busy"] | None = Field(
+        description="Why the database is not serving, or null when it is or none is "
+        "configured. 'busy': the database is there but did not answer in time; the response "
+        "is 503 with Retry-After and nothing was read."
+    )
     data_through: date | None
     last_run: LastRunOut | None
     stale: bool = Field(
@@ -73,7 +77,11 @@ class GroceryHealth(_Strict):
         description="The chain the database holds: the chain of its latest successful run "
         "that names one. Null when the files are served, and before any run names a chain."
     )
-    served_from: ServedFrom = SERVED_FROM
+    served_from: ServedFrom | None = Field(
+        description="What the summaries are served from: 'mart' (every mart current), "
+        "'landing' (at least one summary falls back to the landing tables) or 'fixture' (the "
+        "bundled files). Null while the database is busy, because nothing was read."
+    )
     marts: dict[str, MartHealth] | None = Field(
         description="Each dbt mart the summaries read; null when the files are served."
     )

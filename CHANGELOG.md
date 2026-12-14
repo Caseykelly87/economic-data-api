@@ -112,6 +112,14 @@ All notable changes to this project are recorded here. The format follows
   the routes are covered by the service, contract and parity tests.
 
 ### Fixed
+- The unhandled-error log (`unhandled_exception`) carries the exception type, its message with
+  URLs, credentials, connection settings, addresses, absolute paths and host names masked, and the
+  stack frames as `stack`. It no longer logs the raw message or a rendered traceback, which ends
+  with that message.
+- `/health` while the database is busy answers its documented body (503, `Retry-After: 5`,
+  `grocery_pipeline.reason` `busy`, `served_from` and `marts` null) instead of the bare busy
+  error, and does not query the busy database a second time for the macro half. `reason` gains
+  `busy` and `served_from` becomes nullable in `openapi.json`.
 - With `DATABASE_URL` set and the database not serving (unreachable, an error, no rows), grocery
   requests past the bundled files' last date answered 200 with zero totals. They now answer 503
   with the reason, the files' last date and `Retry-After`; requests the files cover are answered
