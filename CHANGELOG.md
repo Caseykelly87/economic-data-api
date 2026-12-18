@@ -63,6 +63,9 @@ All notable changes to this project are recorded here. The format follows
   pipeline run whose `macro_status` is set and not `skipped`, or `null`. It changes no status.
 
 ### Changed
+- The deploy turns on Cloud Run's startup CPU boost (`--cpu-boost`): 2 vCPU while an instance
+  starts and for 10 s after, so the one instance should be ready sooner after an idle spell and
+  Cloud Run should answer fewer waiting requests with its own 500.
 - The suite measures coverage with sys.monitoring (`.coveragerc`), loads its test data with
   `COPY` and computes the snapshot tests' summaries once: 952 s to 159 s for the full run with
   coverage on the same machine.
