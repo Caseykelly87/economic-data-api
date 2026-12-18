@@ -103,11 +103,15 @@ jobs:
           # the deploy account cannot change IAM. Concurrency 8 per
           # instance keeps the requests waiting for the 3 pooled database
           # connections (DB_POOL_SIZE + DB_MAX_OVERFLOW) few enough to be
-          # served within DB_POOL_TIMEOUT.
+          # served within DB_POOL_TIMEOUT. Startup CPU boost gives the
+          # instance 2 vCPU while it starts and for 10 s after, so the
+          # one instance should be ready sooner after an idle spell; until it
+          # is, Cloud Run answers waiting requests with its own 500.
           flags: >-
             --min-instances=0
             --max-instances=1
             --cpu=1
+            --cpu-boost
             --memory=512Mi
             --concurrency=8
             --timeout=30

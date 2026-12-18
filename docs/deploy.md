@@ -78,6 +78,7 @@ The pipeline job and the migrations use a different, direct connection string (`
 |---|---|---|
 | min / max instances | 0 / 1 | scales to zero when idle; one instance is enough for a portfolio portal that caches its pages |
 | CPU / memory | 1 / 512 MiB | the bundled files and a cache of one entry per summary page (38 for 24 stores and 10 departments, plus 8) fit |
+| startup CPU boost | on | 2 vCPU while an instance starts and for 10 s after. A cold start took about 12 s without it, and while the one instance is starting Cloud Run answers requests that waited too long with its own 500, which never reaches the API. The extra CPU is billed for that time only; at one cold start an hour it stays well inside Cloud Run's free tier of 180,000 vCPU-seconds a month |
 | concurrency | 8 | each request holds one database connection at a time and the pool has 3 (`DB_POOL_SIZE` 2 + `DB_MAX_OVERFLOW` 1); 8 concurrent requests keep the wait for a connection well inside `DB_POOL_TIMEOUT` (10 s) |
 | timeout | 30 s | |
 | `LOG_FORMAT` | `json` | one JSON object per line for Cloud Logging |
