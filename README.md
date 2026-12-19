@@ -134,7 +134,7 @@ All endpoints are `GET`. Paginated endpoints take `limit` (1 to 200, default 50)
 |---|---|---|---|
 | `/health` | all | none | Component health, see below |
 | `/freshness` | grocery source | none | Source, reason, `data_through`, last pipeline run, `stale` |
-| `/health/pipeline` | `ops.pipeline_runs`, `marts.mart_builds`, landing tables, marts | `runs` (1 to 100, default 30) | Run history, freshness against the target date, each mart's last build, row counts; see below |
+| `/health/pipeline` | `ops.pipeline_runs`, `marts.mart_builds`, `ops.dbt_builds`, `ops.dbt_test_results`, landing tables, marts | `runs` (1 to 100, default 30) | Run history, freshness against the target date, each mart's last build, dbt builds and failing tests, row counts; see below |
 | `/summary/dashboard` | `marts.dashboard_summary` (fallback: store metrics + flags + stores) | none | Whole-window totals, daily trend, top 5 stores, severity counts, recent / prior / year-earlier KPIs, trade areas |
 | `/summary/stores` | `marts.store_summary` (fallback: store metrics + flags + stores) | none | One entry per store open by the last date: place, open and close dates, `is_open`, sales, transactions, flags by severity |
 | `/summary/stores/{store_id}` | `marts.store_summary` (fallback: same + department metrics) | none | Latest calendar year against the year before, department mix, every flag for the store; 404 if unknown or not open yet |
@@ -241,9 +241,12 @@ The state behind the portal's pipeline health page, read only from what the pipe
 - `runs` is the newest rows of `ops.pipeline_runs` (as many as the `runs` parameter asks for, newest first): the fields of `/health`'s `recent_runs` plus `business_date_from` and `business_date_to`, the dates the run loaded (`null` when it loaded no new date). The run log's free-text `detail` column is never returned.
 - `run_totals` counts the whole run log: `runs`, `succeeded`, `failed`, `running`, when the oldest run started, when the newest successful run finished, and `failed_since_last_success`.
 - `data_through`, `target_data_through`, `on_target` and `stale` mean what they mean on `/health` and `/freshness`; `chain_id` is the chain the database holds.
-- `marts` lists each mart the summaries read with `/health`'s `readable`, `current` and `data_through`, plus `source_load_id` and `built_at` from `marts.mart_builds`. That row is written as the model builds, before dbt runs its tests, so it says when a mart was built, not that its tests passed. dbt's test results are not stored anywhere the API reads, so the answer has none.
+- `marts` lists each mart the summaries read with `/health`'s `readable`, `current` and `data_through`, plus `source_load_id` and `built_at` from `marts.mart_builds`. That row is written as the model builds, before dbt runs its tests, so it says when a mart was built, not that its tests passed; the tests are in the next two fields.
+- `dbt_builds` is the newest 10 rows of `ops.dbt_builds`, newest first: when each dbt build started and finished, `succeeded` or `failed`, the landing load it built from (`load_id`), and its test and model counts by status. The ETL's recorder writes one row after every build of the daily job (revision 0007).
+- `dbt_problems` lists the tests of the newest recorded build that did not pass (`error`, then `fail`, then `warn`, each by name): `test_name`, the `model` it tests (`null` for a test over several models), `status` and `failures` (rows that failed it, `null` when the test could not run). dbt's message text is not stored, so none is returned. A build that passed has an empty list.
+- Both are `null` in file mode and on a database without the two tables (the ETL before revision 0007); with the tables but no recorded build, both are empty lists.
 - `tables` is `count(*)` of every landing table and mart the API reads, with its layer (`landing` or `mart`); `rows` is `null` for a table that cannot be read.
-- In file mode there is no run log: `source` is `fixture`, `reason` says why, `runs` is empty and `run_totals`, `marts` and `tables` are `null`.
+- In file mode there is no run log: `source` is `fixture`, `reason` says why, `runs` is empty and `run_totals`, `marts`, `tables`, `dbt_builds` and `dbt_problems` are `null`.
 - A run log from before the ETL's migrations 0004 and 0005 is read with `null` for the columns it lacks, and a database without `marts.mart_builds` gives `null` build times.
 - The default request (no `runs`, or `runs=30`) is cached in the process for 60 seconds per data token (the latest run and data date): a mart's build row is written after its run finishes, so the token alone would not show it. Other values of `runs` are read each time, so they cannot push the summaries out of the cache.
 
@@ -420,7 +423,7 @@ app/
     periods.py              recent / prior / year-earlier comparison periods
     response_cache.py       in-process summary cache keyed on the data token
     health.py               the grocery half of /health, including the run history
-    pipeline_health.py      /health/pipeline: run log, mart builds and row counts
+    pipeline_health.py      /health/pipeline: run log, mart builds, dbt results, row counts
     freshness_target.py     the date the data should reach, from the clock
     insights.py             detection-quality report and verdict
   fixtures/                 the knot-shore chain's frozen window, built by the ETL

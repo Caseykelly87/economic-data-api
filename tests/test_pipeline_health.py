@@ -11,6 +11,7 @@ def test_the_files_answer_with_empty_lists_and_the_reason(client):
     assert (body["source"], body["reason"]) == ("fixture", "not_configured")
     lists = (body["runs"], body["run_totals"], body["marts"], body["tables"])
     assert lists == ([], None, None, None)
+    assert (body["dbt_builds"], body["dbt_problems"]) == (None, None)
     assert body["on_target"] is None
     assert body["data_through"] is not None
 
