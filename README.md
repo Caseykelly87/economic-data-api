@@ -134,6 +134,7 @@ All endpoints are `GET`. Paginated endpoints take `limit` (1 to 200, default 50)
 |---|---|---|---|
 | `/health` | all | none | Component health, see below |
 | `/freshness` | grocery source | none | Source, reason, `data_through`, last pipeline run, `stale` |
+| `/health/pipeline` | `ops.pipeline_runs`, `marts.mart_builds`, landing tables, marts | `runs` (1 to 100, default 30) | Run history, freshness against the target date, each mart's last build, row counts; see below |
 | `/summary/dashboard` | `marts.dashboard_summary` (fallback: store metrics + flags + stores) | none | Whole-window totals, daily trend, top 5 stores, severity counts, recent / prior / year-earlier KPIs, trade areas |
 | `/summary/stores` | `marts.store_summary` (fallback: store metrics + flags + stores) | none | One entry per store open by the last date: place, open and close dates, `is_open`, sales, transactions, flags by severity |
 | `/summary/stores/{store_id}` | `marts.store_summary` (fallback: same + department metrics) | none | Latest calendar year against the year before, department mix, every flag for the store; 404 if unknown or not open yet |
@@ -232,6 +233,19 @@ Every response, including 500s, carries an `X-Request-ID` header, and the CORS h
 - Top-level `status`: `unhealthy` with HTTP 503 when the grocery pipeline is unavailable; otherwise `degraded` when the macro pipeline is `unavailable`; otherwise `healthy`. A database that is not configured does not degrade the status.
 - In database mode a call makes three statements: the data state, one for the grocery half and one for the macro half. A database that does not fully match this release (before the ETL's migrations 0004 and 0005 or its first build of `marts.mart_builds`, or a mart without a grant) costs more: the grocery half then reads the landing tables and run log on their own and probes each mart separately, so one unreadable mart does not hide the others.
 - The payload contains no filesystem paths, hosts or credentials, and no log line does either: database and file errors are logged by exception type only.
+
+### `/health/pipeline`
+
+The state behind the portal's pipeline health page, read only from what the pipeline already writes. It always answers 200 except while the database is busy (503 with `Retry-After`, as on every grocery endpoint).
+
+- `runs` is the newest rows of `ops.pipeline_runs` (as many as the `runs` parameter asks for, newest first): the fields of `/health`'s `recent_runs` plus `business_date_from` and `business_date_to`, the dates the run loaded (`null` when it loaded no new date). The run log's free-text `detail` column is never returned.
+- `run_totals` counts the whole run log: `runs`, `succeeded`, `failed`, `running`, when the oldest run started, when the newest successful run finished, and `failed_since_last_success`.
+- `data_through`, `target_data_through`, `on_target` and `stale` mean what they mean on `/health` and `/freshness`; `chain_id` is the chain the database holds.
+- `marts` lists each mart the summaries read with `/health`'s `readable`, `current` and `data_through`, plus `source_load_id` and `built_at` from `marts.mart_builds`. That row is written as the model builds, before dbt runs its tests, so it says when a mart was built, not that its tests passed. dbt's test results are not stored anywhere the API reads, so the answer has none.
+- `tables` is `count(*)` of every landing table and mart the API reads, with its layer (`landing` or `mart`); `rows` is `null` for a table that cannot be read.
+- In file mode there is no run log: `source` is `fixture`, `reason` says why, `runs` is empty and `run_totals`, `marts` and `tables` are `null`.
+- A run log from before the ETL's migrations 0004 and 0005 is read with `null` for the columns it lacks, and a database without `marts.mart_builds` gives `null` build times.
+- The default request (no `runs`, or `runs=30`) is cached in the process for 60 seconds per data token (the latest run and data date): a mart's build row is written after its run finishes, so the token alone would not show it. Other values of `runs` are read each time, so they cannot push the summaries out of the cache.
 
 ---
 
@@ -406,6 +420,7 @@ app/
     periods.py              recent / prior / year-earlier comparison periods
     response_cache.py       in-process summary cache keyed on the data token
     health.py               the grocery half of /health, including the run history
+    pipeline_health.py      /health/pipeline: run log, mart builds and row counts
     freshness_target.py     the date the data should reach, from the clock
     insights.py             detection-quality report and verdict
   fixtures/                 the knot-shore chain's frozen window, built by the ETL

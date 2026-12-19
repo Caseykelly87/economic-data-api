@@ -7,6 +7,12 @@ All notable changes to this project are recorded here. The format follows
 ## [Unreleased]
 
 ### Added
+- `/health/pipeline` (`runs`, 1 to 100, default 30): the newest pipeline runs with the dates
+  each loaded and the rows it wrote, counts over the whole run log, freshness against the target
+  date, each serving mart's last build from `marts.mart_builds`, and the row count of every
+  landing table and mart the API reads. Read only; cached for 60 seconds per data token; empty
+  lists in file mode. `openapi.json` gains `PipelineHealthOut` and its parts. It reports no dbt
+  test results, because none are stored where the API reads.
 - `served_from` (`landing` or `fixture`) and `data_through` on `/store-metrics`,
   `/department-metrics`, `/anomalies` and `/dashboard-summary`; top-level `data_through` on every
   `/summary/*` page; headers `X-Served-From` and `X-Data-Through` on `/dim-stores`.

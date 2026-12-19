@@ -112,3 +112,18 @@ def test_health_reports_the_earlier_marts_without_failing(client, earlier_schema
     assert grocery["marts"]["department_summary"]["current"] is True
     assert grocery["marts"]["exception_list"]["current"] is True
     assert grocery["recent_runs"]
+
+
+def test_pipeline_health_reads_the_earlier_run_log_and_marts(client, earlier_schema):
+    from app.schemas.pipeline import PipelineHealthOut
+
+    body = _get(client, "/health/pipeline")
+    PipelineHealthOut.model_validate(body)
+    assert body["source"] == "database"
+    assert body["runs"] and body["runs"][0]["chain_id"] is None
+    assert body["chain_id"] is None
+    assert body["run_totals"]["runs"] == len(body["runs"])
+    marts = {m["name"]: m for m in body["marts"]}
+    assert all(m["built_at"] is None for m in marts.values())
+    assert marts["exception_list"]["current"] is True
+    assert all(t["rows"] is not None for t in body["tables"])

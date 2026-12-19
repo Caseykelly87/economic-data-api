@@ -1854,6 +1854,73 @@
         "title": "MacroRefresh",
         "type": "object"
       },
+      "MartBuild": {
+        "additionalProperties": false,
+        "properties": {
+          "built_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When dbt last built the mart, from marts.mart_builds; null when the mart has no row there. A build row is written as the model builds, before its tests run, so it does not say the tests passed.",
+            "title": "Built At"
+          },
+          "current": {
+            "description": "The mart covers the latest load, so the summaries read it (the same rule as /health).",
+            "title": "Current",
+            "type": "boolean"
+          },
+          "data_through": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Last date in the mart; null for dim_store.",
+            "title": "Data Through"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "readable": {
+            "description": "The API's role can read the mart.",
+            "title": "Readable",
+            "type": "boolean"
+          },
+          "source_load_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The landing load (run id) the mart's last build read, from marts.mart_builds; null when the mart has no row there.",
+            "title": "Source Load Id"
+          }
+        },
+        "required": [
+          "name",
+          "readable",
+          "current",
+          "data_through",
+          "source_load_id",
+          "built_at"
+        ],
+        "title": "MartBuild",
+        "type": "object"
+      },
       "MartHealth": {
         "additionalProperties": false,
         "properties": {
@@ -2111,6 +2178,311 @@
         "title": "PaginatedStoreMetricsOut",
         "type": "object"
       },
+      "PipelineHealthOut": {
+        "additionalProperties": false,
+        "properties": {
+          "as_of": {
+            "format": "date-time",
+            "title": "As Of",
+            "type": "string"
+          },
+          "chain_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The chain the database holds: the chain of its latest successful run that names one.",
+            "title": "Chain Id"
+          },
+          "data_through": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Latest date in the store daily metrics.",
+            "title": "Data Through"
+          },
+          "marts": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/MartBuild"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Each dbt mart the summaries read; null when the files are served.",
+            "title": "Marts"
+          },
+          "on_target": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Whether data_through has reached target_data_through. Null when the files are served.",
+            "title": "On Target"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "enum": [
+                  "not_configured",
+                  "unreachable",
+                  "error",
+                  "empty"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Why the bundled files are served; null in database mode.",
+            "title": "Reason"
+          },
+          "run_totals": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RunTotals"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Counts over the whole run log; null when the files are served or the run log cannot be read."
+          },
+          "runs": {
+            "description": "The newest rows of ops.pipeline_runs, newest first; as many as the runs parameter asks for. Empty when the files are served or the run log cannot be read.",
+            "items": {
+              "$ref": "#/components/schemas/PipelineRun"
+            },
+            "title": "Runs",
+            "type": "array"
+          },
+          "source": {
+            "description": "'database' when the run log and tables below were read; 'fixture' when the API serves its bundled files, which have no run log (the lists are then empty).",
+            "enum": [
+              "database",
+              "fixture"
+            ],
+            "title": "Source",
+            "type": "string"
+          },
+          "stale": {
+            "description": "As on /freshness.",
+            "title": "Stale",
+            "type": "boolean"
+          },
+          "tables": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/TableRows"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Row counts of the landing tables and marts the API reads; null when the files are served.",
+            "title": "Tables"
+          },
+          "target_data_through": {
+            "description": "The date the data should reach now: yesterday in America/Chicago once 09:00 there has passed, the day before yesterday until then.",
+            "format": "date",
+            "title": "Target Data Through",
+            "type": "string"
+          }
+        },
+        "required": [
+          "source",
+          "reason",
+          "as_of",
+          "data_through",
+          "target_data_through",
+          "on_target",
+          "stale",
+          "chain_id",
+          "runs",
+          "run_totals",
+          "marts",
+          "tables"
+        ],
+        "title": "PipelineHealthOut",
+        "type": "object"
+      },
+      "PipelineRun": {
+        "additionalProperties": false,
+        "properties": {
+          "business_date_from": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "First date the run loaded; null when it loaded no new date.",
+            "title": "Business Date From"
+          },
+          "business_date_to": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Last date the run loaded; null when it loaded no new date.",
+            "title": "Business Date To"
+          },
+          "chain_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The chain the run loaded. Null for runs without one and while the ETL's database lacks the column.",
+            "title": "Chain Id"
+          },
+          "duration_seconds": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Seconds from start to finish; null while the run has not finished.",
+            "title": "Duration Seconds"
+          },
+          "finished_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finished At"
+          },
+          "macro_status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "succeeded, failed or skipped for the macro refresh; null when the run did not record one.",
+            "title": "Macro Status"
+          },
+          "rows_department": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rows Department"
+          },
+          "rows_flags": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rows Flags"
+          },
+          "rows_store": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rows Store"
+          },
+          "run_id": {
+            "title": "Run Id",
+            "type": "integer"
+          },
+          "started_at": {
+            "format": "date-time",
+            "title": "Started At",
+            "type": "string"
+          },
+          "status": {
+            "description": "running, succeeded or failed.",
+            "title": "Status",
+            "type": "string"
+          },
+          "trigger": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "What started the run (cloud-scheduler, github-schedule, manual or compose-rehearsal). Null for runs started without one and while the ETL's database lacks the column.",
+            "title": "Trigger"
+          }
+        },
+        "required": [
+          "run_id",
+          "status",
+          "macro_status",
+          "trigger",
+          "chain_id",
+          "started_at",
+          "finished_at",
+          "duration_seconds",
+          "business_date_from",
+          "business_date_to",
+          "rows_store",
+          "rows_department",
+          "rows_flags"
+        ],
+        "title": "PipelineRun",
+        "type": "object"
+      },
       "RecentRun": {
         "additionalProperties": false,
         "properties": {
@@ -2234,6 +2606,70 @@
           "rows_flags"
         ],
         "title": "RecentRun",
+        "type": "object"
+      },
+      "RunTotals": {
+        "additionalProperties": false,
+        "properties": {
+          "failed": {
+            "title": "Failed",
+            "type": "integer"
+          },
+          "failed_since_last_success": {
+            "description": "Failed runs newer than the newest successful run.",
+            "title": "Failed Since Last Success",
+            "type": "integer"
+          },
+          "first_started_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When the oldest recorded run started.",
+            "title": "First Started At"
+          },
+          "last_succeeded_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When the newest successful run finished.",
+            "title": "Last Succeeded At"
+          },
+          "running": {
+            "title": "Running",
+            "type": "integer"
+          },
+          "runs": {
+            "description": "Rows in ops.pipeline_runs.",
+            "title": "Runs",
+            "type": "integer"
+          },
+          "succeeded": {
+            "title": "Succeeded",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "runs",
+          "succeeded",
+          "failed",
+          "running",
+          "first_started_at",
+          "last_succeeded_at",
+          "failed_since_last_success"
+        ],
+        "title": "RunTotals",
         "type": "object"
       },
       "ScopeOut": {
@@ -3205,6 +3641,43 @@
         "title": "SummaryOut",
         "type": "object"
       },
+      "TableRows": {
+        "additionalProperties": false,
+        "properties": {
+          "layer": {
+            "enum": [
+              "landing",
+              "mart"
+            ],
+            "title": "Layer",
+            "type": "string"
+          },
+          "rows": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "count(*); null when the table cannot be read.",
+            "title": "Rows"
+          },
+          "table": {
+            "description": "schema.table",
+            "title": "Table",
+            "type": "string"
+          }
+        },
+        "required": [
+          "table",
+          "layer",
+          "rows"
+        ],
+        "title": "TableRows",
+        "type": "object"
+      },
       "TopStore": {
         "properties": {
           "store_id": {
@@ -3931,6 +4404,64 @@
           }
         },
         "summary": "Health Check",
+        "tags": [
+          "health"
+        ]
+      }
+    },
+    "/health/pipeline": {
+      "get": {
+        "description": "The pipeline's state for a status page, read from what the pipeline\nalready writes: the newest rows of ops.pipeline_runs (newest first,\nwith the dates each run loaded and the rows it wrote) and counts over\nthe whole run log; how far the data reaches against the date it\nshould reach; each dbt mart the summaries read (readable, current,\nlast date, and its last build from marts.mart_builds); and the row\ncount of every landing table and mart the API reads. dbt's test\nresults are not stored where the API can read them, so there are\nnone here. When the files are served there is no run log: the lists\nare empty and ``reason`` says why. The default request is cached\nfor a minute per data state. 503 with Retry-After while the database is busy.",
+        "operationId": "get_pipeline_health_health_pipeline_get",
+        "parameters": [
+          {
+            "description": "How many of the newest pipeline runs to list.",
+            "in": "query",
+            "name": "runs",
+            "required": false,
+            "schema": {
+              "default": 30,
+              "description": "How many of the newest pipeline runs to list.",
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Runs",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PipelineHealthOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceUnavailableOut"
+                }
+              }
+            },
+            "description": "A database is configured but not serving (unreachable, answering with an error, empty, or busy) and the request reaches past the last date of the bundled files; or the database is busy. Sent with Retry-After."
+          }
+        },
+        "summary": "Get Pipeline Health",
         "tags": [
           "health"
         ]

@@ -21,6 +21,7 @@ from app.api.routes import (
     dim_stores,
     insights,
     metrics,
+    pipeline,
     series,
     store_metrics,
     summaries,
@@ -176,6 +177,7 @@ app.include_router(dashboard.router)
 app.include_router(department_metrics.router)
 app.include_router(dim_stores.router)
 app.include_router(summaries.router)
+app.include_router(pipeline.router)
 
 
 # ---------------------------------------------------------------------------
