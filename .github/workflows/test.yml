@@ -1,10 +1,13 @@
 name: Tests
 
-# Changes that only touch documentation or repository templates do not
-# run the suite. Anything else, including this workflow, does. The prose
-# files are listed by name instead of "**/*.md" because
-# tests/contracts/etl_database_schema.md is read by the tests: a change to
-# it must run them.
+# Every pull request starts this workflow, so the gate job below always
+# reports. The changes job lists the files the pull request changes, and
+# the suite runs unless every one of them is documentation or a repository
+# template; a push skips the same files. Anything else, including this
+# workflow, runs it. The prose files are listed by name instead of
+# "**/*.md" because tests/contracts/etl_database_schema.md is read by the
+# tests: a change to it must run them. The Deploy workflow waits for this
+# one, by its name, after a push to main.
 on:
   push:
     branches: [main, dev]
@@ -18,21 +21,53 @@ on:
       - ".github/PULL_REQUEST_TEMPLATE.md"
   pull_request:
     branches: [main, dev]
-    paths-ignore:
-      - "README.md"
-      - "CHANGELOG.md"
-      - "CONTRIBUTING.md"
-      - "FRONTEND_INTEGRATION.md"
-      - "__TESTING_NOTES.md"
-      - "docs/**"
-      - ".github/PULL_REQUEST_TEMPLATE.md"
 
 # The suite only reads the repository.
 permissions:
   contents: read
 
 jobs:
+  changes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      code: ${{ steps.diff.outputs.code }}
+    steps:
+      # The pull request's merge commit and its first parent, the tip of
+      # the base branch, so the diff is what merging would change.
+      - name: Check out the merge commit and the base
+        if: github.event_name == 'pull_request'
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+
+      - name: List the changed files
+        id: diff
+        shell: bash
+        env:
+          EVENT: ${{ github.event_name }}
+        run: |
+          if [ "$EVENT" != pull_request ]; then
+            echo "A $EVENT run checks everything its trigger lets through."
+            echo "code=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          changed=$(git diff --name-only HEAD^1 HEAD)
+          echo "$changed"
+          code=false
+          while IFS= read -r path; do
+            case "$path" in
+              "" | README.md | CHANGELOG.md | CONTRIBUTING.md | FRONTEND_INTEGRATION.md \
+              | __TESTING_NOTES.md | docs/* | .github/PULL_REQUEST_TEMPLATE.md) ;;
+              *) code=true ;;
+            esac
+          done <<< "$changed"
+          echo "code=$code" | tee -a "$GITHUB_OUTPUT"
+
   test:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
 
     # A real PostgreSQL server for tests/integration. The database name
@@ -101,3 +136,23 @@ jobs:
           python -m pip install pip-audit==2.10.1
           ignores=$(grep -v '^#' .github/audit-allowlist.txt | awk 'NF {print "--ignore-vuln " $1}')
           pip-audit -r requirements.txt -r requirements-dev.txt $ignores
+
+  # The one check to require on main. It always runs, passes when every
+  # job it needs passed or was skipped because its files did not change,
+  # and fails when any of them failed or was cancelled.
+  gate:
+    if: always()
+    needs: [changes, test]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Fail if a job failed or was cancelled
+        shell: bash
+        env:
+          RESULTS: ${{ toJSON(needs) }}
+        run: |
+          echo "$RESULTS" | jq -r 'to_entries[] | "\(.key): \(.value.result)"'
+          if echo "$RESULTS" | jq -e 'any(.[]; .result == "failure" or .result == "cancelled")' > /dev/null; then
+            echo "::error::A job this gate needs failed or was cancelled."
+            exit 1
+          fi

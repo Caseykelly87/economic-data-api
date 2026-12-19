@@ -55,3 +55,8 @@ If you change the bundled fixtures, follow "Refreshing the bundled fixtures" in 
 
 Fill in the pull request template. CI must pass before a pull request is merged: it runs `ruff`,
 `mypy`, the test suite with the PostgreSQL tests enabled, and `pip-audit`.
+
+Every pull request runs the Tests workflow. Its `changes` job lists the files the pull request
+changes, and the suite is skipped when all of them are documentation or repository templates (the
+list is in `.github/workflows/test.yml`). The `gate` job always runs and fails when a job it waits
+on failed or was cancelled; it is the one check to require on `main`.
