@@ -113,6 +113,12 @@ All notable changes to this project are recorded here. The format follows
   checks.
 - Route tests that only returned a mocked response and checked that it came back are removed;
   the routes are covered by the service, contract and parity tests.
+- The Tests workflow starts on every pull request. A `changes` job lists the changed files with
+  `git diff`, the suite runs unless all of them are documentation or repository templates, and a
+  `gate` job always runs and fails when a job it waits on failed or was cancelled. `gate` is the
+  one check to require on `main`. Before, a pull request that changed only documentation started
+  no workflow, so a required check never reported. Pushes to `main` run as before, so the Deploy
+  workflow is unchanged.
 
 ### Fixed
 - The unhandled-error log (`unhandled_exception`) carries the exception type, its message with
