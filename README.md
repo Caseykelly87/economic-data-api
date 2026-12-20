@@ -83,6 +83,14 @@ Settings are read from environment variables, or from a `.env` file in the worki
 | `DIM_STORES_PATH` | unset | Live `dim_stores.parquet`. |
 | `DETECTION_QUALITY_PATH` | unset | Live `detection_quality.json`. |
 | `GROCERY_FIXTURES_DIR` | `app/fixtures` | Directory of the bundled copies, relative to the working directory. |
+| `TRIAGE_ENABLED` | `false` | Turns on the signed-in `/triage/*` routes; while off they answer 404. |
+| `TRIAGE_DATABASE_URL` | unset | Connection string for the `ks_app` role the triage routes use. Never logged or returned. |
+| `TRIAGE_POOL_SIZE`, `TRIAGE_MAX_OVERFLOW` | `1`, `1` | The triage routes' own small pool. |
+| `TRIAGE_STATEMENT_TIMEOUT_MS` | `5000` | Statement timeout inside each triage transaction. |
+| `CLERK_ISSUER` | unset | The Clerk instance's Frontend API URL; a session token's `iss` must equal it. |
+| `CLERK_AUTHORIZED_PARTIES` | empty | Comma-separated origins a token may be minted for (its `azp`). |
+| `CLERK_JWT_KEY` | unset | The instance's public key as PEM, so tokens are checked without a network call; without it, or after a key rotation, keys come from the issuer's JWKS. |
+| `CLERK_CLOCK_SKEW_SECONDS` | `5` | Clock difference allowed on `exp` and `nbf`. |
 | `PORT` | `8000` | Port uvicorn binds to. Read by the Dockerfile command only; Cloud Run sets it. |
 | `WORKERS` | `1` | uvicorn worker processes. Read by the Dockerfile command only. |
 
@@ -128,7 +136,7 @@ Mart and file answers are cached in memory per process, keyed on the latest `ops
 
 ## Endpoints
 
-All endpoints are `GET`. Paginated endpoints take `limit` (1 to 200, default 50) and `offset` (0 to 100000, default 0) and return `{total, limit, offset, items}`, where `total` is the row count after filters. Dates are `YYYY-MM-DD`. Field-level detail and examples are in [FRONTEND_INTEGRATION.md](FRONTEND_INTEGRATION.md).
+All endpoints except the signed-in [triage routes](#triage) are `GET`. Paginated endpoints take `limit` (1 to 200, default 50) and `offset` (0 to 100000, default 0) and return `{total, limit, offset, items}`, where `total` is the row count after filters. Dates are `YYYY-MM-DD`. Field-level detail and examples are in [FRONTEND_INTEGRATION.md](FRONTEND_INTEGRATION.md).
 
 | Path | Source | Filters | Response |
 |---|---|---|---|
@@ -161,6 +169,24 @@ All endpoints are `GET`. Paginated endpoints take `limit` (1 to 200, default 50)
 `/insights/detection-quality` serves the ETL's detection report. Its recall and false-positive figures cover only the three rules that have injected anomalies to score against (`department_coverage`, `department_reconciliation`, `gross_margin_band`); the other six rules are reported as unlabelled flag counts. The API adds `contract`, a pass/fail regression floor for those three rules only: recall at least 0.35 and false-positive rate at most 0.10, thresholds copied from the ETL's `scripts/evaluate_detection.py`. It is not a measure of overall detection accuracy, and the payload says so (`contract.covers`, `contract.description`). The report also says the thresholds were derived from the same simulated data (`scope.thresholds_derived_from_this_data`) and states its limits in `scope.limits`. `scope.window` and `scope.training_seed` say which simulated data was scored. The report may also carry a `holdout` block: the same scoring on a second simulation seed the thresholds were not fitted on. It tests against fitting to the specific injected instances; it does not test other anomaly types, rates or magnitude ranges, so it is not proof of general accuracy. The `holdout` block is `null` when the report has none, and `contract` does not use it.
 
 `/department-metrics` rows are not unique on (`date`, `store_id`, `department_id`): the data keeps injected exact duplicate department rows so detection can flag them. The row endpoint serves them as they are. Every summary that sums department rows drops exact duplicates first and reports how many it dropped (`deduplication.exact_duplicate_rows_dropped`); margins in summaries are weighted by net sales. Summary money figures are rounded to 2 decimals and ratios to 6, half away from zero, from exact decimals. Summing department `net_sales` for a store-day with a duplicate overstates it (details in [FRONTEND_INTEGRATION.md](FRONTEND_INTEGRATION.md#43-get-department-metrics)).
+
+### Triage
+
+The `/triage/*` routes let a signed-in user triage the flags of `marts.exception_list`: acknowledge one, set its status (`open`, `investigating`, `resolved`, `not_an_issue`) and add notes, with an audit trail. They are called by the portal's server with the user's Clerk session token as `Authorization: Bearer`, never by a browser, and are off (404) unless `TRIAGE_ENABLED` is true.
+
+| Method and path | Role | Result |
+|---|---|---|
+| `GET /triage/me` | any signed-in user | user id and live workspaces with the role in each |
+| `GET /triage/exceptions` | viewer | the mart joined to the workspace's triage state; the `/summary/exceptions` filters plus `status`; `limit` 1 to 200 |
+| `GET /triage/exceptions/{date}/{store_id}/{rule_id}` | viewer | one flag with its state, notes and audit trail |
+| `POST .../acknowledge` | analyst | acknowledges as the user; the first acknowledgement stays |
+| `PUT .../status` | analyst | `{status, version}`; 409 `stale` with `current` when someone changed it since `version`; the status it already has changes nothing |
+| `POST .../notes` | analyst | `{body}` of 1 to 1,000 characters; 201 |
+| `GET /triage/orphans` | viewer | triage rows whose flag the mart no longer holds |
+| `GET /triage/demo/capacity` | no token needed | `{available, seats_left}`: whether a demo can start now, asked before the demo sign-up; kept 5 seconds |
+| `POST /triage/demo` | signed in, no workspace | a 24 hour analyst sandbox, seeded; 429 `demo_full` with `Retry-After` when 50 are live |
+
+A token is accepted only when it is RS256 with a key id, signed by `CLERK_JWT_KEY` or a key from the issuer's JWKS, within `exp` and `nbf`, issued by `CLERK_ISSUER` and minted for one of `CLERK_AUTHORIZED_PARTIES`; anything else is 401, and the token is never logged. When the JWKS cannot be read, the fetch gives up after 2 seconds and the routes answer 503 at once for the next 30 seconds instead of each waiting for another try. The routes connect as `ks_app` and name the user for one transaction (`set_config('app.user_id', ..., true)`), so the database's row-level security, column grants and triggers decide what each user may read and write, and write the audit rows. Before the triage pool serves, it checks that `ks_app` is not, and cannot act as, a superuser or a `BYPASSRLS` role and owns nothing in the `triage` schema, and answers 503 otherwise. Every triage answer, errors included, carries `Cache-Control: no-store`. Errors carry `detail` and a `code`: `forbidden` (403), `not_found` and `no_workspace` (404), `stale`, `limit_reached` and `already_member` (409), `invalid` (422), `demo_full` (429), `busy` (503).
 
 ### Status codes
 
@@ -279,7 +305,7 @@ The counters live in the default `prometheus_client` registry, which is per proc
 
 ## Security and limits
 
-This is a read-only demo service over synthetic data. There is no authentication and no rate limiting; `CORS_ORIGINS` defaults to `*` (the deploy workflow sets the portal's origin); `/metrics` and `/docs` are public. The abuse controls are the page cap (200 rows), the offset cap (100000) and the request-id validation. The macro side uses SQLAlchemy bound parameters throughout. A deployment exposed to the internet should restrict `CORS_ORIGINS` and keep `/metrics` behind a proxy or private network.
+This is a demo service over synthetic data. The public routes are read-only, with no authentication and no rate limiting; the triage routes need a session token and leave every permission to the database's row-level security (see [Triage](#triage)). `CORS_ORIGINS` defaults to `*` (the deploy workflow sets the portal's origin); `/metrics` and `/docs` are public. The abuse controls are the page cap (200 rows), the offset cap (100000) and the request-id validation. The macro side uses SQLAlchemy bound parameters throughout. A deployment exposed to the internet should restrict `CORS_ORIGINS` and keep `/metrics` behind a proxy or private network.
 
 Known ceilings: `/series/{series_id}` and `/metrics/*` return the full history in one response, and `/series/{series_id}` filters dates in Python because `raw.fact_economic_observations.date` is stored as text upstream. Clients that need a whole grocery dataset have to page through it 200 rows at a time; the summary endpoints exist so that the portal does not. `/summary/exceptions` returns at most 1000 flags per request; `limit` and `offset` page through the rest. The test suite uses Starlette's TestClient over `httpx2`, the client Starlette 1.10 recommends.
 
@@ -315,7 +341,7 @@ export TEST_DATABASE_URL=postgresql+psycopg2://postgres:postgres@localhost:5432/
 python -m pytest -q tests/integration
 ```
 
-CI runs them against a `postgres:16` service container.
+CI runs them against a `postgres:16` service container. `tests/integration/test_triage_postgres.py` also creates the roles `ks_reader` and `ks_app` (with a login, for the triage pool) and the ETL's triage schema from `tests/contracts/triage_schema.sql`, so its role needs `CREATEROLE`, or to be a superuser as in CI. Refresh that file from the ETL's `migrations/versions/0008_triage.py` when the revision changes.
 
 ### Checking the ETL contract
 
@@ -397,6 +423,7 @@ The repository deploys to Cloud Run (min 0, max 1 instances, concurrency 8) from
 app/
   main.py                   app, request middleware, CORS, /metrics, /health, error handlers
   core/
+    auth.py                 session token checks and the triage switch
     config.py               settings, DATABASE_URL normalisation, per-file grocery path resolution
     errors.py               ServiceUnavailableError (rendered as 503)
     logging_config.py       structlog setup and stdlib bridge
@@ -405,12 +432,13 @@ app/
     dates.py                shared start/end date check
     responses.py            the 503 response declared on the grocery routes
     routes/                 one module per router: anomalies, dashboard, department_metrics,
-                            dim_stores, insights, metrics, series, store_metrics, summaries
+                            dim_stores, insights, metrics, series, store_metrics, summaries, triage
   db/session.py             lazy engine and pool settings, get_db and get_optional_db dependencies
+  db/triage_session.py      the triage pool as ks_app and the one transaction per request
   models/
     economic.py             ORM models for raw.* and public_analytics.* (read-only)
     grocery.py              read models for the grocery landing tables, ops.pipeline_runs, the marts
-  schemas/                  Pydantic response models: economic, grocery, health, insights, summaries
+  schemas/                  Pydantic response models: economic, grocery, health, insights, summaries, triage
   services/
     economic.py             macro queries
     grocery.py              row endpoints and /dashboard-summary
@@ -426,6 +454,7 @@ app/
     pipeline_health.py      /health/pipeline: run log, mart builds, dbt results, row counts
     freshness_target.py     the date the data should reach, from the clock
     insights.py             detection-quality report and verdict
+    triage.py               triage reads and writes, and database refusals mapped to HTTP
   fixtures/                 the knot-shore chain's frozen window, built by the ETL
 docs/
   deploy.md                 Cloud Run deploy: variables, secret, service settings
@@ -439,7 +468,8 @@ scripts/
   generate_smoke_sql.py     writes smoke_init.sql from the models
   smoke_init.sql            empty tables for the smoke stack (generated)
   smoke_test_container.sh   container smoke test
-tests/                      pytest suite; contracts/ holds the pinned ETL constants and schema,
+tests/                      pytest suite; contracts/ holds the pinned ETL constants and schema
+                            and the ETL's triage schema (triage_schema.sql),
                             fixtures/marts/ the ETL's marts for the frozen window,
                             integration/ needs PostgreSQL
 openapi.json                the OpenAPI document clients generate types from (generated)

@@ -13,6 +13,14 @@ structlog==26.1.0
 prometheus-fastapi-instrumentator==8.1.0
 prometheus-client==0.26.0
 
+# Verifies the sign-in provider's RS256 session tokens on the triage
+# routes. cryptography supplies RSA; cffi and pycparser are its own
+# dependencies, pinned so the image never resolves them afresh.
+PyJWT[crypto]==2.15.1
+cryptography==51.0.1
+cffi==2.1.1
+pycparser==3.12
+
 # Parquet IO for grocery endpoints (read-only, served via app/services/grocery.py)
 pandas==2.2.3
 pyarrow==26.0.1

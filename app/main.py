@@ -25,6 +25,7 @@ from app.api.routes import (
     series,
     store_metrics,
     summaries,
+    triage,
 )
 from app.core import (
     metrics as _metrics,  # noqa: F401  # register custom counters with the prometheus default registry at startup
@@ -37,6 +38,7 @@ from app.db.session import get_optional_db
 from app.schemas.health import HealthOut
 from app.services import grocery_source
 from app.services.health import grocery_health, macro_health
+from app.services.triage import TriageError
 
 # Configure logging before the app object is used by anything else.
 configure_logging(settings.LOG_LEVEL, settings.LOG_FORMAT)
@@ -113,7 +115,8 @@ class RequestLoggingMiddleware(BaseHTTPMiddleware):
     CORSMiddleware wraps this one, the CORS headers.
 
     On exit: log method, path, status code and elapsed time, echo the
-    request ID on the response, and clear the contextvars.
+    request ID on the response (and, under /triage, Cache-Control:
+    no-store), and clear the contextvars.
     """
 
     async def dispatch(self, request: Request, call_next):
@@ -139,6 +142,10 @@ class RequestLoggingMiddleware(BaseHTTPMiddleware):
         )
 
         response.headers["X-Request-ID"] = request_id
+        if request.url.path == "/triage" or request.url.path.startswith("/triage/"):
+            # Signed-in answers name a user's workspace: never kept by a
+            # browser, the portal or anything between. Errors too.
+            response.headers["Cache-Control"] = "no-store"
         structlog.contextvars.clear_contextvars()
         return response
 
@@ -151,8 +158,10 @@ app.add_middleware(RequestLoggingMiddleware)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.cors_origins_list,
-    allow_credentials=False,   # no cookies or auth headers yet
-    allow_methods=["GET"],     # read-only API
+    # The triage routes are called by the portal's server, never by a
+    # browser, so cross-origin calls stay read-only and without credentials.
+    allow_credentials=False,
+    allow_methods=["GET"],
     allow_headers=["*"],
     # /dim-stores answers a list, so its source travels in headers that
     # browser code on another origin may read only when listed here.
@@ -178,6 +187,7 @@ app.include_router(department_metrics.router)
 app.include_router(dim_stores.router)
 app.include_router(summaries.router)
 app.include_router(pipeline.router)
+app.include_router(triage.router)
 
 
 # ---------------------------------------------------------------------------
@@ -338,6 +348,15 @@ async def service_unavailable_handler(
     return JSONResponse(
         status_code=503, content={"detail": exc.reason, **exc.body}, headers=headers
     )
+
+
+@app.exception_handler(TriageError)
+async def triage_error_handler(request: Request, exc: TriageError) -> JSONResponse:
+    logger.info(
+        "triage_refused", method=request.method, path=str(request.url.path),
+        status_code=exc.status, code=exc.code,
+    )
+    return triage.triage_error_response(exc)
 
 
 @app.exception_handler(SQLAlchemyError)

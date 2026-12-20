@@ -7,6 +7,21 @@ All notable changes to this project are recorded here. The format follows
 ## [Unreleased]
 
 ### Added
+- Signed-in exception triage under `/triage`, off unless `TRIAGE_ENABLED` is true: who the user
+  is and their workspace, the exception list with each flag's triage state, one flag with its
+  notes and audit trail, acknowledge, a status change that refuses a stale version (409 with the
+  state now), notes, the orphaned triage rows and a one-click demo sandbox. Clerk session tokens
+  are checked as RS256 against `CLERK_JWT_KEY` or the issuer's JWKS, with issuer, expiry and
+  authorized party checks (`app/core/auth.py`); the routes use a second small pool as `ks_app`
+  (`TRIAGE_DATABASE_URL`) and name the user for each transaction, so the ETL's row-level
+  security decides every read and write (`app/db/triage_session.py`). Database refusals map to
+  403, 404, 409, 422, 429 and 503 with a stable `code`. Setting the status a flag already has
+  changes nothing. `GET /triage/demo/capacity` says, with no token, whether a demo can start, so
+  the portal asks before it creates a sign-in account. The triage pool refuses to serve (503)
+  while its role could step around row-level security; every triage answer carries
+  `Cache-Control: no-store`; after a failed JWKS read the routes answer 503 at once for 30
+  seconds. The deploy workflow mounts the `TRIAGE_DATABASE_URL` secret. Adds `PyJWT[crypto]`.
+  `openapi.json` gains the triage paths.
 - `dbt_builds` and `dbt_problems` on `/health/pipeline`: the newest 10 dbt builds from the ETL's
   `ops.dbt_builds` (status, the load each built from, test and model counts) and the tests of the
   newest build that did not pass, from `ops.dbt_test_results`. Both are `null` in file mode and on

@@ -988,6 +988,10 @@ Prometheus metrics in text format, for scrapers rather than UI clients. It share
 
 ---
 
+### 4.14 Signed-in triage (`/triage/*`)
+
+Not for browser code. The portal's server calls these routes with the signed-in user's Clerk session token as `Authorization: Bearer <token>`; CORS stays GET only and without credentials, so a browser on another origin cannot call them. They answer 404 while the service has triage off. The routes, roles, request bodies and error codes are listed in the README's Triage section, and the shapes are in `openapi.json` (`MeOut`, `TriagedExceptionsOut`, `TriagedExceptionDetailOut`, `TriagedExceptionChangeOut`, `NoteCreatedOut`, `OrphansOut`, `DemoOut`, `DemoCapacityOut`, `TriageErrorOut`). A status change sends the `version` it read; on 409 with `code: stale`, show `current` and let the user decide again. Before the demo sign-up, ask `GET /triage/demo/capacity` (no token): when `available` is false, say the demo is full and create no account. Every triage answer carries `Cache-Control: no-store`.
+
 ## 5. Request patterns
 
 - Check `/health` first. `unhealthy` means grocery data cannot be served; `macro_pipeline.status` other than `healthy` means the macro endpoints will fail.
