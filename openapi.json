@@ -458,6 +458,145 @@
         "title": "DateWindow",
         "type": "object"
       },
+      "DbtBuild": {
+        "additionalProperties": false,
+        "properties": {
+          "build_id": {
+            "title": "Build Id",
+            "type": "integer"
+          },
+          "finished_at": {
+            "format": "date-time",
+            "title": "Finished At",
+            "type": "string"
+          },
+          "load_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The newest landing load when the build started.",
+            "title": "Load Id"
+          },
+          "models_error": {
+            "title": "Models Error",
+            "type": "integer"
+          },
+          "models_ok": {
+            "title": "Models Ok",
+            "type": "integer"
+          },
+          "models_skipped": {
+            "title": "Models Skipped",
+            "type": "integer"
+          },
+          "started_at": {
+            "format": "date-time",
+            "title": "Started At",
+            "type": "string"
+          },
+          "status": {
+            "description": "failed when a test failed or errored or a model errored; a warning alone does not fail a build.",
+            "enum": [
+              "succeeded",
+              "failed"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "tests_error": {
+            "title": "Tests Error",
+            "type": "integer"
+          },
+          "tests_fail": {
+            "title": "Tests Fail",
+            "type": "integer"
+          },
+          "tests_pass": {
+            "title": "Tests Pass",
+            "type": "integer"
+          },
+          "tests_skipped": {
+            "title": "Tests Skipped",
+            "type": "integer"
+          },
+          "tests_warn": {
+            "title": "Tests Warn",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "build_id",
+          "started_at",
+          "finished_at",
+          "status",
+          "load_id",
+          "tests_pass",
+          "tests_warn",
+          "tests_fail",
+          "tests_error",
+          "tests_skipped",
+          "models_ok",
+          "models_error",
+          "models_skipped"
+        ],
+        "title": "DbtBuild",
+        "type": "object"
+      },
+      "DbtProblem": {
+        "additionalProperties": false,
+        "properties": {
+          "failures": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Failing rows, as dbt counts them.",
+            "title": "Failures"
+          },
+          "model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The model a generic test is attached to; null for a singular test.",
+            "title": "Model"
+          },
+          "status": {
+            "enum": [
+              "warn",
+              "fail",
+              "error"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "test_name": {
+            "title": "Test Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "test_name",
+          "model",
+          "status",
+          "failures"
+        ],
+        "title": "DbtProblem",
+        "type": "object"
+      },
       "Deduplication": {
         "properties": {
           "exact_duplicate_rows_dropped": {
@@ -2211,6 +2350,36 @@
             "description": "Latest date in the store daily metrics.",
             "title": "Data Through"
           },
+          "dbt_builds": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/DbtBuild"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The newest recorded dbt builds of the warehouse, newest first (the ETL's ops.dbt_builds, written after each build). Null when the files are served or the database has no such table yet (before the ETL's revision 0007).",
+            "title": "Dbt Builds"
+          },
+          "dbt_problems": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/DbtProblem"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The tests of the newest recorded build that warned, failed or errored; empty when every test passed or no build is recorded. Null when dbt_builds is null.",
+            "title": "Dbt Problems"
+          },
           "marts": {
             "anyOf": [
               {
@@ -2323,7 +2492,9 @@
           "runs",
           "run_totals",
           "marts",
-          "tables"
+          "tables",
+          "dbt_builds",
+          "dbt_problems"
         ],
         "title": "PipelineHealthOut",
         "type": "object"
@@ -4411,7 +4582,7 @@
     },
     "/health/pipeline": {
       "get": {
-        "description": "The pipeline's state for a status page, read from what the pipeline\nalready writes: the newest rows of ops.pipeline_runs (newest first,\nwith the dates each run loaded and the rows it wrote) and counts over\nthe whole run log; how far the data reaches against the date it\nshould reach; each dbt mart the summaries read (readable, current,\nlast date, and its last build from marts.mart_builds); and the row\ncount of every landing table and mart the API reads. dbt's test\nresults are not stored where the API can read them, so there are\nnone here. When the files are served there is no run log: the lists\nare empty and ``reason`` says why. The default request is cached\nfor a minute per data state. 503 with Retry-After while the database is busy.",
+        "description": "The pipeline's state for a status page, read from what the pipeline\nalready writes: the newest rows of ops.pipeline_runs (newest first,\nwith the dates each run loaded and the rows it wrote) and counts over\nthe whole run log; how far the data reaches against the date it\nshould reach; each dbt mart the summaries read (readable, current,\nlast date, and its last build from marts.mart_builds); the row count\nof every landing table and mart the API reads; and the newest\nrecorded dbt builds with the tests of the newest that warned, failed\nor errored (null before the ETL records builds). When the files are\nserved there is no run log: the lists are empty and ``reason`` says\nwhy. The default request is cached for a minute per data state. 503\nwith Retry-After while the database is busy.",
         "operationId": "get_pipeline_health_health_pipeline_get",
         "parameters": [
           {

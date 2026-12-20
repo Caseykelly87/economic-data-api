@@ -3,7 +3,9 @@ row counts behind the portal's pipeline health page.
 
 Read only from what the pipeline already writes: ops.pipeline_runs (the
 ETL's run log), marts.mart_builds (one row per serving mart, written by
-its dbt build), the landing tables and the marts. Database mode runs a
+its dbt build), the landing tables, the marts, and ops.dbt_builds and
+ops.dbt_test_results (each dbt build's results, recorded by the ETL
+after the build). Database mode runs a
 few short statements; a run log of an earlier shape is read with null
 for the columns it lacks, and a table or mart that cannot be read is
 reported as such without failing the answer. When the files are served
@@ -75,6 +77,27 @@ _TOTALS_SQL = """
     FROM ops.pipeline_runs"""
 
 _BUILDS_SQL = "SELECT mart_name, source_load_id, built_at FROM marts.mart_builds"
+
+DBT_BUILDS = 10
+
+_DBT_BUILDS_SQL = """
+    SELECT build_id, started_at, finished_at, status, load_id,
+           tests_pass, tests_warn, tests_fail, tests_error, tests_skipped,
+           models_ok, models_error, models_skipped
+    FROM ops.dbt_builds
+    ORDER BY build_id DESC
+    LIMIT :limit"""
+
+_DBT_PROBLEMS_SQL = """
+    SELECT test_name, model, status, failures
+    FROM ops.dbt_test_results
+    WHERE build_id = :build_id AND status IN ('warn', 'fail', 'error')
+    ORDER BY CASE status WHEN 'error' THEN 0 WHEN 'fail' THEN 1 ELSE 2 END, test_name"""
+
+_DBT_COUNTS = (
+    "tests_pass", "tests_warn", "tests_fail", "tests_error", "tests_skipped",
+    "models_ok", "models_error", "models_skipped",
+)
 
 # Every table the API reads, with the layer it belongs to.
 COUNTED_TABLES: tuple[tuple[str, str], ...] = (
@@ -204,6 +227,41 @@ def _tables(engine: Engine) -> list[dict[str, Any]]:
     ]
 
 
+def _dbt(engine: Engine) -> tuple[list[dict[str, Any]] | None, list[dict[str, Any]] | None]:
+    """The newest recorded dbt builds and the problem tests of the newest,
+    from the ETL's ops.dbt_builds and ops.dbt_test_results. Both None on a
+    database without those tables (before the ETL's revision 0007) or
+    when they cannot be read."""
+    try:
+        rows = _rows(engine, _DBT_BUILDS_SQL, {"limit": DBT_BUILDS})
+        problems = (
+            _rows(engine, _DBT_PROBLEMS_SQL, {"build_id": rows[0]["build_id"]}) if rows else []
+        )
+    except ProgrammingError as exc:
+        logger.info("pipeline_health_dbt_results_unknown", pgcode=_pgcode(exc))
+        return None, None
+    builds = [
+        {
+            "build_id": int(r["build_id"]),
+            "started_at": _utc(r["started_at"]),
+            "finished_at": _utc(r["finished_at"]),
+            "status": str(r["status"]),
+            "load_id": None if r["load_id"] is None else int(r["load_id"]),
+            **{name: int(r[name]) for name in _DBT_COUNTS},
+        }
+        for r in rows
+    ]
+    return builds, [
+        {
+            "test_name": str(p["test_name"]),
+            "model": p["model"],
+            "status": str(p["status"]),
+            "failures": None if p["failures"] is None else int(p["failures"]),
+        }
+        for p in problems
+    ]
+
+
 def _database_part(engine: Engine, limit: int) -> dict[str, Any]:
     log = _run_log(engine, limit)
     runs, chain_id = ([], None) if log is None else log
@@ -213,6 +271,7 @@ def _database_part(engine: Engine, limit: int) -> dict[str, Any]:
         "run_totals": None if log is None else _totals(engine),
         "marts": _marts(engine),
         "tables": _tables(engine),
+        **dict(zip(("dbt_builds", "dbt_problems"), _dbt(engine), strict=True)),
     }
 
 
@@ -222,6 +281,8 @@ _FILES_PART: dict[str, Any] = {
     "run_totals": None,
     "marts": None,
     "tables": None,
+    "dbt_builds": None,
+    "dbt_problems": None,
 }
 
 

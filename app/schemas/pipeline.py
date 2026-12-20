@@ -4,7 +4,8 @@ every table the API reads.
 
 Everything here is read from what the ETL and its dbt project already
 write (ops.pipeline_runs, marts.mart_builds, the landing tables and the
-marts). dbt's test results are not among them, so this answer has none.
+marts) and from the dbt build results the ETL records after each build
+(ops.dbt_builds, ops.dbt_test_results, revision 0007).
 """
 from datetime import date, datetime
 from typing import Literal
@@ -87,6 +88,34 @@ class TableRows(_Strict):
     rows: int | None = Field(description="count(*); null when the table cannot be read.")
 
 
+class DbtBuild(_Strict):
+    build_id: int
+    started_at: datetime
+    finished_at: datetime
+    status: Literal["succeeded", "failed"] = Field(
+        description="failed when a test failed or errored or a model errored; a warning alone "
+        "does not fail a build."
+    )
+    load_id: int | None = Field(description="The newest landing load when the build started.")
+    tests_pass: int
+    tests_warn: int
+    tests_fail: int
+    tests_error: int
+    tests_skipped: int
+    models_ok: int
+    models_error: int
+    models_skipped: int
+
+
+class DbtProblem(_Strict):
+    test_name: str
+    model: str | None = Field(
+        description="The model a generic test is attached to; null for a singular test."
+    )
+    status: Literal["warn", "fail", "error"]
+    failures: int | None = Field(description="Failing rows, as dbt counts them.")
+
+
 class PipelineHealthOut(_Strict):
     source: Literal["database", "fixture"] = Field(
         description="'database' when the run log and tables below were read; 'fixture' when "
@@ -124,4 +153,13 @@ class PipelineHealthOut(_Strict):
     tables: list[TableRows] | None = Field(
         description="Row counts of the landing tables and marts the API reads; null when the "
         "files are served."
+    )
+    dbt_builds: list[DbtBuild] | None = Field(
+        description="The newest recorded dbt builds of the warehouse, newest first (the ETL's "
+        "ops.dbt_builds, written after each build). Null when the files are served or the "
+        "database has no such table yet (before the ETL's revision 0007)."
+    )
+    dbt_problems: list[DbtProblem] | None = Field(
+        description="The tests of the newest recorded build that warned, failed or errored; empty "
+        "when every test passed or no build is recorded. Null when dbt_builds is null."
     )

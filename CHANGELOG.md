@@ -7,6 +7,11 @@ All notable changes to this project are recorded here. The format follows
 ## [Unreleased]
 
 ### Added
+- `dbt_builds` and `dbt_problems` on `/health/pipeline`: the newest 10 dbt builds from the ETL's
+  `ops.dbt_builds` (status, the load each built from, test and model counts) and the tests of the
+  newest build that did not pass, from `ops.dbt_test_results`. Both are `null` in file mode and on
+  a database the ETL has not yet migrated to revision 0007. `openapi.json` gains `DbtBuild` and
+  `DbtProblem`.
 - `/health/pipeline` (`runs`, 1 to 100, default 30): the newest pipeline runs with the dates
   each loaded and the rows it wrote, counts over the whole run log, freshness against the target
   date, each serving mart's last build from `marts.mart_builds`, and the row count of every
