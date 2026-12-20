@@ -8,7 +8,7 @@ from unittest.mock import patch
 import pandas as pd
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import text
+from sqlalchemy import event, text
 from sqlalchemy.exc import OperationalError
 
 from app.main import app
@@ -148,6 +148,34 @@ def test_reloading_a_date_replaces_its_rows(use_database, restore_canonical):
     repo = DatabaseRepository(use_database)
     total, _rows = repo.store_rows(RowFilter(start_date=NEW_DAY), 200, 0)
     assert total == 24
+
+
+def test_a_page_and_its_total_come_from_one_snapshot(use_database, restore_canonical):
+    """A load that commits between the count and the page query must not
+    show in one and not the other: total is the number of rows the same
+    request can page through."""
+    _add_day(use_database, NEW_DAY)
+    repo = DatabaseRepository(use_database)
+    later = date(2026, 1, 2)
+    added = []
+
+    def load_after_the_count(conn, cursor, statement, parameters, context, executemany):
+        if "count(" in statement.lower() and not added:
+            added.append(later)
+            _add_day(use_database, later)
+
+    event.listen(use_database, "after_cursor_execute", load_after_the_count)
+    try:
+        total, rows = repo.store_rows(RowFilter(start_date=NEW_DAY), 200, 0)
+    finally:
+        event.remove(use_database, "after_cursor_execute", load_after_the_count)
+
+    assert added, "the second load ran between the two statements"
+    assert total == len(rows) == 24
+    assert {row["date"] for row in rows} == {NEW_DAY}
+    # The next request sees the load that committed meanwhile.
+    total, rows = repo.store_rows(RowFilter(start_date=NEW_DAY), 200, 0)
+    assert total == len(rows) == 48
 
 
 def test_a_failure_mid_request_answers_from_the_files_what_they_hold(client, use_database):

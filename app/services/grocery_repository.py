@@ -420,7 +420,12 @@ class DatabaseRepository:
             for key in order
         ]
         order_by.append(table.c.line_no)
-        with self.engine.connect() as conn:
+        # One snapshot for both statements: under the default READ COMMITTED
+        # a load that commits between them would be counted by one and not
+        # the other, so total would not match the rows that can be paged.
+        with self.engine.connect().execution_options(
+            isolation_level="REPEATABLE READ"
+        ) as conn:
             total = int(conn.execute(select(func.count()).select_from(table).where(*conds))
                         .scalar_one())
             if total == 0:
