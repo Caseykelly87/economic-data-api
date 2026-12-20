@@ -132,3 +132,53 @@ def test_a_manual_run_always_deploys(repo):
 def test_a_commit_with_no_parent_to_compare_is_deployed(repo):
     """Nothing says what changed, so the safe answer is to deploy."""
     assert _run(repo, "workflow_run") == "deploy=true"
+
+
+# ---------------------------------------------------------------------------
+# The Deploy workflow uses the rule
+# ---------------------------------------------------------------------------
+
+WORKFLOW = (ROOT / ".github" / "workflows" / "deploy.yml").read_text(encoding="utf-8")
+
+
+def _job(name: str) -> str:
+    """The text of one job, from its key to the next key at that depth."""
+    start = WORKFLOW.index(f"\n  {name}:\n")
+    following = [
+        WORKFLOW.index(f"\n  {other}:\n")
+        for other in ("changes", "deploy")
+        if other != name and WORKFLOW.index(f"\n  {other}:\n") > start
+    ]
+    return WORKFLOW[start:min(following)] if following else WORKFLOW[start:]
+
+
+def test_the_changes_job_runs_the_rule_on_the_tested_commit_and_its_parent():
+    job = _job("changes")
+    assert "ref: ${{ github.event.workflow_run.head_sha || github.sha }}" in job
+    assert "fetch-depth: 2" in job
+    assert "run: python3 scripts/deploy_paths.py" in job
+    assert "EVENT_NAME: ${{ github.event_name }}" in job
+    assert "deploy: ${{ steps.rule.outputs.deploy }}" in job
+
+
+def test_the_changes_job_holds_no_cloud_credentials_and_keeps_the_guard():
+    job = _job("changes")
+    assert "permissions:\n      contents: read\n" in job
+    assert "id-token" not in job
+    assert "google-github-actions" not in job
+    assert "persist-credentials: false" in job
+    assert "github.event.workflow_run.head_repository.full_name == github.repository" in job
+
+
+def test_the_deploy_job_waits_for_the_rule():
+    job = _job("deploy")
+    assert "\n    needs: changes\n" in job
+    assert "needs.changes.outputs.deploy == 'true' &&" in job
+    # The guard that keeps forks and pull requests away from the cloud
+    # credentials is still on the job that holds them.
+    assert "github.event.workflow_run.event == 'push' &&" in job
+    assert "github.event.workflow_run.head_repository.full_name == github.repository" in job
+
+
+def test_a_manual_run_is_still_offered():
+    assert "\n  workflow_dispatch:\n" in WORKFLOW
