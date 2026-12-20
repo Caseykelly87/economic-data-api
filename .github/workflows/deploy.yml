@@ -15,6 +15,12 @@ name: Deploy
 # provider accepts only this repository's main branch (docs/deploy.md).
 # Every job is skipped until the repository variable GCP_PROJECT_ID is
 # set, so a merge before the cloud setup produces no failed run.
+#
+# A tested commit is deployed only when it changed what the service runs
+# or how it is deployed: app/, the Dockerfile, a requirements file,
+# openapi.json or this workflow (scripts/deploy_paths.py). A merge that
+# changed only tests, scripts or another workflow starts this workflow
+# and ends after the changes job. A run started by hand always deploys.
 
 on:
   workflow_run:
@@ -37,8 +43,44 @@ env:
   REPOSITORY: ${{ vars.ARTIFACT_REGISTRY_REPOSITORY || 'knot-shore' }}
 
 jobs:
-  deploy:
+  # Lists the files the tested commit changed against its first parent
+  # and decides whether the deploy job runs. It has the deploy job's
+  # guard, so code from a fork or a pull request is not checked out here
+  # either, and it holds no cloud credentials.
+  changes:
     if: >-
+      vars.GCP_PROJECT_ID != '' &&
+      ((github.event_name == 'workflow_dispatch' &&
+        github.ref == 'refs/heads/main') ||
+       (github.event_name == 'workflow_run' &&
+        github.event.workflow_run.conclusion == 'success' &&
+        github.event.workflow_run.event == 'push' &&
+        github.event.workflow_run.head_branch == 'main' &&
+        github.event.workflow_run.head_repository.full_name == github.repository))
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      deploy: ${{ steps.rule.outputs.deploy }}
+    steps:
+      - name: Check out the tested commit and its parent
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+          fetch-depth: 2
+          persist-credentials: false
+
+      - name: Decide whether this commit is deployed
+        id: rule
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+        run: python3 scripts/deploy_paths.py
+
+  deploy:
+    needs: changes
+    if: >-
+      needs.changes.outputs.deploy == 'true' &&
       vars.GCP_PROJECT_ID != '' &&
       ((github.event_name == 'workflow_dispatch' &&
         github.ref == 'refs/heads/main') ||
