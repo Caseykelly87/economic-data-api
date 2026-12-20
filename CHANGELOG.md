@@ -74,6 +74,10 @@ All notable changes to this project are recorded here. The format follows
   pipeline run whose `macro_status` is set and not `skipped`, or `null`. It changes no status.
 
 ### Changed
+- The Deploy workflow deploys a tested commit only when it changed `app/`, the `Dockerfile`, a
+  requirements file, `openapi.json` or `deploy.yml` itself (`scripts/deploy_paths.py`). Before, a
+  merge that changed only a workflow, a test or a script built a new image and rolled out a new
+  revision with the same app code. A run started by hand always deploys.
 - The deploy turns on Cloud Run's startup CPU boost (`--cpu-boost`): 2 vCPU while an instance
   starts and for 10 s after, so the one instance should be ready sooner after an idle spell and
   Cloud Run should answer fewer waiting requests with its own 500.
@@ -132,6 +136,12 @@ All notable changes to this project are recorded here. The format follows
   workflow is unchanged.
 
 ### Fixed
+- `/store-metrics`, `/department-metrics` and `/anomalies` in database mode count and page in one
+  REPEATABLE READ snapshot. Before, a load that committed between the two statements could make
+  `total` differ from the rows the pages hold.
+- The grocery file cache does not keep a frame that was read while its file was being replaced.
+  Before, it was cached under the old file's time and size and could be served again if a file
+  with that time and size came back.
 - The unhandled-error log (`unhandled_exception`) carries the exception type, its message with
   URLs, credentials, connection settings, addresses, absolute paths and host names masked, and the
   stack frames as `stack`. It no longer logs the raw message or a rendered traceback, which ends
