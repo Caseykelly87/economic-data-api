@@ -449,6 +449,33 @@ def test_live_file_rewritten_in_place_is_served_without_restart(monkeypatch, tmp
     assert [item.total_sales for item in after] == [2.0, 2.0]
 
 
+def test_a_file_replaced_during_the_read_is_not_cached_under_the_old_key(monkeypatch, tmp_path):
+    """The cache key is the file's time and size from before the read. If
+    the file is replaced between that stat and the read, the frame read
+    is the new file's, and caching it under the old file's key would
+    serve it again whenever a file with that time and size is back."""
+    live = tmp_path / "store_daily_metrics.parquet"
+    _write_store_metrics(live, total_sales=1.0)
+    monkeypatch.setattr(svc.settings, "STORE_METRICS_PATH", str(live), raising=False)
+    first = live.read_bytes()
+    first_stat = live.stat()
+    real_read = pd.read_parquet
+
+    def replaced_just_before_the_read(path, *args, **kwargs):
+        _write_store_metrics(live, total_sales=2.0, rows=2)
+        return real_read(path, *args, **kwargs)
+
+    with patch("app.services.grocery_files.pd.read_parquet", replaced_just_before_the_read):
+        during = svc.load_store_metrics_df()
+    assert during["total_sales"].tolist() == [2.0, 2.0]
+
+    # The first file comes back with its own time and size, as a restore
+    # that keeps timestamps would leave it.
+    live.write_bytes(first)
+    os.utime(live, ns=(first_stat.st_atime_ns, first_stat.st_mtime_ns))
+    assert svc.load_store_metrics_df()["total_sales"].tolist() == [1.0]
+
+
 def test_same_size_rewrite_is_detected_by_mtime(monkeypatch, tmp_path):
     """A rewrite that keeps the byte size identical is still picked up,
     because the cache key includes the modification time."""

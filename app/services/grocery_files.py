@@ -5,7 +5,8 @@ Each loader resolves its path through settings, then reads through a
 one-entry lru_cache keyed on the path plus the file's modification time
 and size. A new path, or a new file written at the same path, changes
 the key, so the next request reads the new contents without a restart
-and the old frame is evicted. Cached frames are shared across requests
+and the old frame is evicted. A frame read while the file was being
+replaced is not kept. Cached frames are shared across requests
 and must not be mutated in place. Log lines name the data set, never
 its location.
 """
@@ -74,8 +75,20 @@ def require_file(name: str) -> str:
 
 
 def _load(name: str, cached_reader) -> pd.DataFrame:
+    """Read through the cache, keyed on the file as it was before the
+    read. If the file changed by the time the read ended, the frame may
+    not be the one that key names, so it is returned for this call but
+    not kept."""
     path = require_file(name)
-    return cached_reader(*_file_key(path))
+    key = _file_key(path)
+    frame = cached_reader(*key)
+    try:
+        unchanged = _file_key(path) == key
+    except OSError:
+        unchanged = False
+    if not unchanged:
+        cached_reader.cache_clear()
+    return frame
 
 
 def load_store_metrics_df() -> pd.DataFrame:
