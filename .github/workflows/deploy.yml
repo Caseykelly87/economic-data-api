@@ -136,8 +136,13 @@ jobs:
           # cold start never picks up a newly added version; switching
           # databases is changing the variable and deploying. Unset, it
           # is latest, resolved at each instance start (docs/deploy.md).
+          # TRIAGE_DATABASE_URL is the ks_app role's connection string for
+          # the signed-in triage routes; the secret must exist before a
+          # deploy (docs/deploy.md, Triage). The routes stay off until the
+          # service's TRIAGE_ENABLED variable is true.
           secrets: |
             DATABASE_URL=DATABASE_URL:${{ vars.DATABASE_URL_SECRET_VERSION || 'latest' }}
+            TRIAGE_DATABASE_URL=TRIAGE_DATABASE_URL:${{ vars.TRIAGE_DATABASE_URL_SECRET_VERSION || 'latest' }}
           env_vars: |
             CORS_ORIGINS=${{ vars.PORTAL_URL }}
             LOG_FORMAT=json

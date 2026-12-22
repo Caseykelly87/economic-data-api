@@ -102,6 +102,26 @@ class Settings(BaseSettings):
     # Production example: "https://app.example.com,https://admin.example.com"
     CORS_ORIGINS: str = "*"
 
+    # Exception triage (signed-in routes under /triage). Off by default:
+    # with TRIAGE_ENABLED false every triage route answers 404. The routes
+    # connect as the ks_app role through TRIAGE_DATABASE_URL, a separate
+    # small pool, and accept a Clerk session token only when it is RS256,
+    # signed by CLERK_JWT_KEY (the instance's public key as PEM) or a key
+    # from the issuer's JWKS, issued by CLERK_ISSUER and minted for one of
+    # CLERK_AUTHORIZED_PARTIES (comma-separated origins). None of the
+    # CLERK_* values is secret.
+    TRIAGE_ENABLED: bool = False
+    TRIAGE_DATABASE_URL: SecretStr | None = None
+    TRIAGE_POOL_SIZE: int = 1
+    TRIAGE_MAX_OVERFLOW: int = 1
+    # Milliseconds a triage statement may run before Postgres cancels it.
+    TRIAGE_STATEMENT_TIMEOUT_MS: int = 5000
+    CLERK_ISSUER: str | None = None
+    CLERK_AUTHORIZED_PARTIES: str = ""
+    CLERK_JWT_KEY: str | None = None
+    # Seconds of clock difference allowed on exp and nbf.
+    CLERK_CLOCK_SKEW_SECONDS: int = 5
+
     # Grocery data sources
     STORE_METRICS_PATH: str | None = None
     ANOMALY_FLAGS_PATH: str | None = None
@@ -113,6 +133,39 @@ class Settings(BaseSettings):
     @property
     def cors_origins_list(self) -> list[str]:
         return [o.strip() for o in self.CORS_ORIGINS.split(",") if o.strip()]
+
+    @property
+    def clerk_authorized_parties(self) -> list[str]:
+        return [p.strip() for p in self.CLERK_AUTHORIZED_PARTIES.split(",") if p.strip()]
+
+    @property
+    def triage_problem(self) -> str | None:
+        """Why the triage routes cannot serve although they are enabled,
+        or None. The message names settings, never their values."""
+        missing = [
+            name
+            for name, value in (
+                ("TRIAGE_DATABASE_URL",
+                 self.TRIAGE_DATABASE_URL and self.TRIAGE_DATABASE_URL.get_secret_value()),
+                ("CLERK_ISSUER", self.CLERK_ISSUER),
+                ("CLERK_AUTHORIZED_PARTIES", self.clerk_authorized_parties),
+            )
+            if not value
+        ]
+        if missing:
+            return "Triage is not configured: set " + ", ".join(missing) + "."
+        assert self.TRIAGE_DATABASE_URL is not None
+        try:
+            normalise_database_url(self.TRIAGE_DATABASE_URL.get_secret_value())
+        except ValueError as exc:
+            reason = str(exc).replace("DATABASE_URL", "TRIAGE_DATABASE_URL")
+            return "Triage is not configured: " + reason
+        return None
+
+    @property
+    def triage_database_url(self) -> URL:
+        assert self.TRIAGE_DATABASE_URL is not None
+        return normalise_database_url(self.TRIAGE_DATABASE_URL.get_secret_value())
 
     @property
     def database_url_problem(self) -> str | None:

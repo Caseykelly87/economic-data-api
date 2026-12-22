@@ -17,6 +17,7 @@ GitHub authenticates to Google Cloud with workload identity federation. No servi
 | `ARTIFACT_REGISTRY_REPOSITORY` | no | Docker repository in Artifact Registry; defaults to `knot-shore` |
 | `CLOUD_RUN_SERVICE` | no | service name; defaults to `economic-data-api` |
 | `DATABASE_URL_SECRET_VERSION` | no | the Secret Manager version of `DATABASE_URL` the service reads (a number such as `3`); defaults to `latest` |
+| `TRIAGE_DATABASE_URL_SECRET_VERSION` | no | the same for `TRIAGE_DATABASE_URL`; defaults to `latest` |
 
 No GitHub secrets are needed.
 
@@ -34,7 +35,7 @@ Without the variable the deploy asks for `latest`, which Cloud Run resolves at e
 | deploy account | `roles/artifactregistry.writer` | the Artifact Registry repository | push images |
 | deploy account | `roles/iam.serviceAccountUser` | the runtime account only | deploy a service that runs as the runtime account |
 | deploy account | `roles/iam.workloadIdentityUser` | granted to the provider's principal for this repository | let the workflow act as the deploy account |
-| runtime account | `roles/secretmanager.secretAccessor` | the `DATABASE_URL` secret only | read the connection string at start |
+| runtime account | `roles/secretmanager.secretAccessor` | the `DATABASE_URL` and `TRIAGE_DATABASE_URL` secrets only | read the connection strings at start |
 | `allUsers` | `roles/run.invoker` | the Cloud Run service | public, unauthenticated reads (granted once, by a person, not by the workflow) |
 
 Neither account has a project-wide role.
@@ -71,6 +72,16 @@ The `marts` schema does not exist until the first `dbt build` has run, so grant 
 - `ALTER DEFAULT PRIVILEGES FOR ROLE <role that runs migrations and dbt> IN SCHEMA marts GRANT SELECT ON TABLES TO <api role>`. dbt rebuilds the mart tables by dropping and recreating them; without default privileges each rebuild removes the grant. The API survives that (it computes the summaries from the landing tables when a mart cannot be read, and `/health` shows `served_from: landing` with the mart `readable: false`) but loses the marts' speed.
 
 The pipeline job and the migrations use a different, direct connection string (`DATABASE_URL_DIRECT`) for a role that can write; this service never sees it.
+
+## Triage
+
+The signed-in triage routes (`/triage/*`) are off until `TRIAGE_ENABLED` is `true`; while off they answer 404. They need, before the deploy that brings them:
+
+1. A role `ks_app`, created by the owner with SQL (not on the Neon console's Roles page, where a role joins `neon_superuser`), and the ETL's revision `0008`, which grants it the triage schema and membership of the read role. The ETL's `docs/database.md` has the statement for a role created after the migration.
+2. A Secret Manager secret `TRIAGE_DATABASE_URL` holding the pooled connection string for `ks_app` (with `sslmode=require`), readable by the runtime account like `DATABASE_URL` (`gcloud secrets add-iam-policy-binding TRIAGE_DATABASE_URL` for the runtime account, `roles/secretmanager.secretAccessor`). The deploy workflow mounts it, so a deploy fails while it does not exist or the runtime account cannot read it. Its value is not read until triage is on.
+3. Service variables set once on the Cloud Run service (a deploy keeps them): `CLERK_ISSUER` (the Clerk instance's Frontend API URL), `CLERK_AUTHORIZED_PARTIES` (the portal's origin, `https://knotshore.caseykelly.dev`), `CLERK_JWT_KEY` (the instance's public key as PEM, from Clerk's API keys page; not secret) and `TRIAGE_ENABLED` (`false` until the portal is ready). While `TRIAGE_ENABLED` is unset or `false`, the three `CLERK_*` variables can stay unset: every triage route answers 404 before it reads them.
+
+The triage pool is separate from the read pool: `TRIAGE_POOL_SIZE` 1 and `TRIAGE_MAX_OVERFLOW` 1, so the service holds at most 5 connections. Each triage request is one transaction with a 5 second statement timeout. Turning triage off is setting `TRIAGE_ENABLED=false`; nothing public changes either way. The portal has its own `TRIAGE_ENABLED`, which hides the sign-in link and its triage pages; turn both off together (the platform runbook has the order).
 
 ## What the service is configured with
 

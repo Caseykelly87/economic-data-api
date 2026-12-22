@@ -79,6 +79,67 @@
         "title": "AnomalyTypeStatsOut",
         "type": "object"
       },
+      "AuditEntryOut": {
+        "properties": {
+          "action": {
+            "enum": [
+              "created",
+              "acknowledged",
+              "status_changed",
+              "note_added"
+            ],
+            "title": "Action",
+            "type": "string"
+          },
+          "actor_id": {
+            "title": "Actor Id",
+            "type": "string"
+          },
+          "audit_id": {
+            "title": "Audit Id",
+            "type": "integer"
+          },
+          "new_value": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "New Value"
+          },
+          "occurred_at": {
+            "format": "date-time",
+            "title": "Occurred At",
+            "type": "string"
+          },
+          "old_value": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Old Value"
+          }
+        },
+        "required": [
+          "audit_id",
+          "occurred_at",
+          "actor_id",
+          "action",
+          "old_value",
+          "new_value"
+        ],
+        "title": "AuditEntryOut",
+        "type": "object"
+      },
       "ContractOut": {
         "description": "Pass/fail verdict the service computes from the scored rules'\nglobal recall and false-positive rate. It is a regression floor for\nthose rules, not a measure of overall detection accuracy; ``covers``,\n``rule_ids`` and ``description`` say so in the payload.",
         "properties": {
@@ -609,6 +670,40 @@
           "exact_duplicate_rows_dropped"
         ],
         "title": "Deduplication",
+        "type": "object"
+      },
+      "DemoCapacityOut": {
+        "properties": {
+          "available": {
+            "description": "Whether a new demo can start now.",
+            "title": "Available",
+            "type": "boolean"
+          },
+          "seats_left": {
+            "description": "How many more demos can start (of 50).",
+            "maximum": 50.0,
+            "minimum": 0.0,
+            "title": "Seats Left",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "available",
+          "seats_left"
+        ],
+        "title": "DemoCapacityOut",
+        "type": "object"
+      },
+      "DemoOut": {
+        "properties": {
+          "workspace": {
+            "$ref": "#/components/schemas/WorkspaceOut"
+          }
+        },
+        "required": [
+          "workspace"
+        ],
+        "title": "DemoOut",
         "type": "object"
       },
       "DepartmentDailyPoint": {
@@ -2095,6 +2190,88 @@
         "title": "MartHealth",
         "type": "object"
       },
+      "MeOut": {
+        "properties": {
+          "user_id": {
+            "title": "User Id",
+            "type": "string"
+          },
+          "workspaces": {
+            "description": "Live workspaces the user belongs to (at most one today); empty for a signed-in user who has not started a demo and was not added to the main workspace.",
+            "items": {
+              "$ref": "#/components/schemas/WorkspaceOut"
+            },
+            "title": "Workspaces",
+            "type": "array"
+          }
+        },
+        "required": [
+          "user_id",
+          "workspaces"
+        ],
+        "title": "MeOut",
+        "type": "object"
+      },
+      "NoteCreatedOut": {
+        "properties": {
+          "exception": {
+            "$ref": "#/components/schemas/TriagedExceptionOut"
+          },
+          "note": {
+            "$ref": "#/components/schemas/NoteOut"
+          }
+        },
+        "required": [
+          "note",
+          "exception"
+        ],
+        "title": "NoteCreatedOut",
+        "type": "object"
+      },
+      "NoteIn": {
+        "properties": {
+          "body": {
+            "maxLength": 1000,
+            "minLength": 1,
+            "title": "Body",
+            "type": "string"
+          }
+        },
+        "required": [
+          "body"
+        ],
+        "title": "NoteIn",
+        "type": "object"
+      },
+      "NoteOut": {
+        "properties": {
+          "author_id": {
+            "title": "Author Id",
+            "type": "string"
+          },
+          "body": {
+            "title": "Body",
+            "type": "string"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "note_id": {
+            "title": "Note Id",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "note_id",
+          "author_id",
+          "body",
+          "created_at"
+        ],
+        "title": "NoteOut",
+        "type": "object"
+      },
       "ObservationOut": {
         "properties": {
           "observation_date": {
@@ -2119,6 +2296,67 @@
           "value"
         ],
         "title": "ObservationOut",
+        "type": "object"
+      },
+      "OrphanOut": {
+        "properties": {
+          "flag_date": {
+            "format": "date",
+            "title": "Flag Date",
+            "type": "string"
+          },
+          "rule_id": {
+            "title": "Rule Id",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "open",
+              "investigating",
+              "resolved",
+              "not_an_issue"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "store_id": {
+            "title": "Store Id",
+            "type": "integer"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "flag_date",
+          "store_id",
+          "rule_id",
+          "status",
+          "updated_at"
+        ],
+        "title": "OrphanOut",
+        "type": "object"
+      },
+      "OrphansOut": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/OrphanOut"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "workspace": {
+            "$ref": "#/components/schemas/WorkspaceOut"
+          }
+        },
+        "required": [
+          "workspace",
+          "items"
+        ],
+        "title": "OrphansOut",
         "type": "object"
       },
       "PaginatedAnomaliesOut": {
@@ -3129,6 +3367,32 @@
         "title": "SeverityCounts",
         "type": "object"
       },
+      "StatusChangeIn": {
+        "properties": {
+          "status": {
+            "enum": [
+              "open",
+              "investigating",
+              "resolved",
+              "not_an_issue"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "version": {
+            "description": "The version last read; 0 for a flag never changed.",
+            "minimum": 0.0,
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "status",
+          "version"
+        ],
+        "title": "StatusChangeIn",
+        "type": "object"
+      },
       "StoreDepartmentShare": {
         "properties": {
           "department_id": {
@@ -3908,6 +4172,264 @@
         "title": "TradeAreaSummary",
         "type": "object"
       },
+      "TriageErrorOut": {
+        "properties": {
+          "code": {
+            "enum": [
+              "not_found",
+              "no_workspace",
+              "forbidden",
+              "stale",
+              "limit_reached",
+              "demo_full",
+              "already_member",
+              "invalid",
+              "busy"
+            ],
+            "title": "Code",
+            "type": "string"
+          },
+          "current": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TriagedExceptionOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The state now, on a stale status change."
+          },
+          "detail": {
+            "title": "Detail",
+            "type": "string"
+          }
+        },
+        "required": [
+          "detail",
+          "code"
+        ],
+        "title": "TriageErrorOut",
+        "type": "object"
+      },
+      "TriagedExceptionChangeOut": {
+        "properties": {
+          "exception": {
+            "$ref": "#/components/schemas/TriagedExceptionOut"
+          }
+        },
+        "required": [
+          "exception"
+        ],
+        "title": "TriagedExceptionChangeOut",
+        "type": "object"
+      },
+      "TriagedExceptionDetailOut": {
+        "properties": {
+          "audit": {
+            "items": {
+              "$ref": "#/components/schemas/AuditEntryOut"
+            },
+            "title": "Audit",
+            "type": "array"
+          },
+          "exception": {
+            "$ref": "#/components/schemas/TriagedExceptionOut"
+          },
+          "notes": {
+            "items": {
+              "$ref": "#/components/schemas/NoteOut"
+            },
+            "title": "Notes",
+            "type": "array"
+          },
+          "workspace": {
+            "$ref": "#/components/schemas/WorkspaceOut"
+          }
+        },
+        "required": [
+          "workspace",
+          "exception",
+          "notes",
+          "audit"
+        ],
+        "title": "TriagedExceptionDetailOut",
+        "type": "object"
+      },
+      "TriagedExceptionOut": {
+        "description": "A flag of marts.exception_list with this workspace's triage state.\nA flag nobody has touched is open, with version 0.",
+        "properties": {
+          "acknowledged_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Acknowledged At"
+          },
+          "acknowledged_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Acknowledged By"
+          },
+          "actual_value": {
+            "title": "Actual Value",
+            "type": "number"
+          },
+          "date": {
+            "format": "date",
+            "title": "Date",
+            "type": "string"
+          },
+          "distance_from_band": {
+            "title": "Distance From Band",
+            "type": "number"
+          },
+          "expected_high": {
+            "title": "Expected High",
+            "type": "number"
+          },
+          "expected_low": {
+            "title": "Expected Low",
+            "type": "number"
+          },
+          "note_count": {
+            "title": "Note Count",
+            "type": "integer"
+          },
+          "rule_id": {
+            "title": "Rule Id",
+            "type": "string"
+          },
+          "severity_level": {
+            "title": "Severity Level",
+            "type": "string"
+          },
+          "severity_score": {
+            "title": "Severity Score",
+            "type": "number"
+          },
+          "status": {
+            "enum": [
+              "open",
+              "investigating",
+              "resolved",
+              "not_an_issue"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "store_id": {
+            "title": "Store Id",
+            "type": "integer"
+          },
+          "store_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Store Name"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At"
+          },
+          "updated_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated By"
+          },
+          "version": {
+            "description": "0 until the first change; send it back with a status change.",
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "date",
+          "store_id",
+          "store_name",
+          "rule_id",
+          "actual_value",
+          "expected_low",
+          "expected_high",
+          "distance_from_band",
+          "severity_score",
+          "severity_level",
+          "status",
+          "acknowledged_by",
+          "acknowledged_at",
+          "updated_by",
+          "updated_at",
+          "version",
+          "note_count"
+        ],
+        "title": "TriagedExceptionOut",
+        "type": "object"
+      },
+      "TriagedExceptionsOut": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/TriagedExceptionOut"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "limit": {
+            "title": "Limit",
+            "type": "integer"
+          },
+          "offset": {
+            "title": "Offset",
+            "type": "integer"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          },
+          "workspace": {
+            "$ref": "#/components/schemas/WorkspaceOut"
+          }
+        },
+        "required": [
+          "workspace",
+          "total",
+          "limit",
+          "offset",
+          "items"
+        ],
+        "title": "TriagedExceptionsOut",
+        "type": "object"
+      },
       "UnemploymentOut": {
         "properties": {
           "latest_date": {
@@ -4052,6 +4574,52 @@
           "end"
         ],
         "title": "WindowOut",
+        "type": "object"
+      },
+      "WorkspaceOut": {
+        "properties": {
+          "expires_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Null for the main workspace.",
+            "title": "Expires At"
+          },
+          "kind": {
+            "enum": [
+              "main",
+              "demo"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "role": {
+            "enum": [
+              "viewer",
+              "analyst"
+            ],
+            "title": "Role",
+            "type": "string"
+          },
+          "workspace_id": {
+            "format": "uuid",
+            "title": "Workspace Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "workspace_id",
+          "kind",
+          "role",
+          "expires_at"
+        ],
+        "title": "WorkspaceOut",
         "type": "object"
       },
       "YoyPoint": {
@@ -5622,6 +6190,847 @@
         "summary": "Get Store",
         "tags": [
           "summaries"
+        ]
+      }
+    },
+    "/triage/demo": {
+      "post": {
+        "description": "Start a demo: a sandbox workspace for this user, as its analyst,\nseeded with a few recent flags and two notes, that expires after 24\nhours. Calling it again while the demo is live returns the same\nworkspace.",
+        "operationId": "start_demo_triage_demo_post",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DemoOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "No session token, or one that is not accepted."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TriageErrorOut"
+                }
+              }
+            },
+            "description": "The user's role does not allow this."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TriageErrorOut"
+                }
+              }
+            },
+            "description": "Triage is off, no such exception, or no workspace."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TriageErrorOut"
+                }
+              }
+            },
+            "description": "already_member"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TriageErrorOut"
+                }
+              }
+            },
+            "description": "demo_full, with Retry-After."
+          },
+          "503": {
+            "description": "Triage is not configured, or the database or the sign-in keys cannot be reached."
+          }
+        },
+        "summary": "Start Demo",
+        "tags": [
+          "triage"
+        ]
+      }
+    },
+    "/triage/demo/capacity": {
+      "get": {
+        "description": "Whether a demo can start now, so the portal can say the demo is\nfull before it creates a sign-in account. Needs no session token.",
+        "operationId": "demo_capacity_triage_demo_capacity_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DemoCapacityOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TriageErrorOut"
+                }
+              }
+            },
+            "description": "Triage is off."
+          },
+          "503": {
+            "description": "Triage is not configured, or the database cannot be reached."
+          }
+        },
+        "summary": "Demo Capacity",
+        "tags": [
+          "triage"
+        ]
+      }
+    },
+    "/triage/exceptions": {
+      "get": {
+        "description": "The workspace's view of marts.exception_list, newest first: each\nflag with its triage status, acknowledgement, version and note count.\nThe same filters as /summary/exceptions, plus status.",
+        "operationId": "list_exceptions_triage_exceptions_get",
+        "parameters": [
+          {
+            "description": "Flags on or after this date",
+            "in": "query",
+            "name": "start_date",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Flags on or after this date",
+              "title": "Start Date"
+            }
+          },
+          {
+            "description": "Flags on or before this date",
+            "in": "query",
+            "name": "end_date",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Flags on or before this date",
+              "title": "End Date"
+            }
+          },
+          {
+            "description": "info, warning or critical",
+            "in": "query",
+            "name": "severity",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "info",
+                    "warning",
+                    "critical"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "info, warning or critical",
+              "title": "Severity"
+            }
+          },
+          {
+            "in": "query",
+            "name": "rule_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^[A-Za-z0-9_]{1,64}$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Rule Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "store_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maximum": 2147483647,
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Store Id"
+            }
+          },
+          {
+            "description": "Only flags in this triage status (untouched flags are open)",
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "open",
+                    "investigating",
+                    "resolved",
+                    "not_an_issue"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only flags in this triage status (untouched flags are open)",
+              "title": "Status"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "maximum": 100000,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TriagedExceptionsOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "No session token, or one that is not accepted."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TriageErrorOut"
+                }
+              }
+            },
+            "description": "The user's role does not allow this."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TriageErrorOut"
+                }
+              }
+            },
+            "description": "Triage is off, no such exception, or no workspace."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "503": {
+            "description": "Triage is not configured, or the database or the sign-in keys cannot be reached."
+          }
+        },
+        "summary": "List Exceptions",
+        "tags": [
+          "triage"
+        ]
+      }
+    },
+    "/triage/exceptions/{flag_date}/{store_id}/{rule_id}": {
+      "get": {
+        "description": "One flag with its triage state, notes (oldest first) and audit\ntrail.",
+        "operationId": "get_exception_triage_exceptions__flag_date___store_id___rule_id__get",
+        "parameters": [
+          {
+            "description": "The flag's date (YYYY-MM-DD)",
+            "in": "path",
+            "name": "flag_date",
+            "required": true,
+            "schema": {
+              "description": "The flag's date (YYYY-MM-DD)",
+              "format": "date",
+              "title": "Flag Date",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The flag's store",
+            "in": "path",
+            "name": "store_id",
+            "required": true,
+            "schema": {
+              "description": "The flag's store",
+              "maximum": 2147483647,
+              "minimum": 1,
+              "title": "Store Id",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "The flag's rule",
+            "in": "path",
+            "name": "rule_id",
+            "required": true,
+            "schema": {
+              "description": "The flag's rule",
+              "pattern": "^[A-Za-z0-9_]{1,64}$",
+              "title": "Rule Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TriagedExceptionDetailOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "No session token, or one that is not accepted."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TriageErrorOut"
+                }
+              }
+            },
+            "description": "The user's role does not allow this."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TriageErrorOut"
+                }
+              }
+            },
+            "description": "Triage is off, no such exception, or no workspace."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "503": {
+            "description": "Triage is not configured, or the database or the sign-in keys cannot be reached."
+          }
+        },
+        "summary": "Get Exception",
+        "tags": [
+          "triage"
+        ]
+      }
+    },
+    "/triage/exceptions/{flag_date}/{store_id}/{rule_id}/acknowledge": {
+      "post": {
+        "description": "Acknowledge the flag as the signed-in user (analyst). The first\nacknowledgement stays; doing it again changes nothing.",
+        "operationId": "acknowledge_triage_exceptions__flag_date___store_id___rule_id__acknowledge_post",
+        "parameters": [
+          {
+            "description": "The flag's date (YYYY-MM-DD)",
+            "in": "path",
+            "name": "flag_date",
+            "required": true,
+            "schema": {
+              "description": "The flag's date (YYYY-MM-DD)",
+              "format": "date",
+              "title": "Flag Date",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The flag's store",
+            "in": "path",
+            "name": "store_id",
+            "required": true,
+            "schema": {
+              "description": "The flag's store",
+              "maximum": 2147483647,
+              "minimum": 1,
+              "title": "Store Id",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "The flag's rule",
+            "in": "path",
+            "name": "rule_id",
+            "required": true,
+            "schema": {
+              "description": "The flag's rule",
+              "pattern": "^[A-Za-z0-9_]{1,64}$",
+              "title": "Rule Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TriagedExceptionChangeOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "No session token, or one that is not accepted."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TriageErrorOut"
+                }
+              }
+            },
+            "description": "The user's role does not allow this."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TriageErrorOut"
+                }
+              }
+            },
+            "description": "Triage is off, no such exception, or no workspace."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TriageErrorOut"
+                }
+              }
+            },
+            "description": "stale (with current) or limit_reached."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "503": {
+            "description": "Triage is not configured, or the database or the sign-in keys cannot be reached."
+          }
+        },
+        "summary": "Acknowledge",
+        "tags": [
+          "triage"
+        ]
+      }
+    },
+    "/triage/exceptions/{flag_date}/{store_id}/{rule_id}/notes": {
+      "post": {
+        "description": "Add a note of 1 to 1,000 characters (analyst). Notes cannot be\nchanged or deleted.",
+        "operationId": "add_note_triage_exceptions__flag_date___store_id___rule_id__notes_post",
+        "parameters": [
+          {
+            "description": "The flag's date (YYYY-MM-DD)",
+            "in": "path",
+            "name": "flag_date",
+            "required": true,
+            "schema": {
+              "description": "The flag's date (YYYY-MM-DD)",
+              "format": "date",
+              "title": "Flag Date",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The flag's store",
+            "in": "path",
+            "name": "store_id",
+            "required": true,
+            "schema": {
+              "description": "The flag's store",
+              "maximum": 2147483647,
+              "minimum": 1,
+              "title": "Store Id",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "The flag's rule",
+            "in": "path",
+            "name": "rule_id",
+            "required": true,
+            "schema": {
+              "description": "The flag's rule",
+              "pattern": "^[A-Za-z0-9_]{1,64}$",
+              "title": "Rule Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NoteIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NoteCreatedOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "No session token, or one that is not accepted."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TriageErrorOut"
+                }
+              }
+            },
+            "description": "The user's role does not allow this."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TriageErrorOut"
+                }
+              }
+            },
+            "description": "Triage is off, no such exception, or no workspace."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TriageErrorOut"
+                }
+              }
+            },
+            "description": "stale (with current) or limit_reached."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "503": {
+            "description": "Triage is not configured, or the database or the sign-in keys cannot be reached."
+          }
+        },
+        "summary": "Add Note",
+        "tags": [
+          "triage"
+        ]
+      }
+    },
+    "/triage/exceptions/{flag_date}/{store_id}/{rule_id}/status": {
+      "put": {
+        "description": "Set the status (analyst). Send the version last read (0 for a flag\nnever changed); if someone changed it since, the answer is 409 stale\nwith the state now in ``current`` and nothing is written.",
+        "operationId": "change_status_triage_exceptions__flag_date___store_id___rule_id__status_put",
+        "parameters": [
+          {
+            "description": "The flag's date (YYYY-MM-DD)",
+            "in": "path",
+            "name": "flag_date",
+            "required": true,
+            "schema": {
+              "description": "The flag's date (YYYY-MM-DD)",
+              "format": "date",
+              "title": "Flag Date",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The flag's store",
+            "in": "path",
+            "name": "store_id",
+            "required": true,
+            "schema": {
+              "description": "The flag's store",
+              "maximum": 2147483647,
+              "minimum": 1,
+              "title": "Store Id",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "The flag's rule",
+            "in": "path",
+            "name": "rule_id",
+            "required": true,
+            "schema": {
+              "description": "The flag's rule",
+              "pattern": "^[A-Za-z0-9_]{1,64}$",
+              "title": "Rule Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StatusChangeIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TriagedExceptionChangeOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "No session token, or one that is not accepted."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TriageErrorOut"
+                }
+              }
+            },
+            "description": "The user's role does not allow this."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TriageErrorOut"
+                }
+              }
+            },
+            "description": "Triage is off, no such exception, or no workspace."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TriageErrorOut"
+                }
+              }
+            },
+            "description": "stale (with current) or limit_reached."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "503": {
+            "description": "Triage is not configured, or the database or the sign-in keys cannot be reached."
+          }
+        },
+        "summary": "Change Status",
+        "tags": [
+          "triage"
+        ]
+      }
+    },
+    "/triage/me": {
+      "get": {
+        "description": "The signed-in user and their live workspaces with their role.",
+        "operationId": "me_triage_me_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MeOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "No session token, or one that is not accepted."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TriageErrorOut"
+                }
+              }
+            },
+            "description": "The user's role does not allow this."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TriageErrorOut"
+                }
+              }
+            },
+            "description": "Triage is off, no such exception, or no workspace."
+          },
+          "503": {
+            "description": "Triage is not configured, or the database or the sign-in keys cannot be reached."
+          }
+        },
+        "summary": "Me",
+        "tags": [
+          "triage"
+        ]
+      }
+    },
+    "/triage/orphans": {
+      "get": {
+        "description": "Triage rows of the workspace whose flag the mart no longer holds (a\nrule changed or a date was reloaded). They are kept, not deleted.",
+        "operationId": "orphans_triage_orphans_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OrphansOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "No session token, or one that is not accepted."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TriageErrorOut"
+                }
+              }
+            },
+            "description": "The user's role does not allow this."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TriageErrorOut"
+                }
+              }
+            },
+            "description": "Triage is off, no such exception, or no workspace."
+          },
+          "503": {
+            "description": "Triage is not configured, or the database or the sign-in keys cannot be reached."
+          }
+        },
+        "summary": "Orphans",
+        "tags": [
+          "triage"
         ]
       }
     }
